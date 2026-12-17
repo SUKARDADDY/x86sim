@@ -157,6 +157,30 @@ pub fn prepare_loader(listing: bool) {
     }
 }
 
+/// auto found no usable device and the loader was not given a lavapipe (`prepare_loader` adds one only for the list and
+/// for cpu): mtlvk runs again in the same process (exec: same pid, log and scope) with the lavapipe that comes with
+/// x86Sim in the loader's search, so auto takes the CPU device, as `mtlvk --list-gpus` (which loads it) shows auto
+/// does. Apple's simulator always gives apps a Metal device; without this a host with no Vulkan GPU driver (WSL 2
+/// without x86Sim's Dozen, a server) and no distribution lavapipe booted its phones with Metal off. Returns only when
+/// there is no such lavapipe, it was already in the search, or the exec failed.
+pub fn auto_on_cpu() {
+    let Some(icd) = lavapipe_icd() else { return };
+    let mut v = std::env::var("VK_ADD_DRIVER_FILES").unwrap_or_default();
+    if v.split(':').any(|p| p == icd) {
+        return;
+    }
+    if !v.is_empty() {
+        v.push(':');
+    }
+    v.push_str(&icd);
+    let Ok(exe) = std::env::current_exe() else { return };
+    eprintln!("mtlvk: no usable Vulkan GPU for auto: the CPU device ({icd})");
+    use std::os::unix::process::CommandExt;
+    // the exe's own path, not /proc/self/exe: the process keeps its name (the launcher knows its helper by comm)
+    let e = std::process::Command::new(exe).args(std::env::args_os().skip(1)).env("VK_ADD_DRIVER_FILES", v).exec();
+    eprintln!("mtlvk: could not run again with lavapipe: {e}");
+}
+
 /// Every Vulkan device, in the loader's order
 pub fn describe(instance: &ash::Instance, physical: &[PhysicalDevice]) -> Vec<Gpu> {
     physical
