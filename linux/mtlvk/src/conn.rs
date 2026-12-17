@@ -835,6 +835,49 @@ static MIRROR_ALL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::
 /// the chunks the GPU changed (`Mirror::to_host`).
 static MIRROR_CHANGED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("MTLVK_MIRROR_CHANGED").map(|v| v != "0").unwrap_or(true));
 
+/// x86Sim: a new render or compute pipeline state's main `VkPipeline`s are made on one of these threads right after
+/// the state's creation has answered (metal2vulkan-runtime's `finish_pipeline`, which the runtime leaves to its
+/// consumer on a thread of the consumer's own), as Metal compiles a state when it is made. Without them each pipeline
+/// was made by the first draw or dispatch that used it, on the thread that encodes the render server's frames: a
+/// first-use wait (`Metrics::first_use_unfinished_waits`) in the middle of a frame. A draw that comes while its
+/// pipeline is still being made here waits for that make instead of starting its own.
+const FINISHERS: usize = 2;
+enum Finish {
+    Render(RenderPipelineState),
+    Compute(ComputePipelineState),
+}
+static FINISHER: std::sync::LazyLock<Option<std::sync::mpsc::Sender<Finish>>> = std::sync::LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<Finish>();
+    let rx = Arc::new(Mutex::new(rx));
+    for i in 0..FINISHERS {
+        let rx = rx.clone();
+        let spawned = std::thread::Builder::new().name(format!("mtlvk-finish{i}")).spawn(move || loop {
+            // the lock is held only while waiting for the next job, not while making it
+            let job = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+            let r = match job {
+                Ok(Finish::Render(s)) => s.finish_pipeline(),
+                Ok(Finish::Compute(s)) => s.finish_pipeline(),
+                Err(_) => return,
+            };
+            if let Err(e) = r {
+                // the first draw that needs the pipeline makes it again, and answers the driver's error if that fails too
+                eprintln!("mtlvk: finish_pipeline: {e}");
+            }
+        });
+        if let Err(e) = spawned {
+            eprintln!("mtlvk: no pipeline finisher thread ({e}): pipelines are made at their first use");
+            return None;
+        }
+    }
+    Some(tx)
+});
+/// Queues `job` for a finisher thread (none: its first use makes the pipeline).
+fn finish_later(job: Finish) {
+    if let Some(tx) = FINISHER.as_ref() {
+        let _ = tx.send(job);
+    }
+}
+
 /// x86Sim: MTLVK_TIMING=1: per command buffer, the time to encode it (CB_COMMIT received -> committed), from commit
 /// to the completed handler, and the GPU's own time; a summary (avg/p50/p95/max in ms) every 300 command buffers.
 static TIMING: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("MTLVK_TIMING").is_some());
@@ -1506,6 +1549,7 @@ impl State {
         if self.log {
             eprintln!("mtlvk: compute pipeline {id:#x}: width {} max {} static tg {} ({:.1} ms)", r.0, r.1, r.2, t0.elapsed().as_secs_f64() * 1e3);
         }
+        finish_later(Finish::Compute(p.clone()));
         self.objs.insert(id, Obj::Pso(p));
         Ok(r)
     }
@@ -1873,6 +1917,7 @@ impl State {
                 if fetch { " framebuffer fetch" } else { "" }
             );
         }
+        finish_later(Finish::Render(p.clone()));
         self.objs.insert(id, Obj::Rps(p));
         Ok(())
     }
