@@ -136,9 +136,29 @@ pub fn bin(name: &str) -> PathBuf {
 }
 
 /// Where a firmware's saved translations go (ikernel --jit-cache): the scratch, as a runtime's JIT cache
-/// (`sim::jc_for`); shared by every device of the firmware
-pub fn jit_cache_dir(fw: &Firmware) -> PathBuf {
-    crate::aot::scratch().join(format!("retail-jc-{}", fw.id()))
+/// (`sim::jc_for`); shared by every device of the firmware. One per rendering: ikernel patches the shared cache's code
+/// differently for the GPU than for software rendering
+pub fn jit_cache_dir(fw: &Firmware, gpu: bool) -> PathBuf {
+    crate::aot::scratch().join(format!("retail-jc-{}-{}", fw.id(), if gpu { "gpu" } else { "cpu" }))
+}
+
+/// The GPU part of the retail build (build/retail.sh): bin/gpu-host, lib/libreims_vgpu.so, reims-graphics.bundle
+pub fn gpu_dir() -> PathBuf {
+    bin("ikernel").parent().map(|d| d.join("gpu")).unwrap_or_default()
+}
+
+/// The host GPU a retail device draws on, None for software rendering: X86SIM_RETAIL_GPU=0 (never) or 1 (whatever
+/// the device's setting finds), else the device's GPU setting (`x86sim gpu`, as its simulator phones'), where the
+/// GPU build is there and the setting finds a GPU (not `cpu`: on lavapipe ikernel's own software rendering is faster)
+pub fn gpu_for(inst: &crate::instance::Instance) -> Option<crate::gpu::Gpu> {
+    let env = std::env::var("X86SIM_RETAIL_GPU").unwrap_or_default();
+    if env == "0" || !gpu_dir().join("bin/gpu-host").is_file() || !gpu_dir().join("reims-graphics.bundle").is_dir() {
+        return None;
+    }
+    let want = crate::instance::load_settings(&inst.dir).gpu;
+    let list = crate::gpu::list().ok()?;
+    let g = crate::gpu::resolve(&want, &list)?.clone();
+    (g.kind != "cpu" || env == "1").then_some(g)
 }
 
 /// A device's paths

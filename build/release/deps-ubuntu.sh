@@ -57,7 +57,7 @@ apt-get install -y -q --no-install-recommends \
 	libfuse-dev libudev-dev libcairo2-dev libgl1-mesa-dev libglu1-mesa-dev libtiff5-dev libfreetype-dev libelf-dev \
 	libxml2-dev libegl1-mesa-dev libfontconfig1-dev libbsd-dev libxrandr-dev libxcursor-dev libxi-dev libgif-dev libavutil-dev \
 	libpulse-dev libavformat-dev libavcodec-dev libswresample-dev libswscale-dev libdbus-1-dev libxkbfile-dev libssl-dev libcap-dev \
-	libcap2-bin libvulkan-dev libboost-dev xz-utils file desktop-file-utils squashfs-tools zsync patchelf build-essential ccache \
+	libxss-dev libxtst-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libwayland-dev libdecor-0-dev unzip libcap2-bin libvulkan-dev libboost-dev xz-utils file desktop-file-utils squashfs-tools zsync patchelf build-essential ccache \
 	zstd libglib2.0-bin \
 	llvm-20-dev libpolly-20-dev python3-pip python3-mako python3-yaml python3-packaging glslang-tools libdrm-dev \
 	libzstd-dev zlib1g-dev libvulkan1

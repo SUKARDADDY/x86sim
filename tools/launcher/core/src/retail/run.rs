@@ -137,6 +137,80 @@ fn serve_battery(sock: std::path::PathBuf, alive: Arc<AtomicBool>) {
     }
 }
 
+/// iDroid's options for a GPU boot (its scripts/boot-gpu.sh): no GPU for cameracaptured (its video pipelines);
+/// Core Animation without its precompiled pipelines and compressed images, its blurs and backdrops as render
+/// passes rather than compute kernels, SwiftUI's RenderBox on the CPU (its framebuffer fetch), vibrancy clamped
+/// to the 8-bit framebuffer
+const GPU_ARGS: &[&str] = &[
+    "--gpu-not",
+    "cameracaptured",
+    "--system-env",
+    "CA_DISABLE_PRECOMPILED_PIPELINES=1",
+    "--system-env",
+    "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
+    "--system-env",
+    "RB_DISABLE_GPU=1",
+    "--system-env",
+    "CA_DISABLE_COMPUTE_BLUR=1",
+    "--system-env",
+    "CA_DISABLE_BACKDROP_COMPUTE=1",
+    "--system-env",
+    "CA_DISABLE_COMPUTE_COPY_BASE_MIP=1",
+    "--system-env",
+    "CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1",
+    "--system-env",
+    "CA_VIBRANT_CLAMP_LIMIT=1",
+];
+
+/// gpu-host on `g` (MESA_VK_DEVICE_SELECT: the library's pick, reims-vgpu device_choice.rs), serving `sock`; the
+/// guest's Metal driver put in the device's root where it is not the build's. Waits for its socket.
+fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path) -> Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    let dir = super::gpu_dir();
+    let ext = root.join("System/Library/Extensions/reims-graphics.bundle");
+    let want = dir.join("reims-graphics.bundle");
+    let same = |a: &Path, b: &Path| std::fs::read(a.join("reims-graphics")).ok().zip(std::fs::read(b.join("reims-graphics")).ok()).is_some_and(|(x, y)| x == y);
+    if !same(&ext, &want) {
+        let _ = std::fs::remove_dir_all(&ext);
+        std::fs::create_dir_all(&ext)?;
+        for e in std::fs::read_dir(&want)? {
+            let e = e?;
+            if e.file_type()?.is_file() {
+                std::fs::copy(e.path(), ext.join(e.file_name()))?;
+            }
+        }
+    }
+    let home = state.join("gpu");
+    std::fs::create_dir_all(home.join("tmp"))?;
+    let _ = std::fs::remove_file(sock);
+    let log = std::fs::File::create(state.join("gpu-host.log"))?;
+    let mut cmd = std::process::Command::new(dir.join("bin/gpu-host"));
+    cmd.arg("-v").arg(sock).env("HOME", &home).env("TMPDIR", home.join("tmp")).stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    if !g.pci.is_empty() && g.kind != "cpu" {
+        cmd.env("MESA_VK_DEVICE_SELECT", &g.pci);
+    }
+    // SAFETY: prctl in the child before exec: it ends with the boot
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+    let mut c = cmd.spawn().context("gpu-host")?;
+    let t0 = std::time::Instant::now();
+    while !sock.exists() {
+        if let Some(st) = c.try_wait()? {
+            bail!("gpu-host ended ({st}): {}", state.join("gpu-host.log").display());
+        }
+        if t0.elapsed() > Duration::from_secs(20) {
+            let _ = c.kill();
+            bail!("gpu-host did not listen in 20 s");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(c)
+}
+
 pub fn run(dir: &Path) -> Result<i32> {
     let dir = &crate::devlife::realpath(dir);
     let inst = crate::instance::load(dir);
@@ -193,23 +267,46 @@ pub fn run(dir: &Path) -> Result<i32> {
         let (sock, alive) = (battery.clone(), alive.clone());
         std::thread::spawn(move || serve_battery(sock, alive));
     }
+    // the GPU: gpu-host on the device's GPU, the guest's Metal driver in its root (docs/RETAIL.md "GPU")
+    let gpu = super::gpu_for(&inst);
+    let mut host = None;
+    let gpu_sock = crate::rundir::run_dir().join(format!("x86sim-{}-gpu.sock", inst.id));
+    if let Some(g) = &gpu {
+        match start_gpu_host(&inst.state_dir, &gpu_sock, g, &p.root) {
+            Ok(c) => {
+                eprintln!("retail: GPU {} ({}, {})", g.name, g.pci, g.driver);
+                host = Some(c);
+            }
+            Err(e) => eprintln!("retail: no GPU ({e:#}): software rendering"),
+        }
+    }
     let refresh = std::env::var("X86SIM_RETAIL_REFRESH").ok().filter(|v| v.parse::<u32>().is_ok()).unwrap_or_else(|| "60".into());
     let mut args: Vec<String> = vec![ikernel.display().to_string(), "--root".into(), p.root.display().to_string(), "--panel-port".into(), "0".into()];
     args.extend(["--panel-socket".into(), p.panel.display().to_string(), "--audio-socket".into(), p.audio.display().to_string()]);
     args.extend(["--battery-socket".into(), battery.display().to_string(), "--refresh".into(), refresh, "--log".into(), "missing".into()]);
-    // Core Animation's commits drawn as they come (software rendering: the asynchronous path's extra thread only waits)
-    args.extend(["--system-env".into(), "CA_DISABLE_ASYNCHRONOUS=1".into()]);
+    if host.is_some() {
+        args.extend(["--gpu".into(), gpu_sock.display().to_string()]);
+        for a in GPU_ARGS {
+            args.push((*a).into());
+        }
+    } else {
+        // Core Animation's commits drawn as they come (software rendering: the asynchronous path's extra thread only
+        // waits)
+        args.extend(["--system-env".into(), "CA_DISABLE_ASYNCHRONOUS=1".into()]);
+    }
     for kv in std::env::var("X86SIM_RETAIL_ENV").unwrap_or_default().split_whitespace() {
         args.extend(["--system-env".into(), kv.into()]);
     }
-    // the shared cache's translations saved across boots (ikernel --jit-cache): opt-in, X86SIM_RETAIL_JITCACHE=1.
-    // Experimental: SpringBoard's image (~290 MB) loaded in launchd made the warm boot slower, not faster (every
-    // process wrote to its pages; 21 GB used); docs/RETAIL.md
-    if std::env::var("X86SIM_RETAIL_JITCACHE").as_deref() == Ok("1") {
-        let jc = super::jit_cache_dir(fw);
+    // the shared cache's translations saved across boots (ikernel --jit-cache; X86SIM_RETAIL_JITCACHE=0: off):
+    // SpringBoard's, a shared read-only image every process maps; a warm boot ~32 s instead of ~58 s, 7 GB instead of
+    // 10.4 (docs/RETAIL.md)
+    if std::env::var("X86SIM_RETAIL_JITCACHE").as_deref() != Ok("0") {
+        let jc = super::jit_cache_dir(fw, host.is_some());
         let _ = std::fs::create_dir_all(&jc);
         args.extend(["--jit-cache".into(), jc.display().to_string()]);
     }
+    // ikernel options by hand (experiments): X86SIM_RETAIL_ARGS, split at spaces
+    args.extend(std::env::var("X86SIM_RETAIL_ARGS").unwrap_or_default().split_whitespace().map(String::from));
     args.push("/sbin/launchd".into());
     let argv: Vec<CString> = args.iter().map(cstr).collect();
     let _ = std::fs::write(&p.log, b"");
@@ -254,6 +351,17 @@ pub fn run(dir: &Path) -> Result<i32> {
         break;
     }
     alive.store(false, Ordering::SeqCst);
+    if let Some(mut h) = host {
+        // SIGTERM: it writes its pipeline cache (up to 2.5 s), then ends
+        crate::boot::proc::kill(h.id(), libc::SIGTERM);
+        let t0 = std::time::Instant::now();
+        while h.try_wait().ok().flatten().is_none() && t0.elapsed() < Duration::from_secs(4) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = h.kill();
+        let _ = h.wait();
+        let _ = std::fs::remove_file(&gpu_sock);
+    }
     let _ = std::fs::remove_file(&p.pidfile);
     for s in [&p.panel, &p.audio, &battery, &inst.sock] {
         let _ = std::fs::remove_file(s);

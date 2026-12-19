@@ -8,7 +8,8 @@
 #   RETAIL_BUILD             CMake build dir (default $X86SIM_SCRATCH/retail/build-ikernel)
 #   GO                       a Go toolchain at least as new as fwprep's go.mod asks (default: `go` on PATH if new
 #                            enough, else Go $GO_VER downloaded once into $X86SIM_SCRATCH/retail/go, sha256 checked)
-# Needs cmake, ninja, clang / clang++ (C++20), curl, tar, patch.
+# Needs cmake, ninja, clang / clang++ (C++20), curl, tar, patch; for the GPU part also cargo (rustup), unzip and
+# X11's development headers (build/release/deps-ubuntu.sh). RETAIL_GPU=0 builds without the GPU part.
 set -e
 X=$(cd "$(dirname "$0")/.." && pwd)
 X86SIM_ROOT=$X; . "$X/cli/lib/config.sh"
@@ -63,5 +64,55 @@ export GOCACHE=${GOCACHE:-$X86SIM_SCRATCH/retail/gocache} GOPATH=${GOPATH:-$X86S
 export TMPDIR=${TMPDIR:-$X86SIM_SCRATCH/retail/tmp}
 mkdir -p "$TMPDIR"
 "$SRC/tools/fwprep/with-apfs.sh" build -trimpath -o "$DEST/.fwprep.new" . && mv -f "$DEST/.fwprep.new" "$DEST/fwprep"
+# The GPU (RETAIL_GPU=0: none; docs/RETAIL.md "GPU"): Metal in the guest drawn by the host's GPU through iDroid's path,
+# reims-vgpu's paravirtual Metal device on metal2vulkan:
+# - reims-vgpu's host library, headless (the frames come back over ikernel's panel link, not in a window of its own),
+#   from the sources and patches iDroid pins (scripts/gpu-sources.sh; Rust, its rust-toolchain.toml's nightly);
+# - gpu-host (iDroid's gpu/host), built for Linux with gpu/host/linux's stand-ins for Android's window API;
+# - the guest's Metal driver, reims-graphics.bundle (an arm64e iOS Mach-O): taken from iDroid's release, pinned by its
+#   sha256, until x86Sim builds it on Linux with its own iPhoneOS SDK (docs/WORKAROUNDS.md). Its wire version must be
+#   the library's.
+# SDL3 (the library's window crate links it) needs X11's development headers, XScrnSaver's and XTest's among them
+# (build/release/deps-ubuntu.sh).
+if [ "${RETAIL_GPU:-1}" != 0 ]; then
+	command -v cargo >/dev/null && command -v unzip >/dev/null || { echo "retail: the GPU part needs cargo (rustup) and unzip (RETAIL_GPU=0 skips it)" >&2; exit 1; }
+	GS=${RETAIL_GPU_SRC:-$X86SIM_SCRATCH/retail/gpu-src}
+	mkdir -p "$GS"
+	IDROID_GPU_SRC=$GS "$SRC/scripts/gpu-sources.sh" reims-vgpu metal2vulkan
+	GT=$X86SIM_SCRATCH/retail/gpu-target
+	(cd "$GS/reims-vgpu" && export REIMS_VGPU_HEADLESS=1 CARGO_TARGET_DIR=$GT &&
+		nice cargo rustc --release -p reims-vgpu-c --lib --crate-type cdylib --no-default-features --features vulkan \
+			-- -C link-arg=-Wl,-soname,libreims_vgpu.so &&
+		nice cargo build --release -p reims-vgpu-c -p reims-vgpu-vulkan --no-default-features --features reims-vgpu-c/vulkan \
+			--bin reims-vgpu-compile)
+	G=$DEST/gpu
+	mkdir -p "$G/bin" "$G/lib" "$X86SIM_SCRATCH/retail/gpu-inc/android" "$X86SIM_SCRATCH/retail/gpu-inc/media"
+	cp "$GT/release/libreims_vgpu_c.so" "$G/lib/.libreims_vgpu.so.new" && mv -f "$G/lib/.libreims_vgpu.so.new" "$G/lib/libreims_vgpu.so"
+	cp "$GT/release/reims-vgpu-compile" "$G/bin/.reims-vgpu-compile.new" && mv -f "$G/bin/.reims-vgpu-compile.new" "$G/bin/reims-vgpu-compile"
+	for h in android/data_space.h android/hardware_buffer.h android/native_window.h media/NdkImageReader.h; do
+		printf '#pragma once\n#include "%s"\n' "$SRC/gpu/host/linux/android_stubs.h" > "$X86SIM_SCRATCH/retail/gpu-inc/$h"
+	done
+	RVG=$GS/reims-vgpu
+	clang++ -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers \
+		-I "$X86SIM_SCRATCH/retail/gpu-inc" -I "$RVG/crates/reims-vgpu-graphics/include" -I "$RVG/crates/reims-vgpu-c/include" \
+		-I "$RVG/guest/kext/src" -I "$SRC/kernel" "$SRC/gpu/host/gpu-host.cpp" "$SRC/gpu/host/linux/android_stubs.cpp" \
+		-o "$G/bin/.gpu-host.new" -L "$G/lib" -lreims_vgpu -lpthread -ldl -Wl,-rpath,'$ORIGIN/../lib' &&
+		mv -f "$G/bin/.gpu-host.new" "$G/bin/gpu-host"
+	# the guest's Metal driver, from iDroid's release
+	APK_VER=${RETAIL_BUNDLE_VER:-v0.10}
+	APK_SHA=${RETAIL_BUNDLE_SHA:-fe09ed677e39ade857a7fcdc4a50fac3e3dc64bb1caf2463c54512341d35998c}
+	APK=$X86SIM_SCRATCH/retail/iDroid-$APK_VER.apk
+	if ! echo "$APK_SHA  $APK" | sha256sum -c --quiet 2>/dev/null; then
+		curl -fsSL -o "$APK.part" "https://github.com/tiann/iDroid/releases/download/$APK_VER/iDroid-$APK_VER.apk"
+		echo "$APK_SHA  $APK.part" | sha256sum -c --quiet || { rm -f "$APK.part"; echo "retail: iDroid $APK_VER checksum mismatch" >&2; exit 1; }
+		mv "$APK.part" "$APK"
+	fi
+	B=$X86SIM_SCRATCH/retail/bundle-$APK_VER
+	rm -rf "$B" && mkdir -p "$B" && unzip -q "$APK" 'assets/gpu/reims-graphics.bundle/*' -d "$B"
+	WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
+	[ -e "$B/assets/gpu/reims-graphics.bundle/wire-version-$WIRE" ] || { echo "retail: iDroid $APK_VER's bundle is not wire $WIRE" >&2; exit 1; }
+	rm -rf "$G/reims-graphics.bundle" && cp -a "$B/assets/gpu/reims-graphics.bundle" "$G/"
+	echo "retail: $G (gpu-host, libreims_vgpu.so, reims-graphics.bundle wire $WIRE)"
+fi
 git -C "$SRC" rev-parse HEAD > "$DEST/VERSION" 2>/dev/null || true
 echo "retail: $DEST/ikernel $DEST/fwprep"
