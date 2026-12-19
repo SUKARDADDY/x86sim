@@ -51,7 +51,7 @@ A retail device draws with the host's GPU where it has one, through iDroid's pat
   root at `/System/Library/Extensions`. iOS's Metal loads it for the `RgfxAccelerator` service ikernel's registry
   shows with `--gpu`.
 - ikernel carries the driver's IOKit calls to `gpu-host` over a socket (`x86sim-<device>-gpu.sock` in the run dir).
-- `gpu-host` (a child of the boot) runs reims-vgpu's library on iDroid's metal2vulkan, on Vulkan, on the device
+- `gpu-host` (a child of the boot) runs reims-vgpu's library on x86Sim's metal2vulkan, on Vulkan, on the device
   that the device's `x86sim gpu` setting picks. It is the same choice the simulator phones make
   (`MESA_VK_DEVICE_SELECT` tells the library; its log, with `REIMS_VGPU_LOG=info`, names the pick). `cpu` means
   software rendering: ikernel's own renderer is faster than lavapipe. On Dozen, gpu-host keeps the GPU awake
@@ -60,17 +60,17 @@ A retail device draws with the host's GPU where it has one, through iDroid's pat
   headless.
 
 `build/retail.sh` builds the library and gpu-host from the sources and patches iDroid pins
-(`external/idroid/scripts/gpu-sources.sh`, `gpu/patches/`). iDroid's metal2vulkan series (its correctness fixes:
-extended-range blends in the shader where Vulkan's blend does not cover Metal's, own-input reads, tiling) is what
-renders Safari's pages whole; on its own it needed Vulkan 1.3 and features Dozen lacks, so on WSL the library fell
-back to llvmpipe. The series now ends with a Dozen floor ported from x86Sim's metal2vulkan floor commits: under
-`M2V_DOZEN_FLOOR`, which the boot gives gpu-host on Dozen, a Vulkan 1.2 device meets the floor through its promoted
-extensions, and tessellation, layered output, large points, Bresenham lines, maintenance4, cache control and the
-swapchain are enabled where reported (the default floor, and so every test table, stays iDroid's); then a `BGR10_XR`
-holding in `A2B10G10R10_UNORM_PACK32` where `A2R10G10B10` does not render (Dozen), and a
-masked-out color beside a blended second output stored nowhere. The Metal driver is taken from iDroid's release, pinned by its
-sha256 and checked against the library's wire version ([WORKAROUNDS.md](WORKAROUNDS.md)). `X86SIM_RETAIL_GPU=0`
-boots with software rendering.
+(`external/idroid/scripts/gpu-sources.sh`, `gpu/patches/`), the library on x86Sim's own metal2vulkan
+(`external/metal2vulkan`, at the commit this tree pins), the one the simulator's mtlvk runs on. That metal2vulkan
+carries iDroid's whole metal2vulkan series (`gpu/patches/metal2vulkan`, 98 patches), merged with x86Sim's own
+commits: iDroid's correctness fixes (extended-range blends in the shader where Vulkan's blend does not cover Metal's,
+own-input reads, tiling) are what render Safari's pages whole, and x86Sim's floor (a Vulkan 1.2 device through its
+promoted extensions, tessellation, layered output, large points, Bresenham lines, maintenance4, cache control and the
+swapchain enabled where reported) is what takes Dozen, by default, with no switch. It also holds `BGR10_XR` in
+`A2B10G10R10_UNORM_PACK32` where `A2R10G10B10` does not render (Dozen), and stores nowhere a masked-out color beside
+a blended second output. The Metal driver is taken from iDroid's release, pinned by its sha256 and checked against
+the library's wire version ([WORKAROUNDS.md](WORKAROUNDS.md)). `X86SIM_RETAIL_GPU=0` boots with software
+rendering.
 
 ## Measured (t3wsl: WSL 2, 14 cores, 23 GB, Intel iGPU through Mesa Dozen)
 
@@ -87,7 +87,10 @@ boots with software rendering.
   a 128 KB trim (`GLIBC_TUNABLES`; `X86SIM_RETAIL_MALLOC=0`: glibc's defaults), and ikernel gives freed malloc pages
   back at once (`IDROID_MADV_FREE_NOW=0`: not). Without the cache, PSS was 10.3-10.4 GB.
 - With the GPU on Dozen: ~51 fps scrolling Settings (2.3-2.4 cores for the whole device) and ~38 fps swiping Home
-  Screen pages (1.7 cores); idle 0.06 cores. Scrolling Settings, Preferences takes ~0.75 cores, backboardd ~0.7,
+  Screen pages (1.7 cores); idle 0.06 cores. That was x86Sim's metal2vulkan before iDroid's series was merged into it
+  (Safari's pages drew clipped then). On the merged one (2026-12-19, two fresh boots with the translation cache):
+  34-35 fps scrolling Settings at 4.6-4.9 cores (backboardd 0.9, Preferences 0.8, gpu-host 0.6 by /proc), 39 fps
+  swiping Home pages at 1.7 cores, idle 0.11-0.12 cores. Scrolling Settings, Preferences takes ~0.75 cores, backboardd ~0.7,
   gpu-host ~0.6 and the launcher's frame bridge ~0.2. Software rendering: 22-23 fps swiping, and it draws no wallpaper
   or glass.
 - With jetsam (below), 10 min after boot: 51-61 processes, the cgroup 2.7-3.4 GB (anon 1.9-2.1 GB), idle 0.07

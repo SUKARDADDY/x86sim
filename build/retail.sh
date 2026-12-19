@@ -81,9 +81,9 @@ apk() {
 # The GPU (RETAIL_GPU=0: none; docs/RETAIL.md "GPU"): Metal in the guest drawn by the host's GPU through iDroid's path,
 # reims-vgpu's paravirtual Metal device on metal2vulkan:
 # - reims-vgpu's host library, headless (the frames come back over ikernel's panel link, not in a window of its own),
-#   on iDroid's metal2vulkan, both from the sources and patches iDroid pins (scripts/gpu-sources.sh; Rust, its
-#   rust-toolchain.toml's nightly). iDroid's metal2vulkan series carries x86Sim's metal2vulkan floor commits (a Vulkan
-#   1.2 device through its promoted extensions, the features Dozen lacks optional), so it runs on Dozen;
+#   from the sources and patches iDroid pins (scripts/gpu-sources.sh; Rust, its rust-toolchain.toml's nightly), on
+#   x86Sim's own metal2vulkan (external/metal2vulkan, the commit this tree pins), which the simulator runs on too: it
+#   carries iDroid's whole metal2vulkan series, merged, and its floor takes a Vulkan 1.2 device such as Dozen;
 # - gpu-host (iDroid's gpu/host), built for Linux with gpu/host/linux's stand-ins for Android's window API;
 # - the guest's Metal driver, reims-graphics.bundle (an arm64e iOS Mach-O): taken from iDroid's release, pinned by its
 #   sha256, until x86Sim builds it on Linux with its own iPhoneOS SDK (docs/WORKAROUNDS.md). Its wire version must be
@@ -94,9 +94,18 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	command -v cargo >/dev/null && command -v unzip >/dev/null || { echo "retail: the GPU part needs cargo (rustup) and unzip (RETAIL_GPU=0 skips it)" >&2; exit 1; }
 	GS=${RETAIL_GPU_SRC:-$X86SIM_SCRATCH/retail/gpu-src}
 	mkdir -p "$GS"
-	# a metal2vulkan copy an earlier build made of x86Sim's own (its stamp): iDroid's goes in its place
-	[ -e "$GS/metal2vulkan/.x86sim-stamp" ] && rm -rf "$GS/metal2vulkan"
-	IDROID_GPU_SRC=$GS "$SRC/scripts/gpu-sources.sh" reims-vgpu metal2vulkan
+	IDROID_GPU_SRC=$GS "$SRC/scripts/gpu-sources.sh" reims-vgpu
+	# reims-vgpu's Cargo.toml takes metal2vulkan from ../metal2vulkan: x86Sim's, at the commit this tree pins, made anew
+	# when that changes (iDroid's own copy, an earlier build's, goes too: it has no stamp)
+	M2V=$GS/metal2vulkan
+	m2v_rev=$(git -C "$X" rev-parse HEAD:external/metal2vulkan)
+	if [ "$(cat "$M2V/.x86sim-stamp" 2>/dev/null)" != "$m2v_rev" ]; then
+		rm -rf "$M2V.new"
+		git clone -q --no-checkout "$X/external/metal2vulkan" "$M2V.new"
+		git -C "$M2V.new" -c advice.detachedHead=false checkout -q "$m2v_rev"
+		echo "$m2v_rev" > "$M2V.new/.x86sim-stamp"
+		rm -rf "$M2V" && mv "$M2V.new" "$M2V"
+	fi
 	GT=$X86SIM_SCRATCH/retail/gpu-target
 	(cd "$GS/reims-vgpu" && export REIMS_VGPU_HEADLESS=1 CARGO_TARGET_DIR=$GT &&
 		nice cargo rustc --release -p reims-vgpu-c --lib --crate-type cdylib --no-default-features --features vulkan \
