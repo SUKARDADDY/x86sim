@@ -53,3 +53,10 @@ from (for Mach-O files: the linker recorded in `LC_BUILD_VERSION`, `lld` = Linux
 ## Open
 
 Nothing of the product, the release or the setup is made on a Mac any more. The Mac remains for comparison: `ref-mac.sh`, `webcov --ref-mac`, XCTestDemo's xcodebuild bundles (on purpose, see above), and the optional FoundationModels relay (a runtime service).
+
+## Retail devices' programs
+
+`make retail` (`build/retail.sh`) builds ikernel (C++20, static, with dynarmic built in) and fwprep (Go) from
+`external/idroid` on Linux. fwprep needs Go at least as new as its `go.mod`; when the host's is older, the script
+downloads the pinned Go release from go.dev once (sha256-checked) into the scratch. Nothing in it comes from a Mac or
+from Apple: the firmware is fetched at run time by `x86sim firmware fetch`, and never committed or shipped.
