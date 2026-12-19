@@ -217,6 +217,11 @@ fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path) -
     if keep > 0 {
         cmd.env("GPU_KEEPALIVE_MS", keep.to_string());
     }
+    // Dozen (Vulkan 1.2, without tessellation, layered output, large points, Bresenham lines or a swapchain) meets
+    // iDroid's metal2vulkan floor only under its Dozen floor (gpu/patches/metal2vulkan, floor::dozen)
+    if g.driver.starts_with("Dozen") {
+        cmd.env("M2V_DOZEN_FLOOR", "1");
+    }
     // SAFETY: prctl in the child before exec: it ends with the boot
     unsafe {
         cmd.pre_exec(|| {

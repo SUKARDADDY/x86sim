@@ -51,7 +51,7 @@ A retail device draws with the host's GPU where it has one, through iDroid's pat
   root at `/System/Library/Extensions`. iOS's Metal loads it for the `RgfxAccelerator` service ikernel's registry
   shows with `--gpu`.
 - ikernel carries the driver's IOKit calls to `gpu-host` over a socket (`x86sim-<device>-gpu.sock` in the run dir).
-- `gpu-host` (a child of the boot) runs reims-vgpu's library on x86Sim's metal2vulkan, on Vulkan, on the device
+- `gpu-host` (a child of the boot) runs reims-vgpu's library on iDroid's metal2vulkan, on Vulkan, on the device
   that the device's `x86sim gpu` setting picks. It is the same choice the simulator phones make
   (`MESA_VK_DEVICE_SELECT` tells the library; its log, with `REIMS_VGPU_LOG=info`, names the pick). `cpu` means
   software rendering: ikernel's own renderer is faster than lavapipe. On Dozen, gpu-host keeps the GPU awake
@@ -60,9 +60,15 @@ A retail device draws with the host's GPU where it has one, through iDroid's pat
   headless.
 
 `build/retail.sh` builds the library and gpu-host from the sources and patches iDroid pins
-(`external/idroid/scripts/gpu-sources.sh`), but on x86Sim's own metal2vulkan (`external/metal2vulkan` and
-`build/retail-patches/metal2vulkan-idroid-compat.patch`): iDroid's pinned one needs Vulkan 1.3 and features Dozen
-lacks, so on WSL the library fell back to llvmpipe. The Metal driver is taken from iDroid's release, pinned by its
+(`external/idroid/scripts/gpu-sources.sh`, `gpu/patches/`). iDroid's metal2vulkan series (its correctness fixes:
+extended-range blends in the shader where Vulkan's blend does not cover Metal's, own-input reads, tiling) is what
+renders Safari's pages whole; on its own it needed Vulkan 1.3 and features Dozen lacks, so on WSL the library fell
+back to llvmpipe. The series now ends with a Dozen floor ported from x86Sim's metal2vulkan floor commits: under
+`M2V_DOZEN_FLOOR`, which the boot gives gpu-host on Dozen, a Vulkan 1.2 device meets the floor through its promoted
+extensions, and tessellation, layered output, large points, Bresenham lines, maintenance4, cache control and the
+swapchain are enabled where reported (the default floor, and so every test table, stays iDroid's); then a `BGR10_XR`
+holding in `A2B10G10R10_UNORM_PACK32` where `A2R10G10B10` does not render (Dozen), and a
+masked-out color beside a blended second output stored nowhere. The Metal driver is taken from iDroid's release, pinned by its
 sha256 and checked against the library's wire version ([WORKAROUNDS.md](WORKAROUNDS.md)). `X86SIM_RETAIL_GPU=0`
 boots with software rendering.
 
@@ -125,6 +131,21 @@ translator's ~13 MB in every process, a widget extension's 30 MB would kill it a
 turns it off. Its kills are in the boot's log (`retail: killed ...`); ikernel's log says who else sends SIGKILL
 (launchd, RunningBoard).
 
+## Dozen with dual-source blending (t3wsl)
+
+t3wsl's Dozen (`~/.local/share/x86sim/dozen`, which `~/.profile`'s `VK_ADD_DRIVER_FILES` names for every simulator
+phone and retail boot) is built from x86sim/mesa `4221a1365f` plus one commit, `t3/dzn-dual-src` (`dualSrcBlend`,
+one dual-source attachment; Direct3D 12 blends a second output on render target 0 alone), with the same meson
+options; `SOURCE` beside it says so. It is no package: nothing updates it but a hand build. The retail library no
+longer needs it (iDroid's series blends a second output in the shader where the device has none); a simulator
+phone's mtlvk takes it at its next start. Before it (sha256 `3efb0b4b...a155451`):
+`libvulkan_dzn.so.pre-dualsrc` and `SOURCE.pre-dualsrc`. To go back, in one step that leaves running processes
+their library:
+
+```sh
+D=~/.local/share/x86sim/dozen; cp -p $D/libvulkan_dzn.so.pre-dualsrc $D/.l && mv -f $D/.l $D/libvulkan_dzn.so && cp -p $D/SOURCE.pre-dualsrc $D/SOURCE
+```
+
 ## Saved translations
 
 ikernel's `--jit-cache <scratch>/retail-jc-<firmware>-gpu|cpu` is on by default (`X86SIM_RETAIL_JITCACHE=0`: off).
@@ -165,17 +186,12 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
 
 ## Not done yet
 
-- **Safari on Dozen:** backboardd's wide-color framebuffer is `BGR10_XR`, which metal2vulkan held only in
-  `A2R10G10B10_UNORM_PACK32`, a format Dozen cannot render; its compositor also blends a second output, which
-  Dozen's `dualSrcBlend` did not offer. Either made backboardd abort ("Metal failed to build render pipeline"), and
-  RunningBoard then ended SpringBoard and every app. `build/retail-patches/metal2vulkan-xr10-fallback.patch` holds
-  `BGR10_XR` in `A2B10G10R10_UNORM_PACK32` there (same bits, red and blue exchanged), and x86sim/mesa's branch
-  `t3/dzn-dual-src` turns on Dozen's dual-source blending; with both Safari opens and loads pages without a
-  respawn. The installed Dozen has no dual-source blending until that Mesa change is built into it. Pages still
-  draw nothing: WebKit's GPU process aborts on a pipeline whose fragment function writes a second output at color
-  2 (`buffer_image_blit_frag_lph`; Direct3D 12 and llvmpipe blend a second output at color 0 only), and
-  RunningBoard ends WebContent with it.
-- **The App Store** does not open (a tap leaves the Home Screen as it is), with or without jetsam.
+- **Heavy web pages:** Safari draws example.com and wikipedia.org whole on Dozen, but apple.com ends with "A problem
+  repeatedly occurred": WebContent faults in JavaScriptCore's JIT code (guest signal 11, and a `brk`), a CPU-side
+  problem, not the GPU's. WebKit's GPU process still has a buffer-to-texture copy into a two-plane
+  `RGB10A8_2P_XR10` texture refused (`TexelPitch`) and an `ASTC4x4LDR` texture (Dozen samples no ASTC).
+- **The App Store** does not open (a tap leaves the Home Screen as it is), with or without jetsam: no process
+  starts and nothing aborts.
 
 - **The Weather widget** says Unavailable: Weather has no location authorization on a new Data volume (not
   confirmed).
