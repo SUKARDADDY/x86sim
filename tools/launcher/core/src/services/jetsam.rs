@@ -46,6 +46,10 @@ const VIEW: &str = "/Volumes/SystemRoot";
 /// daemons every app launch / the home screen talks to
 const HOT: &str = "containermanagerd,containermanagerd_system,trustd,securityd,iconservicesagent,fontservicesd,pkd,\
 appprotectiond,tccd,systemstatusd,usernotificationsd,sleepd,diagnosticd,mobilegestalt,UserEventAgent,nsurlsessiond,cloudd";
+/// a retail device's daemons Settings starts at every open (measured: a Settings open after their reclaim started all
+/// of them again, ~6 cores while it scrolled): HOT there too
+const RETAIL_HOT: &str = "followupd,softwareupdateservicesd,mobileactivationd,FamilyIntents,fileproviderd,filecoordinationd,\
+searchd,progressd,medialibraryd,deleted,findmylocated";
 /// on-demand daemons only a feature in use needs (RAM 5: not mobileassetd, whose relaunch wakes ~8 Siri daemons)
 const DEMAND: &str = "passd,assistant_cdmd,ContextService,STExtractionService,localspeechrecognition,com.apple.datamigrator,\
 com.apple.MobileAsset.DownloadService.Builtin,siriactionsd,assetsubscriptiond,AppIntentsLiveEntityService";
@@ -231,7 +235,7 @@ impl Config {
             xpc_idle: on("XPC"),
             warn: false,
             webkit_with_app: on("WEBKIT"),
-            hot: set_of("HOT", HOT),
+            hot: set_of("HOT", &format!("{HOT},{RETAIL_HOT}")),
             demand: set_of("DEMAND", DEMAND),
             resident: set_of("RESIDENT", RESIDENT),
             dirty_ok: set_of("DIRTY", DIRTY_OK),

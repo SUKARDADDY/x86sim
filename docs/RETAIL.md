@@ -84,7 +84,46 @@ boots with software rendering.
   Screen pages (1.7 cores); idle 0.06 cores. Scrolling Settings, Preferences takes ~0.75 cores, backboardd ~0.7,
   gpu-host ~0.6 and the launcher's frame bridge ~0.2. Software rendering: 22-23 fps swiping, and it draws no wallpaper
   or glass.
+- With jetsam (below), 10 min after boot: 51-61 processes, the cgroup 2.7-3.4 GB (anon 1.9-2.1 GB), idle 0.07
+  cores, ~50 fps scrolling Settings. Using what it reclaimed costs a relaunch: Settings opened after a reclaim took
+  3.3-3.4 cores while it scrolled (2.3 without jetsam), and opened during the first minutes after boot, ~4 cores.
 - Stop: under a second; no ikernel process is left.
+
+## Jetsam
+
+A phone's kernel keeps every process in a jetsam band, tracks the dirty state of the daemons launchd lets exit when
+clean, and kills the idle band first when memory runs short. ikernel answered those calls and kept nothing; with
+`IDROID_JETSAM_DIR` (the boot sets it to `<state>/jetsam`) it keeps them and writes them out
+(`external/idroid/kernel/jetsam.h`), in the format of x86Sim's Darling records:
+
+- `jetsam/<pid>`: band, dirty flags (1 tracked, 2 allows idle exit, 4 dirty), user data, `PRIO_DARWIN_BG`, darwin
+  role, memory limit (MB). From posix_spawn's jetsam attributes (launchd's bands and limits), memorystatus_control
+  (RunningBoard's bands; the task limit, high-water mark and memlimit properties), proc_info DIRTYCONTROL
+  (`proc_track_dirty`, `proc_set_dirty`, `proc_get_dirty`, `proc_clear_dirty`) and setpriority
+  (`PRIO_DARWIN_PROCESS`, `PRIO_DARWIN_ROLE`);
+- `suspended/<pid>` while RunningBoard has it suspended (pid_suspend);
+- `exe/<pid>`: its executable.
+
+`<pid>` is the pid in the device's PID namespace. The boot runs the simulator phones' jetsam policy
+(`core/src/services/jetsam.rs`, [ARCHITECTURE.md](ARCHITECTURE.md#jetsam)) over these, in a thread, on the
+processes of its scope, and kills with SIGKILL only processes still in it. launchd starts what it kills again on
+demand, as on a phone. What it reclaims, with the simulator's `X86SIM_JETSAM_*` knobs:
+
+- extensions suspended for `EXT` s (10): widget and poster extensions (not the wallpaper's poster);
+- apps RunningBoard has suspended for `APP` s (30), the most recent one for `LAST` s (90). On a retail device only
+  suspension counts: it has no openurl to ask SpringBoard, and an app playing in the background is backgrounded but
+  not suspended. Apps are executables under `/Applications/`, `/private/var/containers/Bundle/Application/` or
+  `/System/Library/CoreServices/`: daemons in .app bundles (identityservicesd.app) are daemons;
+- daemons launchd tracks and lets exit when clean, clean and CPU-idle for `IDLE` s (30); daemons app opens use
+  (`HOT`, and on a retail device also those every Settings open starts) for `IDLE_HOT` s (600) while the phone was
+  touched lately, and all daemons while an app is in front. Each relaunch within a minute of a kill doubles that
+  executable's grace; one back at once twice is kept.
+
+Never: SpringBoard, backboardd, PosterBoard, InputUI, the widget renderer, launchd, untracked daemons, and anything
+not in the boot's scope (gpu-host, the boot itself). The memory limits are recorded but not enforced: with the
+translator's ~13 MB in every process, a widget extension's 30 MB would kill it at once. `X86SIM_RETAIL_JETSAM=0`
+turns it off. Its kills are in the boot's log (`retail: killed ...`); ikernel's log says who else sends SIGKILL
+(launchd, RunningBoard).
 
 ## Saved translations
 
@@ -125,6 +164,11 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
   device's root where they differ and registers the daemons (`fwprep job`).
 
 ## Not done yet
+
+- **Safari on Dozen:** opening it makes backboardd abort ("Metal failed to build render pipeline"), and RunningBoard
+  then ends SpringBoard and every app. metal2vulkan has one Vulkan format for `BGR10_XR`, `A2R10G10B10_UNORM_PACK32`,
+  and Dozen cannot render to it. llvmpipe could.
+- **The App Store** does not open (a tap leaves the Home Screen as it is), with or without jetsam.
 
 - **The Weather widget** says Unavailable: Weather has no location authorization on a new Data volume (not
   confirmed).
