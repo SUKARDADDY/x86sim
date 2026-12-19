@@ -199,8 +199,10 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
   about 50 s while nytimes.com loads cold). They ended with "A problem repeatedly occurred" until ikernel applied a
   guest IC IVAU at once (`external/idroid` kernel/jit.cpp): JavaScriptCore rewrites JIT code and runs it on the same
   thread, which had gone on with the old translation.
-- **The App Store** does not open (a tap leaves the Home Screen as it is), with or without jetsam: no process
-  starts and nothing aborts.
+- **The App Store** opens (2026-12-19, on a device in use and on a new one, the second a minute after its first boot
+  ended): its What's New and Personalized Ads sheets, then Today, which says "Cannot Connect" (the store's own
+  servers; not looked into, as signing in is not done here). Its launch is in launchd's log
+  (`<device>/volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log`, "Successfully spawned AppStore").
 
 - **The Weather widget** says Unavailable: Weather has no location authorization on a new Data volume (not
   confirmed).
