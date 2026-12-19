@@ -88,9 +88,13 @@ rendering.
   back at once (`IDROID_MADV_FREE_NOW=0`: not). Without the cache, PSS was 10.3-10.4 GB.
 - With the GPU on Dozen: ~51 fps scrolling Settings (2.3-2.4 cores for the whole device) and ~38 fps swiping Home
   Screen pages (1.7 cores); idle 0.06 cores. That was x86Sim's metal2vulkan before iDroid's series was merged into it
-  (Safari's pages drew clipped then). On the merged one (2026-12-19, two fresh boots with the translation cache):
-  34-35 fps scrolling Settings at 4.6-4.9 cores (backboardd 0.9, Preferences 0.8, gpu-host 0.6 by /proc), 39 fps
-  swiping Home pages at 1.7 cores, idle 0.11-0.12 cores. Scrolling Settings, Preferences takes ~0.75 cores, backboardd ~0.7,
+  (Safari's pages drew clipped then). The merged one draws as fast (2026-12-19, its library and the fork's swapped on
+  the same device, alternating fresh boots): Settings' first scroll 150 s after boot 42.6-44.3 fps at 3.2-3.4 cores
+  merged, 40.8-45.4 at 3.1-3.4 the fork's; later scrolls of the same boot 48.6-49.3 fps at 2.6-2.7 merged, 47.1-48.2
+  at 2.8-2.9 the fork's; Home pages ~40 fps at 1.6 cores both. Measured within 2 min of a boot, Settings scrolls at
+  35-38 fps at 4-4.9 cores on either: the daemons that start after the Home Screen (Spotlight, maild, dasd) take
+  about 2 cores then. After ikernel is rebuilt, the first boots also translate afresh (its build ID keys the
+  translation cache). Scrolling Settings, Preferences takes ~0.75 cores, backboardd ~0.7,
   gpu-host ~0.6 and the launcher's frame bridge ~0.2. Software rendering: 22-23 fps swiping, and it draws no wallpaper
   or glass.
 - With jetsam (below), 10 min after boot: 51-61 processes, the cgroup 2.7-3.4 GB (anon 1.9-2.1 GB), idle 0.07
