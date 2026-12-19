@@ -19,13 +19,17 @@ x86sim device create --retail phone1          # or --model "iPhone 14 (retail)"
 x86sim start phone1                           # Home Screen in ~55-65 s (a new device's first boot: ~155 s)
 x86sim --phone phone1 screenshot shot.png
 x86sim --phone phone1 tap 719 1772            # device pixels; swipe, home, button side|volup|voldown, type
+x86sim --phone phone1 install App.ipa         # an unencrypted .ipa or .app, through the guest's installer
+x86sim --phone phone1 audio record --secs 5 out.wav
 x86sim stop phone1
 x86sim device delete phone1
 x86sim firmware list [--json] | delete iPhone14,7
 ```
 
-In the hub a retail device is listed with the others (model "iPhone 14", OS "iOS 27.2.1"). Its screen streams, and
-touches, buttons and keys from the page reach it. `x86sim device list --json` (MCP `phones_list`) gives it
+In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.2.1"). Its screen and sound
+stream, and touches, buttons and keys from the page reach it. Its page leaves out what only a simulator device has
+(network capture, Accessibility, Web Inspector, Features, Simulate, Location, watch pairing). **Add device** has a
+Retail family whose versions are the firmwares; Download fetches one. `x86sim device list --json` (MCP `phones_list`) gives it
 `"kind": "retail"`.
 
 ## How it fits
@@ -92,17 +96,39 @@ There is one cache per rendering mode, because ikernel patches the shared cache'
 The first version copied the image into the first process instead. That made the warm boot 254 s: every forked
 process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
 
+## Network, sound, apps
+
+- **Network:** the boot publishes the host's network beside the device's root as iDroid's Android app does
+  (`retail/net.rs`). That is `network-v4`, with the default route's address, mask, gateway and interface, and
+  `network-dns`, with resolv.conf's servers (systemd-resolved's upstream ones behind its stub). iDroid's guest
+  `idroid-dns` answers name lookups through ikernel and gives configd en0's service. Sockets are the host's.
+  Safari loads pages. A location fix goes over ikernel's battery link (`X86SIM_RETAIL_LOCATION=lat,lon`, else
+  Apple Park).
+- **Sound:** ikernel's speaker link becomes an output stream of the device's simaudio service, run in the boot as
+  a simulator boot runs it (`retail/audio.rs`). So the hub's sound, `x86sim audio record` and the host's playback
+  (`X86SIM_AUDIO=1`) work as for a simulator device.
+- **Apps:** `x86sim install` hands an `.ipa` or `.app` to iDroid's guest installer, idroid-installd, through its
+  inbox (`retail/install.rs`). The device's root is reached through its ikernel's `/proc` root, because the
+  overlay is only in the boot's mount namespace. The daemon makes the containers, signs unsigned code ad hoc and
+  has LaunchServices register the app. FairPlay-encrypted App Store apps are refused.
+- **Guest components:** idroid-dns, idroid-installd and the speaker's HAL driver come from iDroid's release APK,
+  pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into the
+  device's root where they differ and registers the daemons (`fwprep job`).
+
 ## Not done yet
 
-- Guest networking: the Weather widget says "Unavailable" (ikernel's `--wifi-socket`; iDroid's app bridges
-  Android's network).
-- Sound (ikernel's audio link is served at `x86sim-<device>-audio.sock`; nothing reads it yet), the camera, the
-  location, and the motion sensors (all are links ikernel has).
-- The GPU's frame rate on a discrete GPU, and pipelining frames deeper (one frame's GPU work waits for the last).
-- The guest's Metal driver built by x86Sim (needs an iPhoneOS SDK: Xcode.xip, `x86sim dev setup sdk --xip`).
-- simhid commands without a panel-link equivalent: wheel, orientation, shake, biometric, gamepad. The hub's
-  rotation and Face ID controls do nothing on a retail device.
-- App install (`x86sim install`), simctl-style app commands, the accessibility reader and the pools are simulator
-  features: they refuse or do nothing on a retail device.
-- Host limits: a retail boot is not in the limits queue (it only checks available memory).
-- One firmware: iPhone 14, iOS 27.2.1. fwprep knows others (an Apple Watch's); x86Sim's table lists one.
+- **Frame rate:** about 20 fps swiping Home Screen pages and about 10 fps scrolling Settings, against the
+  simulator's 43–46, on t3wsl's Intel iGPU. The device uses 8–9 cores meanwhile. ikernel's swaps are already
+  queued without a depth limit, and `--no-frame-pace` changed nothing.
+- **The Weather widget** says Unavailable: Weather has no location authorization on a new Data volume (not
+  confirmed).
+- **A new device's first boot:** the Home Screen shows icon placeholders that fill in over ~90 s, as iOS builds
+  its icon caches.
+- **The guest's Mach-Os** (the Metal driver, the daemons, the HAL driver) are iDroid's builds. x86Sim builds none
+  of them yet: that needs an iPhoneOS SDK (Xcode.xip) and its no-Xcode toolchain.
+- **simhid commands without a panel-link equivalent:** wheel, orientation, shake, biometric and gamepad. `x86sim
+  type` needs the simulator's accessibility reader; keys work (`x86sim key`, the hub's keyboard).
+- **Simulator-only features:** simctl app commands (launch, terminate, listapps), the accessibility reader, the
+  pools, erase and clone.
+- **Host limits:** a retail boot is not in the limits queue; it only checks available memory.
+- **Firmwares:** one, the iPhone 14's iOS 27.2.1.
