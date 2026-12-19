@@ -5,12 +5,12 @@
 #   execs $PREFIX/bin/darlingserver, darlingserver overlays $PREFIX/libexec/darling) and installed with DESTDIR into
 #   $OUT/destdir. The setup wizard's privileged step copies it to /opt/x86sim/darling-<version> (root-owned, bin/darling
 #   setuid) and points the /opt/x86sim/darling symlink at it.
-#   JOBS (default nproc), STEPS (default "darling arm64jit arm64host mtlvk launcher lavapipe dscbuilder")
+#   JOBS (default nproc), STEPS (default "darling arm64jit arm64host mtlvk launcher retail lavapipe dscbuilder")
 set -e
 X=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$(mkdir -p "${OUT:-$X/build/release/out}" && cd "${OUT:-$X/build/release/out}" && pwd)
 JOBS=${JOBS:-$(nproc)}
-STEPS=${STEPS:-darling arm64jit arm64host mtlvk launcher lavapipe dscbuilder}
+STEPS=${STEPS:-darling arm64jit arm64host mtlvk launcher retail lavapipe dscbuilder}
 PREFIX=/opt/x86sim/darling
 DB=$OUT/dbuild
 DEST=$OUT/destdir
@@ -73,6 +73,11 @@ mtlvk)
 launcher)
 	step "launcher"
 	(cd "$X/tools/launcher" && CARGO_TARGET_DIR=$OUT/cargo-launcher cargo build --release --locked -q)
+	;;
+retail)
+	# ikernel and fwprep for retail devices (build/retail.sh; external/idroid, with external/dynarmic built in)
+	step "retail"
+	RETAIL_BUILD=$OUT/build-ikernel JOBS=$JOBS "$X/build/retail.sh" "$OUT/retail" > "$OUT/retail.log" 2>&1 || { grep -E 'FAILED|error' "$OUT/retail.log" | head -30; tail -20 "$OUT/retail.log"; exit 1; }
 	;;
 lavapipe)
 	# Mesa's CPU Vulkan driver for the GPU setting "cpu" (build/lavapipe.sh; skipped when $OUT/lavapipe is this version)
