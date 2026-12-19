@@ -338,24 +338,13 @@ pub fn list() -> FirmwareList {
                 os: f.os(),
                 build: f.build.into(),
                 installed: f.ready(),
-                size_bytes: if f.dir().exists() { du(&f.dir()) } else { 0 },
+                size_bytes: if f.dir().exists() { crate::host::dir_size(&f.dir()) } else { 0 },
                 devices: devs.iter().filter(|i| i.retail.as_deref() == Some(f.id().as_str())).map(|i| i.name.clone()).collect(),
                 url: f.url.into(),
             })
             .collect(),
         ..Default::default()
     }
-}
-
-/// Bytes a folder takes on disk (allocated blocks: the disk images are sparse)
-fn du(p: &Path) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(m) = p.symlink_metadata() else { return 0 };
-    let own = m.blocks() * 512;
-    if !m.is_dir() {
-        return own;
-    }
-    own + std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| du(&e.path())).sum::<u64>()
 }
 
 /// Downloads and prepares a firmware (`x86sim firmware fetch`): the IPSW's members by range ([`ipsw::fetch`]),
