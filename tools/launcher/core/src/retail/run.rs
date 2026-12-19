@@ -101,6 +101,10 @@ fn spawn_ikernel(dir: &Path, argv: &[CString], log: &Path) -> Result<libc::pid_t
             libc::sigemptyset(&mut none);
             libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
             libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 4u32 /* CLOSE_RANGE_CLOEXEC */);
+            // ikernel without ASLR (it is static: its own addresses are fixed; the guest's layout is ikernel's own):
+            // every boot then has the same translator layout, so the saved translations' relocated image is mapped
+            // as it is, shared, by every process of every boot (ikernel --jit-cache)
+            libc::personality(0x0040000 /* ADDR_NO_RANDOMIZE */);
             libc::execv(prog.as_ptr(), ptrs.as_ptr());
             libc::_exit(127);
         }
