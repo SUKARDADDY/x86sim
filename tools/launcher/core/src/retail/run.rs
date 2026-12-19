@@ -116,6 +116,28 @@ fn spawn_ikernel(dir: &Path, argv: &[CString], log: &Path) -> Result<libc::pid_t
     }
 }
 
+/// A location fix on the battery link ('IDLC', kernel/sensors.h): X86SIM_RETAIL_LOCATION="lat,lon", else Apple Park, as
+/// Apple's simulator's default location
+fn location_fix() -> Vec<u8> {
+    let (lat, lon) = std::env::var("X86SIM_RETAIL_LOCATION")
+        .ok()
+        .and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?))))
+        .unwrap_or((37.3349, -122.0090));
+    let mut r = Vec::with_capacity(48);
+    r.extend_from_slice(b"IDLC");
+    r.extend_from_slice(&lat.to_le_bytes());
+    r.extend_from_slice(&lon.to_le_bytes());
+    // altitude, horizontal and vertical accuracy (m), speed and course not known
+    for v in [20.0f32, 5.0, 10.0, -1.0, -1.0] {
+        r.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: plain libc call into a local
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) };
+    r.extend_from_slice(&(ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64).to_le_bytes());
+    r
+}
+
 /// A full battery on ikernel's battery link ('IDBT', kernel/hostlink.h): 100 %, full, on AC power. Sent once each
 /// time the link is there (it is served from launchd's start; MobileGestalt reads whether there is a battery once).
 fn serve_battery(sock: std::path::PathBuf, alive: Arc<AtomicBool>) {
@@ -127,7 +149,7 @@ fn serve_battery(sock: std::path::PathBuf, alive: Arc<AtomicBool>) {
     }
     while alive.load(Ordering::SeqCst) {
         if let Ok(mut s) = std::os::unix::net::UnixStream::connect(&sock) {
-            if std::io::Write::write_all(&mut s, &rec).is_ok() {
+            if std::io::Write::write_all(&mut s, &rec).is_ok() && std::io::Write::write_all(&mut s, &location_fix()).is_ok() {
                 // held open: the link ends when ikernel does
                 let mut b = [0u8; 64];
                 while std::io::Read::read(&mut s, &mut b).is_ok_and(|n| n > 0) {}
