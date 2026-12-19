@@ -331,19 +331,24 @@ pub fn command(link: &Link, line: &str) -> Result<(), String> {
 
 /// Serves simhid's socket for the device (`data/simhid.sock`, what hid.rs and the hub connect to): one thread per
 /// client, a line per command
-pub fn serve_input(sock: PathBuf, link: Link, alive: Arc<AtomicBool>) -> std::io::Result<()> {
+/// The input socket's commands; `touched` (the jetsam's input mark), when given, is rewritten at each, so its mtime says
+/// when the phone was last used
+pub fn serve_input(sock: PathBuf, link: Link, alive: Arc<AtomicBool>, touched: Option<PathBuf>) -> std::io::Result<()> {
     let _ = std::fs::remove_file(&sock);
     let l = UnixListener::bind(&sock)?;
     l.set_nonblocking(true)?;
     while alive.load(Ordering::SeqCst) {
         match l.accept() {
             Ok((c, _)) => {
-                let link = link.clone();
+                let (link, touched) = (link.clone(), touched.clone());
                 std::thread::spawn(move || {
                     let _ = c.set_nonblocking(false);
                     let mut out = c.try_clone().ok();
                     for line in std::io::BufReader::new(c).lines() {
                         let Ok(line) = line else { break };
+                        if let Some(t) = &touched {
+                            let _ = std::fs::write(t, b"");
+                        }
                         if let Err(e) = command(&link, line.trim()) {
                             if let Some(o) = out.as_mut() {
                                 let _ = writeln!(o, "error {e}");

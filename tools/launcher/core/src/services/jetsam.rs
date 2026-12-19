@@ -165,6 +165,13 @@ pub struct Config {
     audio_out: PathBuf,
     /// parked executables (X86SIM_A64_SLIM_PARK) hold next to no memory
     parked: Vec<String>,
+    /// a retail device's: an app counts as in the background only while RunningBoard has it suspended (no openurl
+    /// there, and no per-app audio marks: an app playing in the background is backgrounded but not suspended)
+    apps_need_suspension: bool,
+    /// where apps are (empty: any .app bundle's executable is an app). A retail device's firmware also has daemons in
+    /// .app bundles (identityservicesd.app): taken for an app that is never suspended, it kept every daemon on its
+    /// longest grace, as if an app were always in front
+    app_roots: Vec<String>,
 }
 
 impl Config {
@@ -172,11 +179,7 @@ impl Config {
     pub fn from_env() -> anyhow::Result<Config> {
         let cfg = crate::config::load();
         let prefix = cfg.get("X86SIM_DPREFIX").cloned().ok_or_else(|| anyhow::anyhow!("X86SIM_DPREFIX is not set"))?;
-        let mut knobs = HashMap::new();
-        for (k, d) in KNOBS {
-            let v = env(&format!("X86SIM_JETSAM_{k}"));
-            knobs.insert(k, v.as_deref().map_or(Ok(d), |v| v.trim().parse()).map_err(|_| anyhow::anyhow!("X86SIM_JETSAM_{k}={v:?}: not a number"))?);
-        }
+        let knobs = knobs()?;
         let mut resident = set_of("RESIDENT", RESIDENT);
         if env("X86SIM_JETSAM_RESIDENT").is_none() {
             // asked for again at once after every kill: gamecontrollerd, the watch face's chronod and healthd, visionOS
@@ -209,6 +212,37 @@ impl Config {
             dbg_dir: simenv("X86SIM_A64_DEBUG_DIR"),
             audio_out: PathBuf::from(env("X86SIM_STATE").unwrap_or_default()).join("simaudio-out"),
             parked: park.trim().split(',').filter(|k| !k.is_empty()).map(str::to_string).collect(),
+            apps_need_suspension: false,
+            app_roots: vec![],
+        })
+    }
+
+    /// A retail device's (docs/RETAIL.md "Jetsam"): `dir` is ikernel's IDROID_JETSAM_DIR (jetsam/ and suspended/ marks
+    /// in Darling's format, exe/ the guest executables), and its tmp/x86sim-input the last touch. No simulator memory
+    /// warning and no openurl; apps on RunningBoard's suspension alone.
+    pub fn retail(dir: &Path) -> anyhow::Result<Config> {
+        Ok(Config {
+            knobs: knobs()?,
+            prefix: String::new(),
+            dir: dir.join("suspended"),
+            jdir: dir.join("jetsam"),
+            data: dir.to_path_buf(),
+            daemons: on("DAEMONS"),
+            xpc_idle: on("XPC"),
+            warn: false,
+            webkit_with_app: on("WEBKIT"),
+            hot: set_of("HOT", HOT),
+            demand: set_of("DEMAND", DEMAND),
+            resident: set_of("RESIDENT", RESIDENT),
+            dirty_ok: set_of("DIRTY", DIRTY_OK),
+            udid: None,
+            dbg_dir: None,
+            audio_out: dir.join("audio-out"),
+            parked: vec![],
+            apps_need_suspension: true,
+            app_roots: ["/Applications/", "/private/var/containers/Bundle/Application/", "/var/containers/Bundle/Application/", "/System/Library/CoreServices/"]
+                .map(String::from)
+                .to_vec(),
         })
     }
 
@@ -216,9 +250,24 @@ impl Config {
         self.knobs[k]
     }
 
+    /// An app's executable (not an extension's, nor a daemon's in an .app bundle outside the app roots)
+    fn is_app(&self, exe: &str) -> bool {
+        exe.contains(".app/") && !exe.contains(".appex/") && (self.app_roots.is_empty() || self.app_roots.iter().any(|r| exe.starts_with(r.as_str())))
+    }
+
     fn front(&self) -> PathBuf {
         self.data.join("tmp/x86sim-frontmost")
     }
+}
+
+/// X86SIM_JETSAM_<knob>s over their defaults
+fn knobs() -> anyhow::Result<HashMap<&'static str, f64>> {
+    let mut knobs = HashMap::new();
+    for (k, d) in KNOBS {
+        let v = env(&format!("X86SIM_JETSAM_{k}"));
+        knobs.insert(k, v.as_deref().map_or(Ok(d), |v| v.trim().parse()).map_err(|_| anyhow::anyhow!("X86SIM_JETSAM_{k}={v:?}: not a number"))?);
+    }
+    Ok(knobs)
 }
 
 fn mtime(p: &Path) -> Option<f64> {
@@ -508,6 +557,106 @@ impl World for Live {
     }
 }
 
+// ---- a retail device ----
+
+/// A retail device (x86Sim's retail iPhone, docs/RETAIL.md "Jetsam"): ikernel records the guest's memorystatus state
+/// (kernel/jetsam.h) for the processes of the boot's cgroup, keyed by their pid in the device's PID namespace
+pub struct Retail {
+    cfg: Config,
+    cg: PathBuf,
+    exe: PathBuf,
+    boot: f64,
+    clk: f64,
+}
+
+impl Retail {
+    pub fn new(cfg: Config, dir: &Path, cg: PathBuf) -> Retail {
+        let up: f64 = std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split_whitespace().next()?.parse().ok()).unwrap_or(0.0);
+        // SAFETY: sysconf has no preconditions
+        let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+        Retail { cfg, cg, exe: dir.join("exe"), boot: now() - up, clk }
+    }
+
+    fn in_cgroup(&self, lpid: i64) -> bool {
+        crate::oom::cgroup_pids(&self.cg).is_some_and(|v| v.iter().any(|&p| i64::from(p) == lpid))
+    }
+}
+
+impl World for Retail {
+    fn now(&mut self) -> f64 {
+        now()
+    }
+
+    fn procs(&mut self) -> Procs {
+        let mut out = vec![];
+        for p in crate::oom::cgroup_pids(&self.cg).unwrap_or_default() {
+            let Ok(status) = std::fs::read_to_string(format!("/proc/{p}/status")) else { continue };
+            let Some(dpid) = status.lines().find_map(|l| l.strip_prefix("NSpid:")).and_then(|l| l.split_whitespace().last()?.parse::<i64>().ok()) else { continue };
+            let Ok(st) = std::fs::read_to_string(format!("/proc/{p}/stat")) else { continue };
+            let Some(f) = stat_fields(&st).filter(|f| f.len() > 19) else { continue };
+            if f[0] == "Z" || f[0] == "X" {
+                continue;
+            }
+            let n = |s: &str| s.parse::<i64>().ok();
+            let (Some(t0), Some(ut), Some(stt)) = (n(f[19]), n(f[11]), n(f[12])) else { continue };
+            let start = self.boot + t0 as f64 / self.clk;
+            // no executable recorded: not a guest process (gpu-host, the boot itself); one older than the process: an
+            // earlier process's
+            let ef = self.exe.join(dpid.to_string());
+            if !mtime(&ef).is_some_and(|mt| mt + 1.0 >= start) {
+                continue;
+            }
+            let Ok(exe) = std::fs::read_to_string(&ef) else { continue };
+            out.push((dpid, Proc { lpid: i64::from(p), exe, start, cpu: (ut + stt) as f64 / self.clk }));
+        }
+        out
+    }
+
+    fn marks(&mut self, jetsam: bool) -> Marks {
+        read_marks(if jetsam { &self.cfg.jdir } else { &self.cfg.dir }, jetsam)
+    }
+
+    fn ask_front(&mut self, _: &[i64]) {}
+
+    fn front_state(&mut self) -> Option<Front> {
+        None
+    }
+
+    fn wait_front(&mut self, _: &[i64], _: &[(i64, String)]) -> Option<Front> {
+        None
+    }
+
+    fn start_of(&mut self, lpid: i64) -> f64 {
+        let st = std::fs::read_to_string(format!("/proc/{lpid}/stat")).unwrap_or_default();
+        stat_fields(&st).and_then(|f| f.get(19)?.parse::<i64>().ok()).map_or(0.0, |t| self.boot + t as f64 / self.clk)
+    }
+
+    fn kill(&mut self, lpid: i64) -> bool {
+        // a process of this device only
+        // SAFETY: kill(2) has no memory preconditions
+        self.in_cgroup(lpid) && i32::try_from(lpid).is_ok_and(|p| p > 0 && unsafe { libc::kill(p, libc::SIGKILL) } == 0)
+    }
+}
+
+/// A retail boot's jetsam, until `alive` goes false: `dir` is ikernel's IDROID_JETSAM_DIR; the processes are those of
+/// this process's cgroup (the boot's scope)
+pub fn run_retail(dir: &Path, alive: &std::sync::atomic::AtomicBool) -> anyhow::Result<()> {
+    let own = std::fs::read_to_string("/proc/self/cgroup")?;
+    let rel = own.lines().find_map(|l| l.strip_prefix("0::")).ok_or_else(|| anyhow::anyhow!("no cgroup v2 of its own"))?;
+    let cg = Path::new("/sys/fs/cgroup").join(rel.trim_start_matches('/'));
+    // without a scope of its own (no systemd user manager) the cgroup is the caller's: nothing to reclaim from
+    anyhow::ensure!(rel.rsplit('/').next().is_some_and(|u| u.starts_with("x86sim-retail-") && u.ends_with(".scope")), "{}: not a device's scope", cg.display());
+    let cfg = Config::retail(dir)?;
+    let start = now();
+    let mut w = Retail::new(cfg.clone(), dir, cg);
+    let mut j = Jetsam::new(cfg, start);
+    while alive.load(std::sync::atomic::Ordering::SeqCst) {
+        j.sweep(&mut w, false, false);
+        std::thread::sleep(Duration::from_secs_f64(POLL));
+    }
+    Ok(())
+}
+
 #[derive(Default, Debug)]
 struct Seen {
     cpu: Vec<(f64, f64)>,
@@ -641,6 +790,9 @@ impl Jetsam {
         if audio && self.cfg.audio_out.join(r.lpid.to_string()).exists() {
             fore.push("playing audio".into());
         }
+        if self.cfg.apps_need_suspension && !sm {
+            back.clear();
+        }
         (back, fore)
     }
 
@@ -692,7 +844,7 @@ impl Jetsam {
             self.killed_at.remove(&p.exe);
             let n = *self.kills.entry(p.exe.clone()).and_modify(|n| *n += 1).or_insert(1);
             let name = name_of(&p.exe);
-            if p.start < k + self.cfg.k("INSTANT") && !p.exe.contains(".app/") && !p.exe.contains(".appex/") {
+            if p.start < k + self.cfg.k("INSTANT") && !self.cfg.is_app(&p.exe) && !p.exe.contains(".appex/") {
                 let i = *self.instant.entry(p.exe.clone()).and_modify(|n| *n += 1).or_insert(1);
                 if i >= 2 && self.cfg.resident.insert(name.to_string()) {
                     info!("{name} is in use (back at once twice): kept from now on");
@@ -752,7 +904,7 @@ impl Jetsam {
                 println!("  parked {:<40} pid {dpid}", name_of(&p.exe));
             }
         }
-        let mut app_rows: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].exe.contains(".app/") && !rows[i].exe.contains(".appex/") && !has_any(&rows[i].exe, NEVER)).collect();
+        let mut app_rows: Vec<usize> = (0..rows.len()).filter(|&i| self.cfg.is_app(&rows[i].exe) && !has_any(&rows[i].exe, NEVER)).collect();
         // issue #60: no app is reclaimed while a UI test's runner lives (Apple's simulator has no jetsam in a test)
         let runners: Vec<usize> = app_rows.iter().copied().filter(|&i| self.test_runner(&rows[i].exe)).collect();
         app_rows.retain(|i| !runners.contains(i));
@@ -863,7 +1015,7 @@ impl Jetsam {
             let Some(jm) = r.jm.as_ref().filter(|j| j.1.len() >= 2) else { continue };
             let (dirty, name) = (jm.1[1], name_of(&r.exe));
             let idle_exit = dirty & 2 != 0 || self.cfg.demand.contains(name) || (self.cfg.xpc_idle && r.exe.contains(".xpc/"));
-            if r.exe.contains(".app/") || !self.cfg.daemons || self.cfg.resident.contains(name) || dirty & 1 == 0 || !idle_exit {
+            if self.cfg.is_app(&r.exe) || !self.cfg.daemons || self.cfg.resident.contains(name) || dirty & 1 == 0 || !idle_exit {
                 continue;
             }
             let st = self.seen.get_mut(&r.key).unwrap();

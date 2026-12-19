@@ -316,6 +316,24 @@ pub fn run(dir: &Path) -> Result<i32> {
     if std::env::var_os("GLIBC_TUNABLES").is_none() && std::env::var("X86SIM_RETAIL_MALLOC").as_deref() != Ok("0") {
         std::env::set_var("GLIBC_TUNABLES", "glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=131072:glibc.malloc.mmap_threshold=131072");
     }
+    // jetsam (docs/RETAIL.md "Jetsam"; X86SIM_RETAIL_JETSAM=0: off): ikernel records the guest's memorystatus state in
+    // <state>/jetsam (IDROID_JETSAM_DIR, kernel/jetsam.h), and this boot reclaims idle daemons, suspended extensions
+    // and suspended background apps from it with the simulator's policy (services/jetsam.rs)
+    let jetsam = (std::env::var("X86SIM_RETAIL_JETSAM").as_deref() != Ok("0") && std::env::var_os("X86SIM_RETAIL_SCOPE").is_some())
+        .then(|| inst.state_dir.join("jetsam"));
+    match &jetsam {
+        Some(j) => {
+            let _ = std::fs::remove_dir_all(j);
+            for s in ["jetsam", "suspended", "exe", "tmp"] {
+                std::fs::create_dir_all(j.join(s))?;
+            }
+            std::env::set_var("IDROID_JETSAM_DIR", j);
+        }
+        None => {
+            let _ = std::fs::remove_dir_all(inst.state_dir.join("jetsam"));
+            std::env::remove_var("IDROID_JETSAM_DIR");
+        }
+    }
     std::env::set_var("X86SIM_AUDIO_PLAYBACK", if crate::config::get("X86SIM_AUDIO").as_deref().unwrap_or("0") == "0" { "0" } else { "1" });
     enter(&fw.root(), &p.upper, &p.work, &p.root)?;
     eprintln!("retail: {} ({} {}) on {}", inst.name, fw.model, fw.os(), fw.root().display());
@@ -351,9 +369,18 @@ pub fn run(dir: &Path) -> Result<i32> {
     }
     {
         let (sock, link, alive) = (inst.sock.clone(), link.clone(), alive.clone());
+        let touched = jetsam.as_ref().map(|j| j.join("tmp/x86sim-input"));
         std::thread::spawn(move || {
-            if let Err(e) = super::panel::serve_input(sock.clone(), link, alive) {
+            if let Err(e) = super::panel::serve_input(sock.clone(), link, alive, touched) {
                 eprintln!("retail: input socket {}: {e}", sock.display());
+            }
+        });
+    }
+    if let Some(j) = jetsam.clone() {
+        let alive = alive.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = crate::services::jetsam::run_retail(&j, &alive) {
+                eprintln!("retail: jetsam: {e:#}");
             }
         });
     }
