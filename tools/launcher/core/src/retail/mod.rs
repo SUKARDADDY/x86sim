@@ -135,6 +135,12 @@ pub fn bin(name: &str) -> PathBuf {
     crate::aot::bin().parent().map(|d| d.join(name)).filter(|p| p.is_file()).unwrap_or(built)
 }
 
+/// Where a firmware's saved translations go (ikernel --jit-cache): the scratch, as a runtime's JIT cache
+/// (`sim::jc_for`); shared by every device of the firmware
+pub fn jit_cache_dir(fw: &Firmware) -> PathBuf {
+    crate::aot::scratch().join(format!("retail-jc-{}", fw.id()))
+}
+
 /// A device's paths
 pub struct Paths {
     /// where the device sees its file system: the overlay's mount point (empty outside the boot's namespace)

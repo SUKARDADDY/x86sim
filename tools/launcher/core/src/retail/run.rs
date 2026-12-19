@@ -198,6 +198,14 @@ pub fn run(dir: &Path) -> Result<i32> {
     for kv in std::env::var("X86SIM_RETAIL_ENV").unwrap_or_default().split_whitespace() {
         args.extend(["--system-env".into(), kv.into()]);
     }
+    // the shared cache's translations saved across boots (ikernel --jit-cache): opt-in, X86SIM_RETAIL_JITCACHE=1.
+    // Experimental: SpringBoard's image (~290 MB) loaded in launchd made the warm boot slower, not faster (every
+    // process wrote to its pages; 21 GB used); docs/RETAIL.md
+    if std::env::var("X86SIM_RETAIL_JITCACHE").as_deref() == Ok("1") {
+        let jc = super::jit_cache_dir(fw);
+        let _ = std::fs::create_dir_all(&jc);
+        args.extend(["--jit-cache".into(), jc.display().to_string()]);
+    }
     args.push("/sbin/launchd".into());
     let argv: Vec<CString> = args.iter().map(cstr).collect();
     let _ = std::fs::write(&p.log, b"");
