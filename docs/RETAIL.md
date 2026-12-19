@@ -39,30 +39,58 @@ touches, buttons and keys from the page reach it. `x86sim device list --json` (M
 | Battery | `retail/run.rs` | ikernel's battery link gets a full battery on AC power |
 | Launcher | core `instance.rs`, `devlife.rs` | `Instance::retail`. The boot stands in for launchd_sim: state, processes, memory, uptime and home detection work as for a simulator device. The simulator liveness probe is skipped |
 
-## Measured (t3wsl: WSL 2, 14 cores, 23 GB)
+## GPU
+
+A retail device draws with the host's GPU where it has one, through iDroid's path (`external/idroid/gpu/README.md`):
+
+- The guest's Metal driver, `reims-graphics.bundle` (reims-vgpu's paravirtual Metal device), sits in the device's
+  root at `/System/Library/Extensions`. iOS's Metal loads it for the `RgfxAccelerator` service ikernel's registry
+  shows with `--gpu`.
+- ikernel carries the driver's IOKit calls to `gpu-host` over a socket (`x86sim-<device>-gpu.sock` in the run dir).
+- `gpu-host` (a child of the boot) runs reims-vgpu's library on metal2vulkan, on Vulkan, on the device that the
+  device's `x86sim gpu` setting picks. It is the same choice the simulator phones make (`MESA_VK_DEVICE_SELECT`
+  tells the library). `cpu` means software rendering: ikernel's own renderer is faster than lavapipe.
+- Frames come back over ikernel's panel link into the frame ring. There is no window, and the library is built
+  headless.
+
+`build/retail.sh` builds the library and gpu-host from the sources and patches iDroid pins
+(`external/idroid/scripts/gpu-sources.sh`). The Metal driver is taken from iDroid's release, pinned by its
+sha256 and checked against the library's wire version ([WORKAROUNDS.md](WORKAROUNDS.md)). `X86SIM_RETAIL_GPU=0`
+boots with software rendering.
+
+## Measured (t3wsl: WSL 2, 14 cores, 23 GB, Intel iGPU through Mesa Dozen)
 
 - Firmware fetch and prepare: ~4 min download (~50 MB/s), ~1 min `fwprep install`.
-- Boot to the Home Screen (the launcher's "running"): 155 s for a new device's first boot, which builds its caches;
-  52-67 s for later boots.
-- A booted device takes 12-16 GB on this host (PSS: about 200 processes, each translating its own code). `start`
-  refuses below 9.5 GB available (`X86SIM_LIMITS=0` overrides).
+- Boot to the Home Screen (the launcher's "running"):
+  - a new device's first boot: 142-155 s (iOS builds its caches; the icons fill in over the next 90 s);
+  - later boots without the translation cache: 52-67 s;
+  - with the cache: 31-35 s.
+- Memory, 60 s after the Home Screen (PSS of every process of the device):
+  - without the cache: 10.3-10.4 GB, plus gpu-host's 1 GB with the GPU;
+  - with the cache: 5.9 GB in software rendering, 6.9-7.0 GB with the GPU (gpu-host included).
+- Swiping between Home Screen pages: ~20 fps with the GPU, 22-23 fps with software rendering (which draws no
+  wallpaper or glass). On this iGPU the GPU is the limit: 35-45 ms of GPU time a frame at 1170×2532, 22-27 ms at
+  780×1688 (`--phone-display 780x1688@2` through `X86SIM_RETAIL_ARGS`), and still ~21 fps there.
 - Stop: under a second; no ikernel process is left.
 
-## Saved translations (experimental, off)
+## Saved translations
 
-`X86SIM_RETAIL_JITCACHE=1` passes `--jit-cache <scratch>/retail-jc-<firmware>` to ikernel. SpringBoard saves its
-translations of the shared cache's range (~290 MB, 1.15 million blocks) 45 s after it starts. The next boot's first
-process loads them before guest code runs, and every process it forks inherits them. The key is the cache's UUID,
-the ikernel binary and the CPU's features. Blocks with host calls are never persisted (dynarmic's rule), so ikernel's
-random PACGA key is not baked into saved code.
+ikernel's `--jit-cache <scratch>/retail-jc-<firmware>-gpu|cpu` is on by default (`X86SIM_RETAIL_JITCACHE=0`: off).
+There is one cache per rendering mode, because ikernel patches the shared cache's code differently for each.
 
-Measured, this made the warm boot **slower**: 254 s instead of 52-67 s. The load takes 13 s in launchd, and every
-forked process dirtied the inherited pages (block links), so memory went to 21 GB and the host swapped. It stays off
-until it is done the way libarm64jit's image is:
+- **Training:** SpringBoard saves its translations of the shared cache's range (~290 MB, 1.15 million blocks)
+  45 s after it starts, and again 2 min later.
+- **Loading:** the next boot's first process maps them as libarm64jit maps its AOT image: dynarmic's
+  `shared_image`. The relocated code is a file every process maps MAP_PRIVATE, and the blocks are a static index,
+  so no process holds a copy of either. Every process it forks inherits the mapping.
+- **Why this layout is stable:** ikernel is static and boots without ASLR (`ADDR_NO_RANDOMIZE`), so the layout is
+  the same every boot and the image is reused as it is.
+- **The key:** the dyld cache's UUID, ikernel's GNU build ID, and the CPU's features.
+- **What is never saved:** blocks with host calls (dynarmic's rule), so ikernel's random PACGA key is never in the
+  image.
 
-- a relocated image mapped shared and file-backed (dynarmic's `shared_image`);
-- per-executable sets, or a common set trained across processes, instead of one process's whole cache;
-- a load that does not sit on launchd's critical path.
+The first version copied the image into the first process instead. That made the warm boot 254 s: every forked
+process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
 
 ## Not done yet
 
@@ -70,8 +98,8 @@ until it is done the way libarm64jit's image is:
   Android's network).
 - Sound (ikernel's audio link is served at `x86sim-<device>-audio.sock`; nothing reads it yet), the camera, the
   location, and the motion sensors (all are links ikernel has).
-- GPU rendering: frames are software-rendered by ikernel. The GPU path (reims-vgpu plus x86sim's
-  metal2vulkan/mtlvk) was not attempted.
+- The GPU's frame rate on a discrete GPU, and pipelining frames deeper (one frame's GPU work waits for the last).
+- The guest's Metal driver built by x86Sim (needs an iPhoneOS SDK: Xcode.xip, `x86sim dev setup sdk --xip`).
 - simhid commands without a panel-link equivalent: wheel, orientation, shake, biometric, gamepad. The hub's
   rotation and Face ID controls do nothing on a retail device.
 - App install (`x86sim install`), simctl-style app commands, the accessibility reader and the pools are simulator
