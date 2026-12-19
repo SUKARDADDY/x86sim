@@ -34,6 +34,7 @@ f=$(x firmware list --json 2>/dev/null)
 check "firmware list --json: installed, with its devices" 'python3 -c "import json,sys; f=json.loads(sys.argv[1])[\"firmwares\"][0]; assert f[\"installed\"] and sorted(f[\"devices\"])==[\"QA Retail\",\"qa2\"], f" "$f"'
 check "firmware delete is refused while devices use it" '! x firmware delete iPhone14,7 >/dev/null 2>&1 && [ -d "$F/root" ]'
 check "stop of a retail device that is off" 'x stop "QA Retail" >/dev/null 2>&1'
+chmod 000 "$dev/volume/work"   # as overlayfs leaves its work folder
 d=$(x device delete "QA Retail" --json 2>/dev/null)
 check "device delete removes it, its sparse disk counted by its blocks" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"freed_bytes\"] < 100<<20, d" "$d" && [ ! -e "$dev" ]'
 x device delete qa2 >/dev/null 2>&1

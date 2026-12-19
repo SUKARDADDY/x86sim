@@ -1782,7 +1782,8 @@ pub fn delete(inst: &Instance, st: Option<&Status>) -> Result<()> {
     for p in plan.iter().filter(|p| p.symlink_metadata().is_ok()) {
         let r = if !p.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             std::fs::remove_file(p)
-        } else if p == &inst.prefix && *p == own_prefix(&inst.id) {
+        } else if (p == &inst.prefix && *p == own_prefix(&inst.id)) || p == &inst.dir {
+            // (a retail device's Data volume, and its overlay's work folder, hold folders without the owner's write permission)
             remove_own_tree(p)
         } else {
             std::fs::remove_dir_all(p)
