@@ -64,6 +64,20 @@ export GOCACHE=${GOCACHE:-$X86SIM_SCRATCH/retail/gocache} GOPATH=${GOPATH:-$X86S
 export TMPDIR=${TMPDIR:-$X86SIM_SCRATCH/retail/tmp}
 mkdir -p "$TMPDIR"
 "$SRC/tools/fwprep/with-apfs.sh" build -trimpath -o "$DEST/.fwprep.new" . && mv -f "$DEST/.fwprep.new" "$DEST/fwprep"
+# iDroid's release APK, pinned by its sha256: the guest's parts x86Sim does not build yet (they are iOS Mach-Os built
+# with Xcode: docs/WORKAROUNDS.md), taken from its assets
+APK_VER=${RETAIL_BUNDLE_VER:-v0.10}
+APK_SHA=${RETAIL_BUNDLE_SHA:-fe09ed677e39ade857a7fcdc4a50fac3e3dc64bb1caf2463c54512341d35998c}
+APK=$X86SIM_SCRATCH/retail/iDroid-$APK_VER.apk
+apk() {
+	if ! echo "$APK_SHA  $APK" | sha256sum -c --quiet 2>/dev/null; then
+		mkdir -p "$X86SIM_SCRATCH/retail"
+		curl -fsSL -o "$APK.part" "https://github.com/tiann/iDroid/releases/download/$APK_VER/iDroid-$APK_VER.apk"
+		echo "$APK_SHA  $APK.part" | sha256sum -c --quiet || { rm -f "$APK.part"; echo "retail: iDroid $APK_VER checksum mismatch" >&2; exit 1; }
+		mv "$APK.part" "$APK"
+	fi
+}
+
 # The GPU (RETAIL_GPU=0: none; docs/RETAIL.md "GPU"): Metal in the guest drawn by the host's GPU through iDroid's path,
 # reims-vgpu's paravirtual Metal device on metal2vulkan:
 # - reims-vgpu's host library, headless (the frames come back over ikernel's panel link, not in a window of its own),
@@ -99,14 +113,7 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 		-o "$G/bin/.gpu-host.new" -L "$G/lib" -lreims_vgpu -lpthread -ldl -Wl,-rpath,'$ORIGIN/../lib' &&
 		mv -f "$G/bin/.gpu-host.new" "$G/bin/gpu-host"
 	# the guest's Metal driver, from iDroid's release
-	APK_VER=${RETAIL_BUNDLE_VER:-v0.10}
-	APK_SHA=${RETAIL_BUNDLE_SHA:-fe09ed677e39ade857a7fcdc4a50fac3e3dc64bb1caf2463c54512341d35998c}
-	APK=$X86SIM_SCRATCH/retail/iDroid-$APK_VER.apk
-	if ! echo "$APK_SHA  $APK" | sha256sum -c --quiet 2>/dev/null; then
-		curl -fsSL -o "$APK.part" "https://github.com/tiann/iDroid/releases/download/$APK_VER/iDroid-$APK_VER.apk"
-		echo "$APK_SHA  $APK.part" | sha256sum -c --quiet || { rm -f "$APK.part"; echo "retail: iDroid $APK_VER checksum mismatch" >&2; exit 1; }
-		mv "$APK.part" "$APK"
-	fi
+	apk
 	B=$X86SIM_SCRATCH/retail/bundle-$APK_VER
 	rm -rf "$B" && mkdir -p "$B" && unzip -q "$APK" 'assets/gpu/reims-graphics.bundle/*' -d "$B"
 	WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
@@ -114,5 +121,16 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	rm -rf "$G/reims-graphics.bundle" && cp -a "$B/assets/gpu/reims-graphics.bundle" "$G/"
 	echo "retail: $G (gpu-host, libreims_vgpu.so, reims-graphics.bundle wire $WIRE)"
 fi
+# The guest's daemons and drivers (docs/RETAIL.md): idroid-dns (name lookups and en0's service for configd: the
+# network), idroid-installd (app installs), the speaker's HAL driver (iDroidAudio.driver). The boot puts them in the
+# device's root and registers the daemons with launchd (fwprep job).
+apk
+GD=$X86SIM_SCRATCH/retail/guest-$APK_VER
+rm -rf "$GD" && mkdir -p "$GD" && unzip -q "$APK" 'assets/daemons/*' 'assets/audio/iDroidAudio.driver/*' -d "$GD"
+rm -rf "$DEST/guest" && mkdir -p "$DEST/guest/usr/libexec" "$DEST/guest/Library/Audio/Plug-Ins/HAL"
+cp "$GD/assets/daemons/idroid-dns" "$GD/assets/daemons/idroid-installd" "$DEST/guest/usr/libexec/"
+chmod 755 "$DEST/guest/usr/libexec/"*
+cp -a "$GD/assets/audio/iDroidAudio.driver" "$DEST/guest/Library/Audio/Plug-Ins/HAL/"
+echo "retail: $DEST/guest (idroid-dns, idroid-installd, iDroidAudio.driver from iDroid $APK_VER)"
 git -C "$SRC" rev-parse HEAD > "$DEST/VERSION" 2>/dev/null || true
 echo "retail: $DEST/ikernel $DEST/fwprep"

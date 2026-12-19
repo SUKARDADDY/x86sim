@@ -211,6 +211,37 @@ fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path) -
     Ok(c)
 }
 
+/// build/retail.sh's guest/ (usr/libexec/idroid-dns, idroid-installd, the HAL driver) into the device's root where
+/// it differs, then launchd's job cache gets their jobs (fwprep job: iDroid's own daemons)
+fn install_guest(root: &Path) -> Result<()> {
+    let src = super::bin("ikernel").parent().map(|d| d.join("guest")).unwrap_or_default();
+    if !src.is_dir() {
+        return Ok(());
+    }
+    let mut changed = false;
+    fn walk(from: &Path, to: &Path, changed: &mut bool) -> Result<()> {
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            let (s, d) = (e.path(), to.join(e.file_name()));
+            if e.file_type()?.is_dir() {
+                std::fs::create_dir_all(&d)?;
+                walk(&s, &d, changed)?;
+            } else if std::fs::read(&s).ok() != std::fs::read(&d).ok() {
+                let _ = std::fs::remove_file(&d);
+                std::fs::copy(&s, &d)?;
+                *changed = true;
+            }
+        }
+        Ok(())
+    }
+    walk(&src, root, &mut changed)?;
+    if changed || !root.join("System/Library/xpc/.launchd.own").exists() {
+        let st = std::process::Command::new(super::bin("fwprep")).args(["job", "-root"]).arg(root).stdout(std::process::Stdio::null()).status()?;
+        anyhow::ensure!(st.success(), "fwprep job: {st}");
+    }
+    Ok(())
+}
+
 pub fn run(dir: &Path) -> Result<i32> {
     let dir = &crate::devlife::realpath(dir);
     let inst = crate::instance::load(dir);
@@ -247,7 +278,16 @@ pub fn run(dir: &Path) -> Result<i32> {
         }
         std::fs::write(&reset, "new\n")?;
     }
+    // the guest's daemons and drivers (build/retail.sh's guest/), registered with launchd (fwprep job)
+    if let Err(e) = install_guest(&p.root) {
+        eprintln!("retail: the guest's daemons: {e:#}");
+    }
     let alive = Arc::new(AtomicBool::new(true));
+    // the host's network for the guest: network-v4 / network-dns beside the root, as iDroid's app publishes them
+    {
+        let (dir, alive) = (dir.to_path_buf(), alive.clone());
+        std::thread::spawn(move || super::net::publish(&dir, &alive));
+    }
     let link = super::panel::Link::default();
     {
         let (sock, ring, link, alive) = (p.panel.clone(), inst.ring.clone(), link.clone(), alive.clone());
