@@ -72,11 +72,17 @@ boots with software rendering.
 - Boot to the Home Screen (the launcher's "running"):
   - a new device's first boot: 142-155 s (iOS builds its caches; the icons fill in over the next 90 s);
   - later boots without the translation cache: 52-67 s;
-  - with the cache: 31-35 s.
-- Memory, 40 s after the Home Screen, with the cache and the GPU: 5.3-5.9 GB in the boot's cgroup
-  (`x86sim-retail-<pid>.scope`; anon 4.4-4.6 GB). Without the cache, PSS was 10.3-10.4 GB.
+  - with the cache: 29-35 s.
+- Memory, 40 s after the Home Screen, with the cache and the GPU: 4.9-5.1 GB in the boot's cgroup
+  (`x86sim-retail-<pid>.scope`; anon 4.0 GB over ~146 processes). A simulator iPhone beside it: 4.4 GB (anon 1.1
+  GB, 57 processes, most of them native). What is in the anon memory: about a third the translator's
+  (`[anon:a64:*]`: code ~550 MB, link and block records ~430 MB, dispatch tables ~140 MB), the rest the guest's
+  memory and ikernel's own; even a small daemon holds ~13 MB of it. The boot sets glibc's malloc to two arenas and
+  a 128 KB trim (`GLIBC_TUNABLES`; `X86SIM_RETAIL_MALLOC=0`: glibc's defaults), and ikernel gives freed malloc pages
+  back at once (`IDROID_MADV_FREE_NOW=0`: not). Without the cache, PSS was 10.3-10.4 GB.
 - With the GPU on Dozen: ~51 fps scrolling Settings (2.3-2.4 cores for the whole device) and ~38 fps swiping Home
-  Screen pages (1.7 cores); idle 0.15 cores. Software rendering: 22-23 fps swiping, and it draws no wallpaper
+  Screen pages (1.7 cores); idle 0.06 cores. Scrolling Settings, Preferences takes ~0.75 cores, backboardd ~0.7,
+  gpu-host ~0.6 and the launcher's frame bridge ~0.2. Software rendering: 22-23 fps swiping, and it draws no wallpaper
   or glass.
 - Stop: under a second; no ikernel process is left.
 
