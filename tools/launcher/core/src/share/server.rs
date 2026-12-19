@@ -764,6 +764,7 @@ impl Server {
                     orientation: i.orientation(),
                     hinge: i.hinge(),
                     ipad: i.model.contains("iPad"),
+                    retail: i.retail.is_some(),
                     pairable: crate::pairs::can_pair(i) && !crate::pool::is_template(&i.id),
                     // its screen in points (a pair is drawn at one scale: the page's pairview.js)
                     pt: vec![(i.screen.0 as f32 / i.scale.max(1.0)).round() as f64, (i.screen.1 as f32 / i.scale.max(1.0)).round() as f64],

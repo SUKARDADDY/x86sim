@@ -424,7 +424,7 @@ impl Instance {
         match crate::retail::of_dir(&self.dir) {
             Some(fw) => {
                 self.retail = Some(fw.id());
-                self.model = fw.model.into();
+                self.model = format!("{} (retail)", fw.model);
                 self.runtime_dir = fw.id();
                 self.runtime_root = fw.root();
                 self.runtime_present = fw.ready();

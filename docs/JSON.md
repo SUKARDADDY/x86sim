@@ -3152,6 +3152,7 @@ A device's holder
 | `paused` | boolean | always | running, frozen by a pause (core pause.rs): no CPU, its memory kept, until resumed |
 | `platform` | string | always |  |
 | `pt` | [number] | always |  |
+| `retail` | boolean | always | Apple's iPhone firmware itself (x86Sim's retail devices), not the Simulator: no simulator-only panels |
 | `screen` | [number] | always |  |
 | `state` | string | always |  |
 | `two_screens` | boolean | always |  |

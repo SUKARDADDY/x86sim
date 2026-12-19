@@ -263,7 +263,7 @@ pub fn together_partner(inst: &Instance) -> Option<Instance> {
 /// A watch (or iPhone) is one that can pair
 pub fn can_pair(inst: &Instance) -> bool {
     // (a retail device has no CoreSimulator pairing: its firmware pairs with a real watch, over Bluetooth)
-    inst.retail.is_none() && inst.platform == "watchos" || (inst.platform == "ios" && inst.model_id.starts_with("iPhone"))
+    inst.retail.is_none() && (inst.platform == "watchos" || (inst.platform == "ios" && inst.model_id.starts_with("iPhone")))
 }
 
 /// iPhones (any can take another pair), pool templates left out

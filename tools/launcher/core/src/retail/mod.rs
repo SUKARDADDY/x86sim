@@ -407,6 +407,42 @@ pub fn fetch(fw: &Firmware, out: &mut dyn std::io::Write) -> Result<()> {
     Ok(())
 }
 
+fn fetches() -> &'static std::sync::Mutex<std::collections::HashMap<String, &'static str>> {
+    static F: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static str>>> = std::sync::OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+/// A firmware this process is fetching ([`fetch_bg`]): its phase, "downloading" (the IPSW's members) or "unpacking"
+/// (fwprep install)
+pub fn fetching(fw: &Firmware) -> Option<&'static str> {
+    fetches().lock().unwrap().get(&fw.id()).copied()
+}
+
+/// [`fetch`] on a thread of its own (the hub's Download), once at a time per firmware
+pub fn fetch_bg(fw: &'static Firmware) {
+    if fw.ready() || fetches().lock().unwrap().insert(fw.id(), "downloading").is_some() {
+        return;
+    }
+    std::thread::spawn(move || {
+        struct Phase(&'static Firmware);
+        impl std::io::Write for Phase {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if String::from_utf8_lossy(b).contains("preparing") {
+                    fetches().lock().unwrap().insert(self.0.id(), "unpacking");
+                }
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        if let Err(e) = fetch(fw, &mut Phase(fw)) {
+            tracing::warn!("firmware {}: {e:#}", fw.id());
+        }
+        fetches().lock().unwrap().remove(&fw.id());
+    });
+}
+
 /// Removes a prepared firmware (`x86sim firmware delete`); refused while a device uses it
 pub fn delete(fw: &Firmware) -> Result<()> {
     let users: Vec<String> = crate::instance::list().into_iter().filter(|i| i.retail.as_deref() == Some(fw.id().as_str())).map(|i| i.name).collect();

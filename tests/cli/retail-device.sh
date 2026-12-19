@@ -29,7 +29,7 @@ check "its own sparse disk image" '[ "$(stat -c %s "$dev/disks/disk0s1")" = 1073
 check "a second one by the same name is refused" '! x device create --retail "QA Retail" >/dev/null 2>&1'
 check "the model name device models lists works too" 'x device create --model "iPhone 14 (retail)" qa2 >/dev/null 2>&1 && [ -f "$W/var/device-a64-qa2/retail.json" ]'
 j=$(x device list --json 2>/dev/null)
-check "device list --json: kind retail, off, iOS 27.2.1" 'python3 -c "import json,sys; p=[p for p in json.loads(sys.argv[1])[\"phones\"] if p[\"id\"]==\"device-a64-qa-retail\"][0]; assert p[\"kind\"]==\"retail\" and p[\"state\"]==\"off\" and p[\"os\"]==\"iOS 27.2.1\" and p[\"model\"]==\"iPhone 14\" and p[\"installed\"], p" "$j"'
+check "device list --json: kind retail, off, iOS 27.2.1" 'python3 -c "import json,sys; p=[p for p in json.loads(sys.argv[1])[\"phones\"] if p[\"id\"]==\"device-a64-qa-retail\"][0]; assert p[\"kind\"]==\"retail\" and p[\"state\"]==\"off\" and p[\"os\"]==\"iOS 27.2.1\" and p[\"model\"]==\"iPhone 14 (retail)\" and p[\"installed\"], p" "$j"'
 f=$(x firmware list --json 2>/dev/null)
 check "firmware list --json: installed, with its devices" 'python3 -c "import json,sys; f=json.loads(sys.argv[1])[\"firmwares\"][0]; assert f[\"installed\"] and sorted(f[\"devices\"])==[\"QA Retail\",\"qa2\"], f" "$f"'
 check "firmware delete is refused while devices use it" '! x firmware delete iPhone14,7 >/dev/null 2>&1 && [ -d "$F/root" ]'
