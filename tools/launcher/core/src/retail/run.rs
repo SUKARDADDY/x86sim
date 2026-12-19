@@ -267,6 +267,8 @@ pub fn run(dir: &Path) -> Result<i32> {
     for s in [&p.panel, &p.audio] {
         let _ = std::fs::remove_file(s);
     }
+    // simaudio's host playback (X86SIM_AUDIO=1, as for a simulator device's boot): set before any thread starts
+    std::env::set_var("X86SIM_AUDIO_PLAYBACK", if crate::config::get("X86SIM_AUDIO").as_deref().unwrap_or("0") == "0" { "0" } else { "1" });
     enter(&fw.root(), &p.upper, &p.work, &p.root)?;
     eprintln!("retail: {} ({} {}) on {}", inst.name, fw.model, fw.os(), fw.root().display());
     // its first boot: a device identity of its own (ikernel makes one where there is none; the firmware's root has the
@@ -287,6 +289,12 @@ pub fn run(dir: &Path) -> Result<i32> {
     {
         let (dir, alive) = (dir.to_path_buf(), alive.clone());
         std::thread::spawn(move || super::net::publish(&dir, &alive));
+    }
+    {
+        let sk = crate::rundir::sockets(&inst.state_dir);
+        let _ = std::fs::create_dir_all(&sk);
+        let (speaker, alive) = (p.audio.clone(), alive.clone());
+        std::thread::spawn(move || super::audio::serve(speaker, sk, alive));
     }
     let link = super::panel::Link::default();
     {

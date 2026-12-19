@@ -14,6 +14,7 @@
 //!   as pid 1 of a PID namespace of its own (stopping the boot ends every process of the device), and bridges
 //!   ikernel's panel link to x86Sim's surfaces ([`panel`]): frames into the device's frame ring, the simhid text
 //!   commands from `data/simhid.sock` into touches and buttons.
+pub mod audio;
 pub mod ipsw;
 pub mod net;
 pub mod panel;
