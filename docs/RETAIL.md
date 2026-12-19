@@ -191,6 +191,24 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
   pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into the
   device's root where they differ and registers the daemons (`fwprep job`).
 
+## A program's logs
+
+The firmware has no `log` tool, and launchd points daemons' and apps' stdout and stderr at /dev/null. ikernel's
+`--stdio-log NAMES` (program names, comma-separated, as `--only` takes them) copies what those programs write to
+fd 1 and 2 into ikernel's log (`var/run-a64-<device>/ikernel.log`, lines `[NAME PID fd N] ...`). With
+`OS_ACTIVITY_DT_MODE=1` in their environment their os_log and NSLog messages go there too, levels and
+categories included; ikernel adds a `--guest-env` to the programs `--only` names. `X86SIM_RETAIL_ARGS` passes the
+options to a boot:
+
+```sh
+X86SIM_RETAIL_ARGS="--only AppStore --guest-env OS_ACTIVITY_DT_MODE=1 --stdio-log AppStore" x86sim start <device>
+```
+
+`--only` also narrows `--log`'s detail to those programs. A daemon launchd starts through xpcproxy may not get the
+environment variable; its writes to fd 1 and 2 are copied all the same. launchd's own log is in the device's
+`volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log` (failed service lookups, spawns, exits);
+launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/disabled.plist`.
+
 ## Not done yet
 
 - **Web pages, what is left:** WebKit's GPU process has a buffer-to-texture copy into a two-plane `RGB10A8_2P_XR10`
@@ -201,7 +219,12 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
   thread, which had gone on with the old translation.
 - **The App Store** opens (2026-12-19, on a device in use and on a new one, the second a minute after its first boot
   ended): its What's New and Personalized Ads sheets, then Today, which says "Cannot Connect" (the store's own
-  servers; not looked into, as signing in is not done here). Its launch is in launchd's log
+  servers). Its pages are requested without the media token the store wants: AMS makes that token with Mescal,
+  which FairPlay signs, and FairPlay finds no hardware here ("Mescal Failed: Failed to fetch hardware info";
+  ikernel has no `com_apple_driver_FairPlayIOKit`), or takes a Private Access Token from networkserviceproxy, which
+  fwprep leaves out of launchd's jobs and disables. Put back in by hand, networkserviceproxy is reached but its
+  token never comes (30 s, no network connection of its own). FairPlay is the device's hardware identity, which this
+  device does not imitate. Its launch is in launchd's log
   (`<device>/volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log`, "Successfully spawned AppStore").
 
 - **The Weather widget** says Unavailable: Weather has no location authorization on a new Data volume (not
