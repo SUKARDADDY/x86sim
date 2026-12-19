@@ -165,9 +165,16 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
 
 ## Not done yet
 
-- **Safari on Dozen:** opening it makes backboardd abort ("Metal failed to build render pipeline"), and RunningBoard
-  then ends SpringBoard and every app. metal2vulkan has one Vulkan format for `BGR10_XR`, `A2R10G10B10_UNORM_PACK32`,
-  and Dozen cannot render to it. llvmpipe could.
+- **Safari on Dozen:** backboardd's wide-color framebuffer is `BGR10_XR`, which metal2vulkan held only in
+  `A2R10G10B10_UNORM_PACK32`, a format Dozen cannot render; its compositor also blends a second output, which
+  Dozen's `dualSrcBlend` did not offer. Either made backboardd abort ("Metal failed to build render pipeline"), and
+  RunningBoard then ended SpringBoard and every app. `build/retail-patches/metal2vulkan-xr10-fallback.patch` holds
+  `BGR10_XR` in `A2B10G10R10_UNORM_PACK32` there (same bits, red and blue exchanged), and x86sim/mesa's branch
+  `t3/dzn-dual-src` turns on Dozen's dual-source blending; with both Safari opens and loads pages without a
+  respawn. The installed Dozen has no dual-source blending until that Mesa change is built into it. Pages still
+  draw nothing: WebKit's GPU process aborts on a pipeline whose fragment function writes a second output at color
+  2 (`buffer_image_blit_frag_lph`; Direct3D 12 and llvmpipe blend a second output at color 0 only), and
+  RunningBoard ends WebContent with it.
 - **The App Store** does not open (a tap leaves the Home Screen as it is), with or without jetsam.
 
 - **The Weather widget** says Unavailable: Weather has no location authorization on a new Data volume (not

@@ -99,14 +99,15 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	# reims-vgpu's Cargo.toml takes metal2vulkan from ../metal2vulkan: x86Sim's, at the commit this tree pins, made
 	# anew when that or the patch changes
 	M2V=$GS/metal2vulkan
-	M2V_PATCH=$X/build/retail-patches/metal2vulkan-idroid-compat.patch
+	# build/retail-patches/metal2vulkan-*.patch, in name order: the calls iDroid's reims-vgpu makes, and fixes not in
+	# external/metal2vulkan's commit yet (xr10-fallback: BGR10_XR rendered on Dozen)
 	m2v_rev=$(git -C "$X" rev-parse HEAD:external/metal2vulkan)
-	m2v_stamp="$m2v_rev $(sha256sum < "$M2V_PATCH" | cut -c1-16)"
+	m2v_stamp="$m2v_rev $(cat "$X"/build/retail-patches/metal2vulkan-*.patch | sha256sum | cut -c1-16)"
 	if [ "$(cat "$M2V/.x86sim-stamp" 2>/dev/null)" != "$m2v_stamp" ]; then
 		rm -rf "$M2V.new"
 		git clone -q --no-checkout "$X/external/metal2vulkan" "$M2V.new"
 		git -C "$M2V.new" -c advice.detachedHead=false checkout -q "$m2v_rev"
-		git -C "$M2V.new" apply "$M2V_PATCH"
+		for p in "$X"/build/retail-patches/metal2vulkan-*.patch; do git -C "$M2V.new" apply "$p"; done
 		echo "$m2v_stamp" > "$M2V.new/.x86sim-stamp"
 		rm -rf "$M2V" && mv "$M2V.new" "$M2V"
 	fi
