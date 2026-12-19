@@ -193,10 +193,12 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
 
 ## Not done yet
 
-- **Heavy web pages:** Safari draws example.com and wikipedia.org whole on Dozen, but apple.com ends with "A problem
-  repeatedly occurred": WebContent faults in JavaScriptCore's JIT code (guest signal 11, and a `brk`), a CPU-side
-  problem, not the GPU's. WebKit's GPU process still has a buffer-to-texture copy into a two-plane
-  `RGB10A8_2P_XR10` texture refused (`TexelPitch`) and an `ASTC4x4LDR` texture (Dozen samples no ASTC).
+- **Web pages, what is left:** WebKit's GPU process has a buffer-to-texture copy into a two-plane `RGB10A8_2P_XR10`
+  texture refused (`TexelPitch`) and an `ASTC4x4LDR` texture (Dozen samples no ASTC). JavaScript-heavy pages load:
+  apple.com, tv.apple.com, wikipedia.org's search, github.com and nytimes.com (2-5 cores for the whole device for
+  about 50 s while nytimes.com loads cold). They ended with "A problem repeatedly occurred" until ikernel applied a
+  guest IC IVAU at once (`external/idroid` kernel/jit.cpp): JavaScriptCore rewrites JIT code and runs it on the same
+  thread, which had gone on with the old translation.
 - **The App Store** does not open (a tap leaves the Home Screen as it is), with or without jetsam: no process
   starts and nothing aborts.
 
