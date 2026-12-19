@@ -75,17 +75,22 @@ pub fn main(a: Vec<String>) -> Result<i32> {
                 let plat = if m.platform == "ios" { String::new() } else { format!("  {}", sim::platform_name(&m.platform)) };
                 println!("{:34} {:12} {}x{} @{scale}x{plat}", m.name, m.model, m.w, m.h);
             }
+            // retail devices (device create --retail): Apple's firmware itself
+            for f in x86sim_core::retail::FIRMWARES {
+                let state = if f.ready() { "" } else { ", not downloaded: x86sim firmware fetch" };
+                println!("{:34} {:12} {}x{} @{}x  retail, {}{state}", format!("{} (retail)", f.model), f.model_id, f.screen.0, f.screen.1, f.scale, f.os());
+            }
         }
         Cmd::List { json: true } => x86sim_core::json::print(&instance::Phones::now())?,
         Cmd::List { json: false } => print!("{}", devices::list_text()),
         Cmd::Runtimes => print!("{}", devices::runtimes_text()),
-        Cmd::Create { model, retail: true, ios: _, name } => {
+        Cmd::Create { model, retail, ios: _, name } if retail || model.as_deref().is_some_and(|m| m.ends_with("(retail)")) => {
             let key = model.as_deref().unwrap_or("iPhone14,7");
             let fw = x86sim_core::retail::firmware(key).ok_or_else(|| x86sim_core::exit::fail(2, format!("no retail firmware for {key:?} (x86sim firmware list)")))?;
             let dev = x86sim_core::retail::create(fw, name.as_deref()).map_err(|e| e.context("device create"))?;
             println!("{}", dev.display());
         }
-        Cmd::Create { model, retail: false, ios, name } => {
+        Cmd::Create { model, retail: _, ios, name } => {
             let model = model.unwrap_or_default();
             let dev = devices::create(&model, ios.as_deref(), name.as_deref(), &mut std::io::stderr()).map_err(|e| e.context("device create"))?;
             println!("{}", dev.display());

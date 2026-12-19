@@ -99,7 +99,8 @@ pub fn firmware_root() -> PathBuf {
 
 /// A firmware by its id, model ("iPhone 14", "iPhone14,7", any case), version or build
 pub fn firmware(key: &str) -> Option<&'static Firmware> {
-    let k = key.trim();
+    // (also as `device models` lists it: "iPhone 14 (retail)")
+    let k = key.trim().trim_end_matches("(retail)").trim();
     FIRMWARES.iter().find(|f| f.id() == k || f.model_id.eq_ignore_ascii_case(k) || f.model.eq_ignore_ascii_case(k) || f.build.eq_ignore_ascii_case(k) || f.version == k)
 }
 
@@ -413,6 +414,7 @@ mod tests {
             assert_eq!(firmware(&f.model.to_lowercase()).map(|x| x.id()), Some(id));
         }
         assert!(firmware("iPhone 99").is_none());
+        assert_eq!(firmware("iPhone 14 (retail)").map(|f| f.model_id), Some("iPhone14,7"));
     }
 
     #[test]

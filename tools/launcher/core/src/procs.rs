@@ -81,6 +81,13 @@ fn program(host_pid: u32) -> String {
     let cl = read(&format!("/proc/{host_pid}/cmdline"));
     let mut a = cl.split('\0');
     let a0 = a.next().unwrap_or("");
+    // a retail device's processes all run ikernel: the name the guest gave its process (launchd's job, SpringBoard...)
+    if a0.ends_with("/ikernel") {
+        let c = read(&format!("/proc/{host_pid}/comm"));
+        if !c.trim().is_empty() {
+            return c.trim().to_string();
+        }
+    }
     if a0.ends_with("/arm64host") {
         if let Some(x) = a.next().filter(|x| !x.is_empty()) {
             return x.to_string();
