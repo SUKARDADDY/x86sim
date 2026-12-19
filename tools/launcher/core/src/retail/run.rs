@@ -211,6 +211,12 @@ fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path) -
     if !g.pci.is_empty() && g.kind != "cpu" {
         cmd.env("MESA_VK_DEVICE_SELECT", &g.pci);
     }
+    // the GPU kept awake between frames, as mtlvk keeps it (linux/mtlvk/src/keepalive.rs: on Dozen the GPU powers
+    // down ~50 ms after its queue goes idle and takes ~0.5 s to wake): MTLVK_GPU_KEEPALIVE_MS, else 10 ms on Dozen
+    let keep = std::env::var("MTLVK_GPU_KEEPALIVE_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(if g.driver.starts_with("Dozen") { 10 } else { 0 });
+    if keep > 0 {
+        cmd.env("GPU_KEEPALIVE_MS", keep.to_string());
+    }
     // SAFETY: prctl in the child before exec: it ends with the boot
     unsafe {
         cmd.pre_exec(|| {
@@ -267,6 +273,20 @@ fn install_guest(root: &Path) -> Result<()> {
 pub fn run(dir: &Path) -> Result<i32> {
     let dir = &crate::devlife::realpath(dir);
     let inst = crate::instance::load(dir);
+    // a scope of its own (x86sim-retail-<pid>.scope in x86sim.slice, as a simulator boot's x86sim-<pid>.scope): the
+    // device's processes as one cgroup, for its memory (memory.stat), the host's limits and stop. Re-executed through
+    // systemd-run once; without a systemd user manager it runs as it is.
+    if std::env::var_os("X86SIM_RETAIL_SCOPE").is_none() && crate::sim::user_systemd() {
+        use std::os::unix::process::CommandExt;
+        let unit = format!("x86sim-retail-{}", std::process::id());
+        let exe = std::env::current_exe()?;
+        let argv: Vec<&std::ffi::OsStr> = vec![exe.as_os_str(), "ctl".as_ref(), "retail".as_ref(), "run".as_ref(), dir.as_os_str()];
+        let mut c = crate::boot::container::scope(&|k| crate::config::get(k).unwrap_or_default(), &unit, &argv, false);
+        c.env("X86SIM_RETAIL_SCOPE", &unit);
+        std::fs::create_dir_all(&inst.state_dir)?;
+        crate::oom::record_scope(&inst.state_dir, &unit);
+        return Err(anyhow::anyhow!("systemd-run: {}", c.exec()));
+    }
     let fw = of_dir(dir).with_context(|| format!("{}: not a retail device (no {})", dir.display(), super::MARKER))?;
     anyhow::ensure!(fw.ready(), "{} is not prepared: x86sim firmware fetch {}", fw.id(), fw.model_id);
     let p = paths(dir, &inst.id, &inst.state_dir);
