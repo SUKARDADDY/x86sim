@@ -310,6 +310,12 @@ pub fn run(dir: &Path) -> Result<i32> {
         let _ = std::fs::remove_file(s);
     }
     // simaudio's host playback (X86SIM_AUDIO=1, as for a simulator device's boot): set before any thread starts
+    // glibc's malloc in every process of the device (ikernel and its forks, gpu-host): two arenas instead of up to
+    // eight a core, and freed memory given back from 128 KB on: ~300 MB less anonymous memory in the device's cgroup
+    // (X86SIM_RETAIL_MALLOC=0: glibc's defaults; a GLIBC_TUNABLES of the caller's own is left as it is)
+    if std::env::var_os("GLIBC_TUNABLES").is_none() && std::env::var("X86SIM_RETAIL_MALLOC").as_deref() != Ok("0") {
+        std::env::set_var("GLIBC_TUNABLES", "glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=131072:glibc.malloc.mmap_threshold=131072");
+    }
     std::env::set_var("X86SIM_AUDIO_PLAYBACK", if crate::config::get("X86SIM_AUDIO").as_deref().unwrap_or("0") == "0" { "0" } else { "1" });
     enter(&fw.root(), &p.upper, &p.work, &p.root)?;
     eprintln!("retail: {} ({} {}) on {}", inst.name, fw.model, fw.os(), fw.root().display());
