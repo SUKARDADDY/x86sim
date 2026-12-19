@@ -47,6 +47,7 @@ json::` (in tools/launcher) writes them.
 | [device-delete](#device-delete) | 1 | `x86sim device delete --json`, MCP sim_delete |
 | [device-prune](#device-prune) | 1 | `x86sim device prune --json`: the LaunchAngels folders of deleted devices |
 | [runtime-list](#runtime-list) | 1 | `x86sim runtime list --json`: the runtimes in Apple's catalogue |
+| [firmware-list](#firmware-list) | 1 | `x86sim firmware list --json`: Apple's iPhone firmwares for retail devices, and which are here |
 | [runtime-plan](#runtime-plan) | 1 | `x86sim runtime delete --json` (with --dry-run, or without --yes), MCP runtime_delete without confirm: what deleting an installed version frees (nothing is deleted) |
 | [runtime-deleted](#runtime-deleted) | 1 | `x86sim runtime delete --yes --json`, MCP runtime_delete confirm=true: what was deleted |
 | [limits](#limits) | 1 | `x86sim limits --json`: the host-wide limits and their use |
@@ -906,6 +907,7 @@ One device for tools: what the hub shows on a card.
 | `id` | string | always | its folder (device-a64-NAME) |
 | `input` | string | optional | at home: its input (health.rs): "ready", or what is wrong ("down: ...", "none: ..."); None: not checked |
 | `installed` | boolean | always |  |
+| `kind` | string | always | "simulator", or "retail": Apple's iPhone firmware itself (docs/RETAIL.md) |
 | `locked` | boolean | optional | locked: SpringBoard's Lock Screen is up (sim_system unlock); None: not known (not running, its shell does not say, or it does not answer now). From the liveness probe, at most a few seconds old |
 | `memory_mb` | number | always |  |
 | `model` | string | always |  |
@@ -993,6 +995,33 @@ An angels folder of a runtime (crate::mksimdevice::angels_dir) and the device it
 |---|---|---|---|
 | `owner` | string or null | always | the device folder its plists log to (None: no plist says) |
 | `path` | string | always |  |
+<!-- /fields -->
+
+### firmware-list
+
+<!-- fields firmware-list -->
+`firmware-list`
+
+`x86sim firmware list --json`: the firmwares x86Sim can fetch, and which are here
+
+| field | type | present | meaning |
+|---|---|---|---|
+| `firmwares` | [FirmwareRow] | always |  |
+| `schema` | 1 | always | the layout version of this JSON |
+
+`FirmwareRow`
+
+| field | type | present | meaning |
+|---|---|---|---|
+| `build` | string | always |  |
+| `devices` | [string] | always | the retail devices made of it |
+| `id` | string | always | its id: the folder under runtimes/retail, what `device create --retail --firmware` takes |
+| `installed` | boolean | always | downloaded and prepared |
+| `model` | string | always | the model's name ("iPhone 14") |
+| `model_id` | string | always | the model's identifier ("iPhone14,7") |
+| `os` | string | always | "iOS 27.2.1" |
+| `size_bytes` | integer | always | bytes on disk (0 when not installed) |
+| `url` | string | always | Apple's restore IPSW it comes from |
 <!-- /fields -->
 
 ### runtime-list

@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "FirmwareRow": {
+      "properties": {
+        "build": {
+          "type": "string"
+        },
+        "devices": {
+          "description": "the retail devices made of it",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "its id: the folder under runtimes/retail, what `device create --retail --firmware` takes",
+          "type": "string"
+        },
+        "installed": {
+          "description": "downloaded and prepared",
+          "type": "boolean"
+        },
+        "model": {
+          "description": "the model's name (\"iPhone 14\")",
+          "type": "string"
+        },
+        "model_id": {
+          "description": "the model's identifier (\"iPhone14,7\")",
+          "type": "string"
+        },
+        "os": {
+          "description": "\"iOS 27.2.1\"",
+          "type": "string"
+        },
+        "size_bytes": {
+          "description": "bytes on disk (0 when not installed)",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "url": {
+          "description": "Apple's restore IPSW it comes from",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "model_id",
+        "model",
+        "os",
+        "build",
+        "installed",
+        "size_bytes",
+        "devices",
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`x86sim firmware list --json`: the firmwares x86Sim can fetch, and which are here",
+  "properties": {
+    "firmwares": {
+      "items": {
+        "$ref": "#/$defs/FirmwareRow"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "const": 1,
+      "description": "the layout version of this JSON",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "firmwares"
+  ],
+  "title": "FirmwareList",
+  "type": "object"
+}

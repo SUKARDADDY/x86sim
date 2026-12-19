@@ -11,6 +11,9 @@ Devices
   device create --model "iPhone 17 Pro" [name]
                        new arm64 device of that model (var/device-a64-<name>); boot it with A64_DEVICE=<dir>. An Apple TV
                        or Apple Watch model takes the newest tvOS / watchOS runtime in runtimes/
+  device create --retail [--model "iPhone 14"] [name]
+                       new retail device: Apple's iPhone firmware itself, not the Simulator (x86sim firmware fetch
+                       first; docs/RETAIL.md). Boots, stops and shows in the hub like any device
   device delete NAME [--stop] [--privileged] [--json] | device path NAME
                        delete a device: its folder, state and run folders, prefix and overlay work folder, frame ring,
                        its LaunchAngels folder in the runtime (also a folder that is no device: a half-made clone);
@@ -26,6 +29,9 @@ Devices
   runtime list [ios|tvos|watchos|xros|all] [--json] | url B | fetch B
                        list Apple's 27.x runtimes and iOS 26.x runtimes (default ios). Use xros for visionOS.
                        fetch downloads build B into runtimes/ without a Mac or Apple ID
+  firmware list [--json] | fetch [MODEL] | delete MODEL
+                       Apple's iPhone firmware for retail devices: fetch downloads what a boot needs from Apple's
+                       restore image (about 10.8 GB) and prepares it in runtimes/retail (about 22 GB)
   runtime delete B [--all] [--stop] [--yes] [--dry-run] [--json]
                        delete an installed version: its runtime files only, or --all also its pre-translated code
                        (jc-<build>, its files in shared caches, download log; shared data stays). Sizes and the devices

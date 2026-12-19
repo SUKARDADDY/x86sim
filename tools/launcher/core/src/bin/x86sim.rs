@@ -211,7 +211,7 @@ fn leading(c: &str, a: &[String]) -> bool {
 }
 
 /// The commands that answer a leading --help themselves, with more than their help.txt entry
-const OWN_HELP: &[&str] = &["pool", "dev", "account", "test", "xctest", "serve", "share", "inspect", "profile", "compare", "capture", "device", "runtime", "limits", "saved", "debug", "update", "env", "aot"];
+const OWN_HELP: &[&str] = &["pool", "dev", "account", "test", "xctest", "serve", "share", "inspect", "profile", "compare", "capture", "device", "runtime", "firmware", "limits", "saved", "debug", "update", "env", "aot"];
 /// The commands whose arguments after the first go to another program (spawn PROGRAM ARGS, launch BUNDLEID ARGS,
 /// xcresulttool, LLDB's -o) or to dev's own command line (xtool, pod, nosdk, ship --help): only a leading --help is ours
 const PASS: &[&str] = &["spawn", "launch", "xcresulttool", "debug", "dev"];
@@ -295,6 +295,7 @@ fn run(c: &str, a: Vec<String>, picked: bool, ring_given: bool) -> Result<Done> 
         "wait" => ctl(ctl::framecheck::main, vec!["wait".into(), a.first().cloned().unwrap_or("home".into()), a.get(1).cloned().unwrap_or("300".into())]),
         "device" => ctl(ctl::device::main, a),
         "runtime" => ctl(ctl::runtime::main, a),
+        "firmware" => ctl(ctl::retail::main, a),
         "logs" => logs(a),
         "screenshot" | "shot" if capture_options => Ok(Done::Exit(ax::main(with("screenshot", a)))),
         "screenshot" | "shot" => screenshot(&a, ring_given),

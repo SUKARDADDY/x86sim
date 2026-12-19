@@ -40,6 +40,10 @@ pub(crate) fn launchd_marker(dir: impl std::fmt::Display) -> String {
 /// a restarted device its last boot's, and the kernel can reuse a pid.
 /// Check the same comm and bootstrap path as in the full scan every time.
 pub(crate) fn launchd_pid(dev: &Path) -> Option<u32> {
+    // a retail device: its boot (crate::retail::run), whose tree is the device's processes
+    if crate::retail::is_retail(dev) {
+        return crate::retail::boot_pid(&crate::instance::load(dev).state_dir, dev);
+    }
     let real = realpath(dev);
     let marks = [real.as_path(), dev].map(|d| launchd_marker(d.display()));
     let matches = |pid: &u32| {

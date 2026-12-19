@@ -1,0 +1,433 @@
+//! Retail devices: Apple's unmodified iPhone firmware (not the Simulator runtime) on x86Sim, beside the simulator
+//! devices. iDroid's `ikernel` (external/idroid, x86sim's fork) stands in for XNU and runs the firmware's own processes
+//! as Linux processes; their arm64 code runs under dynarmic (external/dynarmic). docs/RETAIL.md has the whole picture.
+//!
+//! - **Firmware** (`x86sim firmware fetch`): the members of Apple's restore IPSW a boot needs (the System volume, the
+//!   OS cryptex, the device tree), fetched by HTTP range from Apple's CDN ([`ipsw`]), then prepared once by iDroid's
+//!   `fwprep install` into `runtimes/retail/<firmware>/root`: the System volume with a Data volume template. Shared
+//!   by every device of that firmware and never written after.
+//! - **A device** is a folder `var/device-a64-<name>` like a simulator device's, with `retail.json` naming its
+//!   firmware. Its Data volume (and whatever else it writes) is an overlay over the shared root: `volume/upper`,
+//!   mounted at `root/` in the boot's own user and mount namespace ([`run`]). `sim.env` carries the screen and the
+//!   ring, as for a simulator device, so the hub, screenshots and the stream read it the same way.
+//! - **A boot** (`x86sim ctl retail run DIR`, named [`COMM`]) is one process: it mounts the overlay, starts ikernel
+//!   as pid 1 of a PID namespace of its own (stopping the boot ends every process of the device), and bridges
+//!   ikernel's panel link to x86Sim's surfaces ([`panel`]): frames into the device's frame ring, the simhid text
+//!   commands from `data/simhid.sock` into touches and buttons.
+pub mod ipsw;
+pub mod panel;
+pub mod run;
+
+use crate::aot::repo_root;
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// The comm of a retail boot ([`run`]): the process the launcher finds a running retail device by (with the device
+/// folder in its command line), as it finds a simulator device by its launchd_sim
+pub const COMM: &str = "x86sim-retail";
+
+/// A device's marker file: it is a retail device, of this firmware
+pub const MARKER: &str = "retail.json";
+
+/// A firmware x86Sim knows how to fetch and boot
+#[derive(Debug, Clone, Copy)]
+pub struct Firmware {
+    /// "iPhone14,7"
+    pub model_id: &'static str,
+    /// "iPhone 14"
+    pub model: &'static str,
+    pub version: &'static str,
+    pub build: &'static str,
+    /// Apple's restore IPSW
+    pub url: &'static str,
+    /// the members a boot needs: path in the IPSW, compressed size (checked against the IPSW's directory)
+    pub members: &'static [(&'static str, u64)],
+    /// the panel: pixels, scale
+    pub screen: (u32, u32),
+    pub scale: f32,
+}
+
+/// The firmwares x86Sim knows (iDroid's fwprep knows how to prepare these: tools/fwprep `firmwares`)
+pub const FIRMWARES: &[Firmware] = &[Firmware {
+    model_id: "iPhone14,7",
+    model: "iPhone 14",
+    version: "27.2.1",
+    build: "24B156",
+    url: "https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw",
+    members: &[("Firmware/all_flash/DeviceTree.d27ap.im4p", 51588), ("141-09773-235.dmg.aea", 2415919104), ("141-10327-223.dmg.aea", 8388608000)],
+    screen: (1170, 2532),
+    scale: 3.0,
+}];
+
+impl Firmware {
+    /// Its folder name under runtimes/retail ("iPhone14-7_27.2.1_24B156"): no comma (overlayfs's options are
+    /// comma-separated) and no colon (lowerdir's separator)
+    pub fn id(&self) -> String {
+        format!("{}_{}_{}", self.model_id.replace(',', "-"), self.version, self.build)
+    }
+
+    pub fn dir(&self) -> PathBuf {
+        firmware_root().join(self.id())
+    }
+
+    /// The prepared System volume (with its Data volume template) every device of it boots on
+    pub fn root(&self) -> PathBuf {
+        self.dir().join("root")
+    }
+
+    /// The downloaded IPSW members (removed once prepared)
+    pub fn download_dir(&self) -> PathBuf {
+        self.dir().join("download")
+    }
+
+    /// Prepared: fwprep install finished (its own markers) and x86Sim's `.ready` after it
+    pub fn ready(&self) -> bool {
+        self.dir().join(".ready").is_file() && self.root().join(".system-volume").is_file()
+    }
+
+    /// "iOS 27.2.1"
+    pub fn os(&self) -> String {
+        format!("iOS {}", self.version)
+    }
+}
+
+/// runtimes/retail: the prepared firmwares (beside the simulator runtimes; never committed)
+pub fn firmware_root() -> PathBuf {
+    repo_root().join("runtimes/retail")
+}
+
+/// A firmware by its id, model ("iPhone 14", "iPhone14,7", any case), version or build
+pub fn firmware(key: &str) -> Option<&'static Firmware> {
+    let k = key.trim();
+    FIRMWARES.iter().find(|f| f.id() == k || f.model_id.eq_ignore_ascii_case(k) || f.model.eq_ignore_ascii_case(k) || f.build.eq_ignore_ascii_case(k) || f.version == k)
+}
+
+/// What `retail.json` holds
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Marker {
+    /// the firmware's id (`Firmware::id`)
+    pub firmware: String,
+}
+
+/// The firmware of a retail device (its `retail.json`), None for a simulator device
+pub fn of_dir(dir: &Path) -> Option<&'static Firmware> {
+    let m: Marker = serde_json::from_str(&std::fs::read_to_string(dir.join(MARKER)).ok()?).ok()?;
+    FIRMWARES.iter().find(|f| f.id() == m.firmware)
+}
+
+/// `dir` is a retail device (whether or not x86Sim still knows its firmware)
+pub fn is_retail(dir: &Path) -> bool {
+    dir.join(MARKER).is_file()
+}
+
+/// A program of the retail build (build/retail.sh): `$X86SIM_<NAME>`, else the checkout's build/retail/target, else
+/// beside the x86sim binary (an AppImage's bin/)
+pub fn bin(name: &str) -> PathBuf {
+    if let Some(p) = std::env::var_os(format!("X86SIM_{}", name.to_uppercase())) {
+        return PathBuf::from(p);
+    }
+    let built = repo_root().join("build/retail/target").join(name);
+    if built.is_file() {
+        return built;
+    }
+    crate::aot::bin().parent().map(|d| d.join(name)).filter(|p| p.is_file()).unwrap_or(built)
+}
+
+/// A device's paths
+pub struct Paths {
+    /// where the device sees its file system: the overlay's mount point (empty outside the boot's namespace)
+    pub root: PathBuf,
+    pub upper: PathBuf,
+    pub work: PathBuf,
+    /// ikernel's panel link (a Unix socket it serves; in the run dir: a socket path must be short)
+    pub panel: PathBuf,
+    pub audio: PathBuf,
+    /// the boot's record: "pid:start" of the [`COMM`] process
+    pub pidfile: PathBuf,
+    pub log: PathBuf,
+}
+
+pub fn paths(inst_dir: &Path, id: &str, state_dir: &Path) -> Paths {
+    let run = crate::rundir::run_dir();
+    Paths {
+        root: inst_dir.join("root"),
+        upper: inst_dir.join("volume/upper"),
+        work: inst_dir.join("volume/work"),
+        panel: run.join(format!("x86sim-{id}-panel.sock")),
+        audio: run.join(format!("x86sim-{id}-audio.sock")),
+        pidfile: state_dir.join("retail.pid"),
+        log: state_dir.join("ikernel.log"),
+    }
+}
+
+/// The boot of a retail device that runs now: its [`COMM`] process, checked by its start time and command line
+pub fn boot_pid(state_dir: &Path, dir: &Path) -> Option<u32> {
+    let id: crate::boot::proc::ProcId = std::fs::read_to_string(state_dir.join("retail.pid")).ok()?.trim().parse().ok()?;
+    if !id.alive() {
+        return None;
+    }
+    let p = crate::boot::proc::Proc(id.pid);
+    let forms = dir_forms(dir);
+    (p.comm() == COMM && p.argv().iter().any(|a| forms.contains(a))).then_some(id.pid)
+}
+
+fn dir_forms(dir: &Path) -> Vec<String> {
+    let mut v = vec![dir.display().to_string()];
+    let c = crate::devlife::realpath(dir).display().to_string();
+    if c != v[0] {
+        v.push(c);
+    }
+    v
+}
+
+/// A process row is the boot of one of these device folders (`instance::launchd_in`'s test for a retail device)
+pub fn is_boot(comm: &str, cmdline: &str, dirs: &[String]) -> bool {
+    comm == COMM && cmdline.split_whitespace().any(|a| dirs.iter().any(|d| d == a))
+}
+
+/// A new retail device: var/device-a64-<name>, of `fw`. Its Data volume starts as the firmware's (copied on write),
+/// with a disk image of its own and, at its first boot, a device identity of its own (ikernel makes one).
+pub fn create(fw: &Firmware, name: Option<&str>) -> Result<PathBuf> {
+    if !fw.ready() {
+        bail!("{} ({}) is not downloaded: x86sim firmware fetch {}", fw.model, fw.os(), fw.model_id);
+    }
+    let name = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(fw.model);
+    let var = repo_root().join("var");
+    let slug = crate::devlife::slug(name);
+    anyhow::ensure!(!slug.is_empty(), "{name:?}: no letters or digits to name a folder by");
+    let dev = var.join(format!("device-a64-{slug}"));
+    if dev.exists() {
+        bail!("{} exists", dev.display());
+    }
+    std::fs::create_dir_all(dev.join("data"))?;
+    let r = (|| -> Result<()> {
+        std::fs::write(dev.join(MARKER), serde_json::to_string_pretty(&Marker { firmware: fw.id() })? + "\n")?;
+        for (f, v) in [("model", fw.model), ("name", name)] {
+            std::fs::write(dev.join(f), format!("{v}\n"))?;
+        }
+        for d in ["root", "volume/upper", "volume/work", "disks"] {
+            std::fs::create_dir_all(dev.join(d))?;
+        }
+        // the disk the Data volume's APFS container is on (fwprep's makeDisk formatted the firmware's with the
+        // firmware's own newfs_apfs); sparse, 128 GB
+        let disk = fw.dir().join("disks/disk0s1");
+        if disk.is_file() {
+            let ok = std::process::Command::new("cp").args(["--sparse=always"]).arg(&disk).arg(dev.join("disks/disk0s1")).status()?.success();
+            anyhow::ensure!(ok, "copying {} failed", disk.display());
+        }
+        let id = dev.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let ring = crate::instance::ring_for(&id);
+        let udid = new_udid();
+        let env = [
+            ("SIMULATOR_MODEL_IDENTIFIER", fw.model_id.to_string()),
+            ("SIMULATOR_MAINSCREEN_WIDTH", fw.screen.0.to_string()),
+            ("SIMULATOR_MAINSCREEN_HEIGHT", fw.screen.1.to_string()),
+            ("SIMULATOR_MAINSCREEN_SCALE", fw.scale.to_string()),
+            ("SIMULATOR_UDID", udid),
+            ("SIMFB_RING", format!("{}{}", crate::rundir::DARLING_VIEW, ring.display())),
+        ];
+        let text: String = env.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        std::fs::write(dev.join("sim.env"), text)?;
+        Ok(())
+    })();
+    if let Err(e) = r {
+        let _ = std::fs::remove_dir_all(&dev);
+        return Err(e);
+    }
+    Ok(dev)
+}
+
+/// A UDID as CoreSimulator writes them (uppercase UUID v4)
+fn new_udid() -> String {
+    let mut b = [0u8; 16];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = std::io::Read::read_exact(&mut f, &mut b);
+    }
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h = crate::hex(&b).to_uppercase();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+/// Starts a retail device's boot (`x86sim ctl retail run DIR`, detached); its pid
+pub fn start(inst: &crate::instance::Instance) -> Result<u32> {
+    let fw = of_dir(&inst.dir).with_context(|| format!("{}: its firmware is not one x86Sim knows", inst.dir.display()))?;
+    anyhow::ensure!(fw.ready(), "{} ({}) is not downloaded: x86sim firmware fetch {}", fw.model, fw.os(), fw.model_id);
+    anyhow::ensure!(bin("ikernel").is_file(), "{} is missing: make retail (build/retail.sh)", bin("ikernel").display());
+    if boot_pid(&inst.state_dir, &inst.dir).is_some() {
+        bail!("{} is running", inst.name);
+    }
+    // about 9 GB once at its Home Screen (docs/RETAIL.md)
+    let avail = crate::limits::mem_available_mb();
+    if avail > 0.0 && avail < RAM_MB as f64 && std::env::var("X86SIM_LIMITS").as_deref() != Ok("0") {
+        bail!("not starting {}: {avail:.0} MB of memory available, a retail device takes about {RAM_MB} MB (X86SIM_LIMITS=0 starts it anyway)", inst.name);
+    }
+    std::fs::create_dir_all(&inst.state_dir)?;
+    std::fs::write(inst.state_dir.join("device"), inst.dir.display().to_string())?;
+    let log = std::fs::File::create(crate::instance::boot_log(inst))?;
+    let mut cmd = std::process::Command::new(crate::aot::bin());
+    cmd.args(["ctl", "retail", "run"]).arg(&inst.dir).current_dir(&inst.dir).stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    let pid = crate::boot::proc::spawn_detached(&mut cmd, true, true)?;
+    tracing::debug!(device = %inst.name, pid, "retail boot started");
+    Ok(pid)
+}
+
+/// What a retail device takes at its Home Screen, MB (the spike: 9.4 GB)
+pub const RAM_MB: u64 = 9500;
+
+/// Stops a retail device: its boot ends ikernel's PID namespace, every process of the device with it
+pub fn stop(inst: &crate::instance::Instance) -> Result<()> {
+    let Some(pid) = boot_pid(&inst.state_dir, &inst.dir) else { return Ok(()) };
+    crate::boot::proc::end_if(&crate::boot::proc::Proc(pid), |p| p.comm() == COMM);
+    let t0 = std::time::Instant::now();
+    while boot_pid(&inst.state_dir, &inst.dir).is_some() {
+        if t0.elapsed() > std::time::Duration::from_secs(15) {
+            crate::boot::proc::kill(pid, libc::SIGKILL);
+        }
+        anyhow::ensure!(t0.elapsed() < std::time::Duration::from_secs(30), "{} did not stop", inst.name);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+/// `x86sim firmware list --json`: the firmwares x86Sim can fetch, and which are here
+#[derive(Debug, Clone, Serialize, Default, schemars::JsonSchema)]
+pub struct FirmwareList {
+    pub schema: crate::json::Schema<1>,
+    pub firmwares: Vec<FirmwareRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Default, schemars::JsonSchema)]
+pub struct FirmwareRow {
+    /// its id: the folder under runtimes/retail, what `device create --retail --firmware` takes
+    pub id: String,
+    /// the model's identifier ("iPhone14,7")
+    pub model_id: String,
+    /// the model's name ("iPhone 14")
+    pub model: String,
+    /// "iOS 27.2.1"
+    pub os: String,
+    pub build: String,
+    /// downloaded and prepared
+    pub installed: bool,
+    /// bytes on disk (0 when not installed)
+    pub size_bytes: u64,
+    /// the retail devices made of it
+    pub devices: Vec<String>,
+    /// Apple's restore IPSW it comes from
+    pub url: String,
+}
+
+pub fn list() -> FirmwareList {
+    let devs: Vec<crate::instance::Instance> = crate::instance::list();
+    FirmwareList {
+        firmwares: FIRMWARES
+            .iter()
+            .map(|f| FirmwareRow {
+                id: f.id(),
+                model_id: f.model_id.into(),
+                model: f.model.into(),
+                os: f.os(),
+                build: f.build.into(),
+                installed: f.ready(),
+                size_bytes: if f.dir().exists() { du(&f.dir()) } else { 0 },
+                devices: devs.iter().filter(|i| i.retail.as_deref() == Some(f.id().as_str())).map(|i| i.name.clone()).collect(),
+                url: f.url.into(),
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// Bytes a folder takes on disk (allocated blocks: the disk images are sparse)
+fn du(p: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(m) = p.symlink_metadata() else { return 0 };
+    let own = m.blocks() * 512;
+    if !m.is_dir() {
+        return own;
+    }
+    own + std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| du(&e.path())).sum::<u64>()
+}
+
+/// Downloads and prepares a firmware (`x86sim firmware fetch`): the IPSW's members by range ([`ipsw::fetch`]),
+/// then `fwprep install`. Progress lines go to `out`. Already prepared: nothing to do.
+pub fn fetch(fw: &Firmware, out: &mut dyn std::io::Write) -> Result<()> {
+    if fw.ready() {
+        writeln!(out, "{} ({}) is already prepared: {}", fw.model, fw.os(), fw.root().display())?;
+        return Ok(());
+    }
+    let fwprep = bin("fwprep");
+    let ikernel = bin("ikernel");
+    for b in [&fwprep, &ikernel] {
+        anyhow::ensure!(b.is_file(), "{} is missing: make retail (build/retail.sh)", b.display());
+    }
+    let dl = fw.download_dir();
+    std::fs::create_dir_all(&dl)?;
+    writeln!(out, "downloading {} ({}, {}) from Apple: {} GB", fw.model, fw.os(), fw.build, fw.members.iter().map(|m| m.1).sum::<u64>() / 1_000_000_000)?;
+    ipsw::fetch(fw.url, fw.members, &dl, out)?;
+    writeln!(out, "preparing {} (fwprep install)", fw.root().display())?;
+    // fwprep install removes the root it makes first: a half-prepared one from an earlier try goes
+    let st = std::process::Command::new(&fwprep)
+        .args(["install", "-firmware"])
+        .arg(&dl)
+        .arg("-root")
+        .arg(fw.root())
+        .arg("-ikernel")
+        .arg(&ikernel)
+        .args(["-device", fw.model_id])
+        .current_dir(fw.dir())
+        .status()
+        .context("fwprep install")?;
+    anyhow::ensure!(st.success(), "fwprep install failed ({st})");
+    std::fs::write(fw.dir().join(".ready"), format!("{}\n", fw.id()))?;
+    // the members are not needed once prepared (fwprep removes the big images; the device tree stays small)
+    let _ = std::fs::remove_dir_all(&dl);
+    writeln!(out, "ready: {}", fw.root().display())?;
+    Ok(())
+}
+
+/// Removes a prepared firmware (`x86sim firmware delete`); refused while a device uses it
+pub fn delete(fw: &Firmware) -> Result<()> {
+    let users: Vec<String> = crate::instance::list().into_iter().filter(|i| i.retail.as_deref() == Some(fw.id().as_str())).map(|i| i.name).collect();
+    anyhow::ensure!(users.is_empty(), "{} is used by {}: delete those devices first", fw.id(), users.join(", "));
+    let d = fw.dir();
+    if d.exists() {
+        crate::instance::remove_own_tree(&d).with_context(|| format!("removing {}", d.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn firmware_ids_fit_overlay_options() {
+        for f in FIRMWARES {
+            let id = f.id();
+            assert!(!id.contains(',') && !id.contains(':') && !id.contains(' '), "{id}");
+            assert_eq!(firmware(&id).map(|x| x.id()), Some(id.clone()));
+            assert_eq!(firmware(f.model_id).map(|x| x.id()), Some(id.clone()));
+            assert_eq!(firmware(&f.model.to_lowercase()).map(|x| x.id()), Some(id));
+        }
+        assert!(firmware("iPhone 99").is_none());
+    }
+
+    #[test]
+    fn boot_rows_match_only_their_folder() {
+        let dirs = vec!["/x/var/device-a64-r1".to_string()];
+        assert!(is_boot(COMM, "/x/x86sim ctl retail run /x/var/device-a64-r1", &dirs));
+        assert!(!is_boot(COMM, "/x/x86sim ctl retail run /x/var/device-a64-r10", &dirs));
+        assert!(!is_boot("SpringBoard", "/x/x86sim ctl retail run /x/var/device-a64-r1", &dirs));
+    }
+
+    #[test]
+    fn udids_are_v4() {
+        let u = new_udid();
+        assert_eq!(u.len(), 36);
+        assert_eq!(&u[14..15], "4");
+        assert!(u.chars().all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_lowercase()));
+    }
+}
