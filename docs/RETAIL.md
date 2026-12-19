@@ -51,14 +51,18 @@ A retail device draws with the host's GPU where it has one, through iDroid's pat
   root at `/System/Library/Extensions`. iOS's Metal loads it for the `RgfxAccelerator` service ikernel's registry
   shows with `--gpu`.
 - ikernel carries the driver's IOKit calls to `gpu-host` over a socket (`x86sim-<device>-gpu.sock` in the run dir).
-- `gpu-host` (a child of the boot) runs reims-vgpu's library on metal2vulkan, on Vulkan, on the device that the
-  device's `x86sim gpu` setting picks. It is the same choice the simulator phones make (`MESA_VK_DEVICE_SELECT`
-  tells the library). `cpu` means software rendering: ikernel's own renderer is faster than lavapipe.
+- `gpu-host` (a child of the boot) runs reims-vgpu's library on x86Sim's metal2vulkan, on Vulkan, on the device
+  that the device's `x86sim gpu` setting picks. It is the same choice the simulator phones make
+  (`MESA_VK_DEVICE_SELECT` tells the library; its log, with `REIMS_VGPU_LOG=info`, names the pick). `cpu` means
+  software rendering: ikernel's own renderer is faster than lavapipe. On Dozen, gpu-host keeps the GPU awake
+  between frames as mtlvk does (`GPU_KEEPALIVE_MS`, 10 ms; `MTLVK_GPU_KEEPALIVE_MS` sets it).
 - Frames come back over ikernel's panel link into the frame ring. There is no window, and the library is built
   headless.
 
 `build/retail.sh` builds the library and gpu-host from the sources and patches iDroid pins
-(`external/idroid/scripts/gpu-sources.sh`). The Metal driver is taken from iDroid's release, pinned by its
+(`external/idroid/scripts/gpu-sources.sh`), but on x86Sim's own metal2vulkan (`external/metal2vulkan` and
+`build/retail-patches/metal2vulkan-idroid-compat.patch`): iDroid's pinned one needs Vulkan 1.3 and features Dozen
+lacks, so on WSL the library fell back to llvmpipe. The Metal driver is taken from iDroid's release, pinned by its
 sha256 and checked against the library's wire version ([WORKAROUNDS.md](WORKAROUNDS.md)). `X86SIM_RETAIL_GPU=0`
 boots with software rendering.
 
@@ -69,12 +73,11 @@ boots with software rendering.
   - a new device's first boot: 142-155 s (iOS builds its caches; the icons fill in over the next 90 s);
   - later boots without the translation cache: 52-67 s;
   - with the cache: 31-35 s.
-- Memory, 60 s after the Home Screen (PSS of every process of the device):
-  - without the cache: 10.3-10.4 GB, plus gpu-host's 1 GB with the GPU;
-  - with the cache: 5.9 GB in software rendering, 6.9-7.0 GB with the GPU (gpu-host included).
-- Swiping between Home Screen pages: ~20 fps with the GPU, 22-23 fps with software rendering (which draws no
-  wallpaper or glass). On this iGPU the GPU is the limit: 35-45 ms of GPU time a frame at 1170×2532, 22-27 ms at
-  780×1688 (`--phone-display 780x1688@2` through `X86SIM_RETAIL_ARGS`), and still ~21 fps there.
+- Memory, 40 s after the Home Screen, with the cache and the GPU: 5.3-5.9 GB in the boot's cgroup
+  (`x86sim-retail-<pid>.scope`; anon 4.4-4.6 GB). Without the cache, PSS was 10.3-10.4 GB.
+- With the GPU on Dozen: ~51 fps scrolling Settings (2.3-2.4 cores for the whole device) and ~38 fps swiping Home
+  Screen pages (1.7 cores); idle 0.15 cores. Software rendering: 22-23 fps swiping, and it draws no wallpaper
+  or glass.
 - Stop: under a second; no ikernel process is left.
 
 ## Saved translations
@@ -117,9 +120,6 @@ process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
 
 ## Not done yet
 
-- **Frame rate:** about 20 fps swiping Home Screen pages and about 10 fps scrolling Settings, against the
-  simulator's 43–46, on t3wsl's Intel iGPU. The device uses 8–9 cores meanwhile. ikernel's swaps are already
-  queued without a depth limit, and `--no-frame-pace` changed nothing.
 - **The Weather widget** says Unavailable: Weather has no location authorization on a new Data volume (not
   confirmed).
 - **A new device's first boot:** the Home Screen shows icon placeholders that fill in over ~90 s, as iOS builds

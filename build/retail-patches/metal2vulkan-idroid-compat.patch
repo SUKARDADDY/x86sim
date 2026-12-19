@@ -1,0 +1,105 @@
+diff --git a/crates/metal2vulkan-runtime/Cargo.toml b/crates/metal2vulkan-runtime/Cargo.toml
+index 95e7e6496..4282e8193 100644
+--- a/crates/metal2vulkan-runtime/Cargo.toml
++++ b/crates/metal2vulkan-runtime/Cargo.toml
+@@ -43,3 +43,6 @@ serde_json.workspace = true
+ # The device tests compile only under the validation crate's device cfgs (docs/VALIDATION.md).
+ [lints.rust]
+ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(m2v_gpu)", "cfg(m2v_cpu_icd)", "cfg(m2v_gpu_hazards)"] }
++
++[features]
++coherence-trace = []
+diff --git a/crates/metal2vulkan-runtime/src/counters.rs b/crates/metal2vulkan-runtime/src/counters.rs
+index 8e843e0b6..af04cc6ae 100644
+--- a/crates/metal2vulkan-runtime/src/counters.rs
++++ b/crates/metal2vulkan-runtime/src/counters.rs
+@@ -2853,6 +2853,7 @@ impl Counters {
+             sources;
+         Metrics {
+             submissions: a.submissions.load(Relaxed),
++            fetch_restarts_skipped: 0,
+             submit_infos: a.submit_infos.load(Relaxed),
+             shared_flushes: a.shared_flushes.load(Relaxed),
+             shared_flushed_bytes: a.shared_flushed_bytes.load(Relaxed),
+@@ -3387,6 +3388,8 @@ impl Counters {
+ pub struct Metrics {
+     /// `vkQueueSubmit2` calls.
+     pub submissions: u64,
++    /// iDroid compatibility: always 0 here.
++    pub fetch_restarts_skipped: u64,
+     /// The `VkSubmitInfo2`s those calls passed: the command buffers of a submission that no event
+     /// signal separates share one, and the upload shares the first.
+     pub submit_infos: u64,
+diff --git a/crates/metal2vulkan-runtime/src/idroid_compat.rs b/crates/metal2vulkan-runtime/src/idroid_compat.rs
+new file mode 100644
+index 000000000..eef7c776c
+--- /dev/null
++++ b/crates/metal2vulkan-runtime/src/idroid_compat.rs
+@@ -0,0 +1,40 @@
++//! Methods iDroid's reims-vgpu calls that its own metal2vulkan patches add. Here they are
++//! conservative no-ops: shared memory keeps its usual rules, every buffer counts as writable.
++
++use crate::{Block, CommandBuffer, Error, RenderPipelineState};
++
++impl Block {
++    /// Ignored: host writes are seen under this runtime's usual coherence rules.
++    pub fn announce_host_writes(&self) -> Result<(), Error> {
++        Ok(())
++    }
++    /// Ignored, as `announce_host_writes`.
++    pub fn host_writes_done(&self, _start: u64, _end: u64) -> Result<(), Error> {
++        Ok(())
++    }
++    /// No import here is non-coherent.
++    pub fn is_non_coherent_import(&self) -> bool {
++        false
++    }
++}
++
++impl RenderPipelineState {
++    /// Never.
++    pub fn uses_own_inputs(&self) -> bool {
++        false
++    }
++    /// Every buffer slot of the vertex and fragment stages may be written.
++    pub fn writable_buffer_masks(&self) -> (u32, u32) {
++        (u32::MAX, u32::MAX)
++    }
++}
++
++impl CommandBuffer {
++    /// Run once the buffer is submitted: as `add_scheduled_handler`.
++    pub fn add_submitted_handler(
++        &self,
++        handler: impl FnOnce(&CommandBuffer) + Send + 'static,
++    ) -> Result<(), Error> {
++        self.add_scheduled_handler(handler)
++    }
++}
+diff --git a/crates/metal2vulkan-runtime/src/lib.rs b/crates/metal2vulkan-runtime/src/lib.rs
+index dc1462c7f..bcf82ac05 100644
+--- a/crates/metal2vulkan-runtime/src/lib.rs
++++ b/crates/metal2vulkan-runtime/src/lib.rs
+@@ -9,6 +9,7 @@
+ #![warn(missing_docs)]
+ 
+ mod alias;
++mod idroid_compat;
+ mod arena;
+ mod arrays;
+ mod blit;
+diff --git a/crates/metal2vulkan-runtime/src/pass.rs b/crates/metal2vulkan-runtime/src/pass.rs
+index 9d824180c..4d112d03e 100644
+--- a/crates/metal2vulkan-runtime/src/pass.rs
++++ b/crates/metal2vulkan-runtime/src/pass.rs
+@@ -414,6 +414,10 @@ impl Default for RenderPassStencilAttachmentDescriptor {
+ /// memory lengths and sample buffer attachments.
+ #[derive(Clone, Default)]
+ pub struct RenderPassDescriptor {
++    /// iDroid compatibility: a hint of the area the pass draws to. Ignored here.
++    pub render_area_hint: Option<[u32; 4]>,
++    /// iDroid compatibility: ignored here.
++    pub prefer_own_inputs: bool,
+     /// `colorAttachments`.
+     pub color_attachments: [RenderPassColorAttachmentDescriptor; MAX_COLOR_ATTACHMENTS],
+     /// `depthAttachment`.

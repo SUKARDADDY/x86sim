@@ -81,7 +81,10 @@ apk() {
 # The GPU (RETAIL_GPU=0: none; docs/RETAIL.md "GPU"): Metal in the guest drawn by the host's GPU through iDroid's path,
 # reims-vgpu's paravirtual Metal device on metal2vulkan:
 # - reims-vgpu's host library, headless (the frames come back over ikernel's panel link, not in a window of its own),
-#   from the sources and patches iDroid pins (scripts/gpu-sources.sh; Rust, its rust-toolchain.toml's nightly);
+#   from the sources and patches iDroid pins (scripts/gpu-sources.sh; Rust, its rust-toolchain.toml's nightly), on
+#   x86Sim's own metal2vulkan (external/metal2vulkan, with build/retail-patches/metal2vulkan-idroid-compat.patch for
+#   the calls iDroid's patches to its pinned one add), not iDroid's: that one needs Vulkan 1.3 and more than Dozen's
+#   1.2 has, so on WSL it ran on llvmpipe;
 # - gpu-host (iDroid's gpu/host), built for Linux with gpu/host/linux's stand-ins for Android's window API;
 # - the guest's Metal driver, reims-graphics.bundle (an arm64e iOS Mach-O): taken from iDroid's release, pinned by its
 #   sha256, until x86Sim builds it on Linux with its own iPhoneOS SDK (docs/WORKAROUNDS.md). Its wire version must be
@@ -92,7 +95,21 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	command -v cargo >/dev/null && command -v unzip >/dev/null || { echo "retail: the GPU part needs cargo (rustup) and unzip (RETAIL_GPU=0 skips it)" >&2; exit 1; }
 	GS=${RETAIL_GPU_SRC:-$X86SIM_SCRATCH/retail/gpu-src}
 	mkdir -p "$GS"
-	IDROID_GPU_SRC=$GS "$SRC/scripts/gpu-sources.sh" reims-vgpu metal2vulkan
+	IDROID_GPU_SRC=$GS "$SRC/scripts/gpu-sources.sh" reims-vgpu
+	# reims-vgpu's Cargo.toml takes metal2vulkan from ../metal2vulkan: x86Sim's, at the commit this tree pins, made
+	# anew when that or the patch changes
+	M2V=$GS/metal2vulkan
+	M2V_PATCH=$X/build/retail-patches/metal2vulkan-idroid-compat.patch
+	m2v_rev=$(git -C "$X" rev-parse HEAD:external/metal2vulkan)
+	m2v_stamp="$m2v_rev $(sha256sum < "$M2V_PATCH" | cut -c1-16)"
+	if [ "$(cat "$M2V/.x86sim-stamp" 2>/dev/null)" != "$m2v_stamp" ]; then
+		rm -rf "$M2V.new"
+		git clone -q --no-checkout "$X/external/metal2vulkan" "$M2V.new"
+		git -C "$M2V.new" -c advice.detachedHead=false checkout -q "$m2v_rev"
+		git -C "$M2V.new" apply "$M2V_PATCH"
+		echo "$m2v_stamp" > "$M2V.new/.x86sim-stamp"
+		rm -rf "$M2V" && mv "$M2V.new" "$M2V"
+	fi
 	GT=$X86SIM_SCRATCH/retail/gpu-target
 	(cd "$GS/reims-vgpu" && export REIMS_VGPU_HEADLESS=1 CARGO_TARGET_DIR=$GT &&
 		nice cargo rustc --release -p reims-vgpu-c --lib --crate-type cdylib --no-default-features --features vulkan \
