@@ -172,6 +172,62 @@ There is one cache per rendering mode, because ikernel patches the shared cache'
 The first version copied the image into the first process instead. That made the warm boot 254 s: every forked
 process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
 
+## Memory overhead
+
+A retail device runs a real iPhone's daemons, so the guest's own memory (~1.1-1.5 GB of anon) is what iOS asks for.
+What x86Sim adds is the overhead: the translator's `[anon:a64:*]`, the host heap and other host anon (ikernel's,
+gpu-host's, the frame bridge's) and the shared cache image's copy-on-write pages. Measured as overhead per process
+(that total over the device's processes), at 10 min after the Home Screen and after opening Settings and Safari
+(apple.com, wikipedia.org), with Settings' fps and the boot time beside it (2026-12-20, t3wsl):
+
+| | Settings | Boot | Overhead, 10 min | After use |
+|---|---|---|---|---|
+| before | 51.3 fps / 2.8 cores | 30.4 s | 1301 MB / 73 = 17.8 MB | 23.0 MB |
+| a variant remap keeps the image's code | 51.5 / 2.5 | 30.5 s | 1175 MB / 71 = 16.5 MB | 22.2 MB |
+| idle processes drop their own translations | 49.6-50.1 / 2.8-3.0 | 30.3-30.5 s | 742 MB / 70 = 10.6 MB | 16.2-16.7 MB |
+| and trim the host heap after it | 50.1-53.2 / 2.4-2.8 | 28.2-30.4 s | 9.9-10.8 MB | 15.7 MB |
+| and gpu-host's jemalloc purges on its own | 49.6 / 2.9 | 30.4 s | 657 MB / 70 = 9.4 MB | 14.9-15.1 MB |
+
+What each does:
+
+- **A variant remap** (ikernel `70e8990`). cameracaptured runs without the GPU, so its exec maps the shared cache
+  again as the CPU variant. Unmapping the old one was one invalidation over the whole cache, which dropped every
+  image block, and the process translated it all again into 84 MB of private copies. Now only the pages whose code
+  differs between the variants are dropped (63 pages).
+- **Idle drop** (ikernel `53fa4da`, dynarmic `9e5cffc5`). Every process has a helper thread that reads its CPU time
+  every 20 s. After two minutes under 1% of a core, it drops the blocks the process translated itself (dynarmic's
+  `Jit::DropLiveTranslations`): their code pages go back, and their records (descriptors, links, fastmem sites,
+  relocations, the fast dispatch table) are freed. The shared image stays. Guest threads are held out of translated
+  code for it; if one is inside, the drop waits for the next tick. What the process runs again is translated again:
+  per reading, 78-94 drops in 57-65 processes, and 14-19 of them woke and dropped again, 22-38 MB of code translated
+  twice. Neither the fps nor the boot moved. The SpringBoard trainer keeps its blocks until its image is saved.
+- **Heap trim** (ikernel `ced8c35`): `malloc_trim(0)` after a drop hands the freed records' pages back from glibc's
+  arenas. The host `[heap]` after use went from 464 MB to 400 MB.
+- **gpu-host's jemalloc** (`core/src/retail/run.rs`): reims-vgpu's Rust allocations are jemalloc's, which purges
+  freed pages only as it allocates again, so an idle gpu-host kept them. The boot sets `_RJEM_MALLOC_CONF`
+  (background threads, dirty pages back after 1 s) unless it is set already. gpu-host held 10-30 MB less.
+
+Not changed:
+
+- **The translator's tables** (`lfmap`, `fastdispatch`, `slmap`). They are already sized to each process's own
+  blocks and zero-filled, so untouched pages cost nothing. The fast dispatch mask is baked into the shared image's
+  dispatcher code, so it cannot differ between processes without a second image.
+- **gpu-host's glibc heap**: 58-70 MB at 10 min, 126-194 MB after use. It is Mesa's and the driver's, and gpu-host
+  trims it only after a heavy pipeline compile (reims-vgpu `heap_trim.rs`). Trimming it when the GPU goes idle too
+  would need a change to the GPU sources.
+
+Switches, all for ikernel (the boot passes the environment on):
+
+- `IDROID_IDLE_DROP=0`: no drop. `IDROID_IDLE_TICK` (s, 20) and `IDROID_IDLE_DROP_TICKS` (6) set the idle time.
+- `IDROID_IDLE_TRIM=0`: drop, but no heap trim.
+- `IDROID_IDLE_LOG=1`: log each drop (`jit: NAME pid N idle: dropped its own translations (K KB of code)`), each drop
+  put off, and each helper's start. A helper that cannot start is always logged.
+
+Reading the fps: t3wsl's host is a 15 W laptop CPU (Core Ultra 7 155U). Under load it falls from ~4.7 GHz to 2.7-3.5
+GHz within about 30 s. At the same average clock, one Settings reading still varies by about ±4 fps, and a warm
+machine reads ~43 fps for every build. Compare builds in alternating fresh boots, and log the clock
+(`typeperf "\Processor Information(_Total)\% Processor Performance"` on the Windows side).
+
 ## Network, sound, apps
 
 - **Network:** the boot publishes the host's network beside the device's root as iDroid's Android app does

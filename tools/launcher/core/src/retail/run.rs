@@ -184,6 +184,10 @@ const GPU_ARGS: &[&str] = &[
     "CA_VIBRANT_CLAMP_LIMIT=1",
 ];
 
+/// gpu-host's jemalloc: background threads purge freed pages after 1 s, with no muzzy stage (round 13: 10-30 MB less
+/// in gpu-host after Settings and Safari, no cost in fps or idle CPU)
+const GPU_HOST_JEMALLOC: &str = "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0";
+
 /// gpu-host on `g` (MESA_VK_DEVICE_SELECT: the library's pick, reims-vgpu device_choice.rs), serving `sock`; the
 /// guest's Metal driver put in the device's root where it is not the build's. Waits for its socket.
 fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path) -> Result<std::process::Child> {
@@ -216,6 +220,12 @@ fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path) -
     let keep = std::env::var("MTLVK_GPU_KEEPALIVE_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(if g.driver.starts_with("Dozen") { 10 } else { 0 });
     if keep > 0 {
         cmd.env("GPU_KEEPALIVE_MS", keep.to_string());
+    }
+    // gpu-host's Rust allocations are jemalloc's (reims-vgpu-c), which purges freed pages only as it allocates again,
+    // so an idle gpu-host kept them: its own threads purge them after 1 s (docs/RETAIL.md "Memory overhead"), unless
+    // _RJEM_MALLOC_CONF is set already
+    if std::env::var_os("_RJEM_MALLOC_CONF").is_none() {
+        cmd.env("_RJEM_MALLOC_CONF", GPU_HOST_JEMALLOC);
     }
     // SAFETY: prctl in the child before exec: it ends with the boot
     unsafe {
