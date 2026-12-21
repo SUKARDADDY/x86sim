@@ -32,7 +32,6 @@ Usage: tests/ax/games_e2e.py --phone NAME [--mcp PATH] [--only sprite,scene,vo,u
        (tests/apps/build.sh x86games; tests/apps/x86vo/build-vo.sh; tests/apps/x86unity/build-unity.sh)
 flutter / unity run only when their app is given. Exit status: failed checks. Use a phone of your own.
 """
-import argparse
 import os
 import struct
 import sys
@@ -40,7 +39,7 @@ import time
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcp_e2e import ROOT, Mcp, Run, els  # noqa: E402
+from mcp_e2e import connect, els, parser, Run  # noqa: E402
 
 GAMES = "com.x86sim.test.x86games"
 VO = "com.x86sim.test.x86vo"
@@ -238,11 +237,8 @@ class Games(Run):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--phone", required=True)
-    ap.add_argument("--mcp", default=os.path.join(ROOT, "tools/launcher/target/release/x86sim"))
+    ap = parser("ax-e2e")
     ap.add_argument("--only", default="")
-    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/ax-e2e"))
     sc = os.environ.get("X86SIM_SCRATCH", os.path.expanduser("~/scratch/x86sim"))
     ap.add_argument("--games-app", default=os.path.join(sc, "apps/x86games.app"))
     ap.add_argument("--vo-app", default=os.path.join(sc, "apps/x86vo.app"))
@@ -258,8 +254,7 @@ def main():
         ap.add_argument("--%s-submit" % e, action="store_true",
                         help="press Return after typing (Unity's iOS keyboard bar covers the game until Done)")
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    m = Mcp(a.mcp, a.phone, open(os.path.join(a.out, "games-%s.log" % a.phone), "w"))
+    m = connect(a)
     r = Games(m, a.out)
     only = set(filter(None, a.only.split(",")))
     want = lambda n: (not only or n in only)

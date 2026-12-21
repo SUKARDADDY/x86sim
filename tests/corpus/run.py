@@ -21,7 +21,6 @@ import argparse
 import json
 import os
 import re
-import select
 import shutil
 import subprocess
 import sys
@@ -38,32 +37,6 @@ DEVICES = {
     "watch": ("corpus-watch", "Apple Watch Series 11 (46mm)"),
     "vision": ("corpus-vision", "Apple Vision Pro (at 1080p)"),
 }
-
-
-class Mcp(mcp_dev.Mcp):
-    """mcp_dev.Mcp with a time limit per call: past it the server is killed and the call fails"""
-
-    def __init__(self, path, phone, log, env=None, timeout=600):
-        self.timeout = timeout
-        self.p = subprocess.Popen([path, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
-        self.phone, self.log, self.n = phone, log, 0
-        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "corpus", "version": "1"}})
-
-    def rpc(self, method, params):
-        self.n += 1
-        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
-        end = time.monotonic() + self.timeout
-        while True:
-            left = end - time.monotonic()
-            if left <= 0 or not select.select([self.p.stdout], [], [], left)[0]:
-                self.p.kill()
-                raise TimeoutError("%s: no answer in %d s" % (params.get("name", method), self.timeout))
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError("x86sim mcp exited")
-            m = json.loads(line)
-            if m.get("id") == self.n:
-                return m
 
 
 def sh(args, cwd=None):
@@ -177,7 +150,7 @@ def run_app(app, a, work, phone, log):
         env["XCODE_SCHEME"] = app["scheme"]
     env.update(app.get("env", {}))
     shot = os.path.join(work, "results", app["id"] + ".png")
-    m = Mcp(a.mcp, phone, log, env=env, timeout=a.build_timeout)
+    m = mcp_dev.Mcp(a.mcp, phone, log, env=env, timeout=a.build_timeout)
     try:
         t0 = time.monotonic()
         try:
@@ -290,7 +263,7 @@ def main():
             continue
         phone, model = DEVICES[kind]
         log = open(os.path.join(work, "results", "%s.log" % phone), "a")
-        m = Mcp(a.mcp, phone, log, timeout=1500)
+        m = mcp_dev.Mcp(a.mcp, phone, log, timeout=1500)
         mcp_dev.ensure_phone(m, phone, model)
         with mcp_dev.phone_slot() as slot:
             print("== %s (%s), slot %s" % (phone, model, slot), flush=True)

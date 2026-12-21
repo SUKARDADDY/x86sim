@@ -10,33 +10,24 @@
 The phone keeps light appearance at the end. Usage: tests/ax/testkit_e2e.py --phone NAME [--mcp PATH] [--out DIR].
 Exit status: failed checks.
 """
-import argparse
 import json
 import os
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcp_e2e import Mcp  # noqa: E402
+from mcp_e2e import Checks, connect, parser  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--phone", required=True)
-    ap.add_argument("--mcp", default=os.path.join(ROOT, "tools/launcher/target/release/x86sim"))
-    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/ax-testkit"))
+    ap = parser("ax-testkit")
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    fails = []
+    c = Checks()
+    check = c.check
 
-    def check(name, ok, detail=""):
-        print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
-        if not ok:
-            fails.append(name)
-
-    m = Mcp(a.mcp, a.phone, open(os.path.join(a.out, "mcp-%s.log" % a.phone), "w"))
+    m = connect(a)
     try:
         text, st, err, dt = m.call("sim_env", appearance="dark", languages=["en"], status_bar={"time": "9:41", "batteryLevel": 100},
                                    privacy=[{"action": "grant", "service": "photos", "bundle_id": "com.apple.mobileslideshow"}])
@@ -70,8 +61,7 @@ def main():
         check("saved: list", not err and isinstance((st or {}).get("saved"), list), json.dumps(st)[:300])
     finally:
         m.close()
-    print("%d failed" % len(fails))
-    return len(fails)
+    c.finish()
 
 
 if __name__ == "__main__":

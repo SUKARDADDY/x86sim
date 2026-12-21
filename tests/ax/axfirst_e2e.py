@@ -15,14 +15,13 @@ Usage: tests/ax/axfirst_e2e.py --phone NAME [--mcp PATH] [--out DIR] [--idle S] 
 the end. Exit status: failed checks. Numbers on cov-iphone (iPhone 17 Pro, iOS 27.2, 2026-11-29): cold 0.69 s,
 warm 0.02 s, app 0.02 s. Apple's simulator: docs/AGENT-TOOLS.md (First snapshot).
 """
-import argparse
 import json
 import os
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcp_e2e import Mcp  # noqa: E402
+from mcp_e2e import Checks, connect, parser  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -32,24 +31,16 @@ def labels(s):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--phone", required=True)
-    ap.add_argument("--mcp", default=os.path.join(ROOT, "tools/launcher/target/release/x86sim"))
-    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/ax-first"))
+    ap = parser("ax-first")
     ap.add_argument("--idle", type=float, default=30, help="idle time after the home screen, before the first snapshot")
     ap.add_argument("--idle-later", type=float, default=0, help="idle time before the last warm check (0: skipped)")
     ap.add_argument("--cold-max", type=float, default=1.5)
     ap.add_argument("--app-max", type=float, default=0.5)
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    fails = []
+    c = Checks()
+    check = c.check
 
-    def check(name, ok, detail=""):
-        print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
-        if not ok:
-            fails.append(name)
-
-    m = Mcp(a.mcp, a.phone, open(os.path.join(a.out, "mcp-%s.log" % a.phone), "w"))
+    m = connect(a)
     try:
         def dev():
             return [p for p in m.call("phones_list")[1]["phones"] if p.get("name") == a.phone]
@@ -96,8 +87,7 @@ def main():
     finally:
         m.call("sim_stop", phone=a.phone)
         m.close()
-    print("%d failed: %s" % (len(fails), ", ".join(fails)))
-    sys.exit(len(fails))
+    c.finish()
 
 
 if __name__ == "__main__":

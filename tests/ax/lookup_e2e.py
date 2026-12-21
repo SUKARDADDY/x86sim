@@ -12,25 +12,20 @@
 Usage: tests/ax/lookup_e2e.py --phone NAME [--mcp PATH] [--only procs,role,lists] [--out DIR]
 Exit status: failed checks. Use a phone of your own: the checks open and terminate apps.
 """
-import argparse
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcp_e2e import Mcp  # noqa: E402
+from mcp_e2e import Checks, connect, parser  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-class Run:
+class Run(Checks):
     def __init__(self, m):
-        self.m, self.fails = m, []
-
-    def check(self, name, ok, detail=""):
-        print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
-        if not ok:
-            self.fails.append(name)
+        Checks.__init__(self)
+        self.m = m
 
     def home(self):
         self.m.call("press", button="home", after="none")
@@ -88,15 +83,10 @@ class Run:
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--phone", required=True)
-    ap.add_argument("--mcp", default=os.path.join(ROOT, "tools/launcher/target/release/x86sim"))
+    ap = parser("ax-lookup")
     ap.add_argument("--only", default="")
-    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/ax-lookup"))
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    log = open(os.path.join(a.out, "mcp-%s.log" % a.phone), "w")
-    m = Mcp(a.mcp, a.phone, log)
+    m = connect(a)
     r = Run(m)
     only = set(filter(None, a.only.split(",")))
     try:
@@ -105,8 +95,7 @@ def main():
                 getattr(r, name)()
     finally:
         m.close()
-    print("%d failed: %s" % (len(r.fails), ", ".join(r.fails)))
-    sys.exit(len(r.fails))
+    r.finish()
 
 
 if __name__ == "__main__":

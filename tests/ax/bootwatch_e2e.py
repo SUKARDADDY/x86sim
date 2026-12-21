@@ -10,7 +10,6 @@ through x86sim mcp, on a phone of your own that is off:
 Usage: tests/ax/bootwatch_e2e.py --phone NAME [--mcp PATH] [--out DIR]. Stops the phone at the end.
 Exit status: failed checks.
 """
-import argparse
 import glob
 import json
 import os
@@ -18,28 +17,20 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcp_e2e import Mcp  # noqa: E402
+from mcp_e2e import Checks, connect, parser  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--phone", required=True)
-    ap.add_argument("--mcp", default=os.path.join(ROOT, "tools/launcher/target/release/x86sim"))
-    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/ax-bootwatch"))
+    ap = parser("ax-bootwatch")
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    fails = []
-
-    def check(name, ok, detail=""):
-        print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
-        if not ok:
-            fails.append(name)
+    c = Checks()
+    check = c.check
 
     # the boots this MCP server starts (and the watchdog's restart, through its own server) inherit these
     os.environ.update({"A64_STALL_TEST": "1", "A64_STALL_IDLE": "10", "A64_STALL_IDLE_CPU": "60"})
-    m = Mcp(a.mcp, a.phone, open(os.path.join(a.out, "mcp-%s.log" % a.phone), "w"))
+    m = connect(a)
     try:
         dev = [p for p in m.call("phones_list")[1]["phones"] if p.get("name") == a.phone]
         if not dev or dev[0].get("state") != "off":
@@ -72,8 +63,7 @@ def main():
     finally:
         m.call("sim_stop", phone=a.phone)
         m.close()
-    print("%d failed: %s" % (len(fails), ", ".join(fails)))
-    sys.exit(len(fails))
+    c.finish()
 
 
 if __name__ == "__main__":

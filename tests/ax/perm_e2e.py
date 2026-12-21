@@ -35,7 +35,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pixels_e2e import Mcp  # noqa: E402  (the stdio JSON-RPC client)
+from mcp_e2e import connect  # noqa: E402
 
 BID = "com.x86sim.test.x86perm"
 LOC = "to use your location"
@@ -222,8 +222,7 @@ def main():
     ap.add_argument("--device", default="", help="the phone's folder, for x86sim spawn (default $X86SIM_ROOT/var/device-a64-PHONE)")
     ap.add_argument("--only", default="term,kill,contacts,notify")
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    m = Mcp(a.mcp, a.phone, open(os.path.join(a.out, "mcp.log"), "w"))
+    m = connect(a)
     _, _, err, _ = m.call("app_install", path=a.app)
     check("install", not err)
     plan = {"term": ("terminate", LOC, "location", ()), "kill": ("kill", LOC, "location", ()),

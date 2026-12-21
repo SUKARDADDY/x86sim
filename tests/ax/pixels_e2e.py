@@ -18,7 +18,6 @@ The app: tests/apps/build.sh x86pixels (default $X86SIM_SCRATCH/apps/x86pixels.a
 (per screen: precision, recall, OCR ms), the screenshots, OUT/mcp.log. Exit status: failed checks.
 """
 import argparse
-import base64
 import functools
 import http.server
 import json
@@ -30,39 +29,11 @@ import sys
 import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mcp_e2e import ROOT, connect  # noqa: E402
 BID = "com.x86sim.test.x86pixels"
 MENU = ["PIXEL QUEST", "Score: 1250", "Start Game", "Options", "High Scores", "Choose an option"]
 CANVAS = ["CANVAS GAME", "Level 3", "Play Now", "Settings", "Quit", "Pick one"]
-
-
-class Mcp:
-    def __init__(self, path, phone, log):
-        self.p = subprocess.Popen([path, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-        self.phone, self.log, self.n = phone, log, 0
-        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "pixels_e2e", "version": "1"}})
-
-    def rpc(self, method, params):
-        self.n += 1
-        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
-        while True:
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError("x86sim mcp exited")
-            m = json.loads(line)
-            if m.get("id") == self.n:
-                return m
-
-    def call(self, tool, **args):
-        """(text, structured, error, images)"""
-        args.setdefault("phone", self.phone)
-        t0 = time.monotonic()
-        r = self.rpc("tools/call", {"name": tool, "arguments": args})["result"]
-        text = "\n".join(c.get("text", "") for c in r.get("content", []) if c.get("type") == "text")
-        imgs = [base64.b64decode(c["data"]) for c in r.get("content", []) if c.get("type") == "image"]
-        self.log.write("### %s %s (%.2f s)\n%s%s\n\n" % (tool, json.dumps(args), time.monotonic() - t0, text, "".join(" [image %d bytes]" % len(i) for i in imgs)))
-        self.log.flush()
-        return text, r.get("structuredContent"), bool(r.get("isError")), imgs
 
 
 fails = 0
@@ -182,24 +153,28 @@ def t_marks(m, a):
     time.sleep(3)
     _, s, _ = snap(m)
     n_all = len([e for e in s["elements"] if not e.get("offscreen") and e.get("layer") != "status" and e["frame"][2] * e["frame"][3] < 0.9 * s["screen"][0] * s["screen"][1]])
-    t, _, err, imgs = m.call("screenshot", marks=True)
+    t, _, err, _ = m.call("screenshot", marks=True)
+    imgs = m.images
     ok = not err and imgs and png_size(imgs[0])[0] > 0
     if ok:
         open(os.path.join(a.out, "marks-drawn.png"), "wb").write(imgs[0])
     n = int((re.search(r"(\d+) marks", t) or [0, -1])[1])
     check("marks-all", ok and n == n_all and "@e" in t, "%d marks for %d elements" % (n, n_all))
-    t, _, err, imgs = m.call("screenshot", marks="actionable", ocr=True)
+    t, _, err, _ = m.call("screenshot", marks="actionable", ocr=True)
+    imgs = m.images
     if imgs:
         open(os.path.join(a.out, "marks-drawn-actionable-ocr.png"), "wb").write(imgs[0])
     n2 = int((re.search(r"(\d+) marks", t) or [0, -1])[1])
     check("marks-actionable-ocr", not err and n2 >= 5, "%d marks (Real Button + the [ocr] menu)" % n2)
     ref = next((e["ref"] for e in s["elements"] if e.get("label") == "Real Button"), None)
-    t, _, err, imgs = m.call("screenshot", target="@%s" % ref)
+    t, _, err, _ = m.call("screenshot", target="@%s" % ref)
+    imgs = m.images
     w, h = png_size(imgs[0]) if imgs else (0, 0)
     if imgs:
         open(os.path.join(a.out, "target-real-button.png"), "wb").write(imgs[0])
     check("target-crop", not err and 0 < w < 300 and 0 < h < 150, "%s: %dx%d" % (ref, w, h))
-    t, _, err, imgs = m.call("screenshot", target="Start Game")
+    t, _, err, _ = m.call("screenshot", target="Start Game")
+    imgs = m.images
     check("target-ocr-text", not err and imgs, t)
     # the browser page's screenshot with marks: a private share server
     if a.serve:
@@ -238,8 +213,7 @@ def main():
     ap.add_argument("--port", type=int, default=7441)
     ap.add_argument("--only", default="metal,drawn,canvas,marks")
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    m = Mcp(a.mcp, a.phone, open(os.path.join(a.out, "mcp.log"), "w"))
+    m = connect(a)
     _, _, err, _ = m.call("app_install", path=a.app)
     check("install", not err)
     for t in a.only.split(","):

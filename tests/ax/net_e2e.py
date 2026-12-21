@@ -30,46 +30,9 @@ import tempfile
 import time
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mcp_e2e import ROOT, Mcp  # noqa: E402
 BID = "com.x86sim.test.x86netcap"
-
-
-class Mcp:
-    def __init__(self, path, phone, log):
-        self.p = subprocess.Popen([path, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-        self.phone, self.log, self.n = phone, log, 0
-        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "net_e2e", "version": "1"}})
-
-    def rpc(self, method, params):
-        self.n += 1
-        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
-        while True:
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError("x86sim mcp exited")
-            m = json.loads(line)
-            if m.get("id") == self.n:
-                return m
-
-    def call(self, tool, **args):
-        """(text, structured, error)"""
-        args.setdefault("phone", self.phone)
-        t0 = time.monotonic()
-        r = self.rpc("tools/call", {"name": tool, "arguments": args})["result"]
-        text = "\n".join(c.get("text", "") for c in r.get("content", []) if c.get("type") == "text")
-        self.log.write("### %s %s (%.2f s)\n%s\n\n" % (tool, json.dumps(args), time.monotonic() - t0, text))
-        self.log.flush()
-        return text, r.get("structuredContent"), bool(r.get("isError"))
-
-    def ok(self, tool, **args):
-        t, s, err = self.call(tool, **args)
-        if err:
-            raise RuntimeError("%s: %s" % (tool, t))
-        return t, s
-
-    def close(self):
-        self.p.stdin.close()
-        self.p.wait(10)
 
 
 results = []
@@ -222,7 +185,7 @@ def main():
         conns = [e for e in es if e["kind"] == "conn" and e["url"].endswith(":%d" % a.port)]
         check("capture.conn", conns and any(c["size"] and c["size"] > 50 for c in conns), json.dumps([c["url"] + " in=" + str(c["size"]) for c in conns[-3:]]))
         # one of Apple's apps: the hook never loads there, so capture is refused rather than left at "no requests"
-        t, s, err = m.call("net_capture", app="com.apple.mobilesafari", action="on")
+        t, s, err, _ = m.call("net_capture", app="com.apple.mobilesafari", action="on")
         st, _ = m.ok("net_capture", action="status")
         check("capture.apple", err and "Apple" in t and "mobilesafari" not in st, t[:160])
 
