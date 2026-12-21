@@ -57,7 +57,7 @@ unicode-normalization = "0.1"
 # x86sim dev convert: asset symbol names as Swift reads Unicode (letters, numbers, marks, unassigned code points)
 unicode-general-category = "1"
 # x86sim env --file ENV.toml (simenv.rs)
-toml = { version = "1", default-features = false, features = ["std", "parse", "serde", "preserve_order"] }
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde", "display", "preserve_order"] }
 # property lists (binary or XML): device preferences, app bundles, Web Inspector messages
 plist = { version = "1", default-features = false, features = ["serde"] }
 # Xcode.xip and its packages (xip.rs): the xar table of contents (the XML reader plist already uses)

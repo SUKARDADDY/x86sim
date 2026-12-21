@@ -1,0 +1,126 @@
+{
+  "$defs": {
+    "Failure": {
+      "description": "Why a run failed: the step and the kind of failure ([`Failure::same`] tells a shrink trial's failure from another)",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "expect (a check that failed), timeout (waited for something that did not come), not-found (nothing matched a\ntarget), crash (the setup's app crashed: a new crash record), setup (the setup failed), invalid (a step the\ntools do not take; nothing ran), error (anything else)",
+          "type": "string"
+        },
+        "step": {
+          "description": "the failing step's number in the flow file (0: the setup or the flow itself)",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "tool",
+        "kind",
+        "error"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`x86sim flow shrink --json`, MCP flow_shrink: the smallest sub-flow found that still fails",
+  "properties": {
+    "cached": {
+      "description": "sub-flows answered from the cache instead of run again",
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "check": {
+      "description": "the command that decided instead (exit 0: still fails)",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "failure": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Failure"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the failure every trial had to end with (the whole flow's); none with a check command"
+    },
+    "flow": {
+      "type": "string"
+    },
+    "kept": {
+      "description": "the kept steps' numbers in the flow file",
+      "items": {
+        "format": "uint",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "array"
+    },
+    "minimal": {
+      "description": "1-minimal: removing any one kept step makes the failure go. False: the try limit came first",
+      "type": "boolean"
+    },
+    "ms": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "out": {
+      "description": "the file the shrunk flow was written to",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "phone": {
+      "type": "string"
+    },
+    "schema": {
+      "const": 1,
+      "description": "the layout version of this JSON",
+      "type": "integer"
+    },
+    "steps_after": {
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "steps_before": {
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "tries": {
+      "description": "runs of a sub-flow (the first run of the whole flow not counted)",
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "flow",
+    "phone",
+    "steps_before",
+    "steps_after",
+    "kept",
+    "tries",
+    "cached",
+    "minimal",
+    "ms"
+  ],
+  "title": "Shrunk",
+  "type": "object"
+}

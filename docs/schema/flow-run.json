@@ -1,0 +1,142 @@
+{
+  "$defs": {
+    "Failure": {
+      "description": "Why a run failed: the step and the kind of failure ([`Failure::same`] tells a shrink trial's failure from another)",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "expect (a check that failed), timeout (waited for something that did not come), not-found (nothing matched a\ntarget), crash (the setup's app crashed: a new crash record), setup (the setup failed), invalid (a step the\ntools do not take; nothing ran), error (anything else)",
+          "type": "string"
+        },
+        "step": {
+          "description": "the failing step's number in the flow file (0: the setup or the flow itself)",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "tool",
+        "kind",
+        "error"
+      ],
+      "type": "object"
+    },
+    "StepResult": {
+      "description": "A step's (or a setup step's) result",
+      "properties": {
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "n": {
+          "description": "the step's number in the flow file, from 1 (a shrink trial keeps the file's numbers); 0 for a setup step",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "description": "the first line of its answer",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "screen": {
+          "description": "the screen as text when it failed",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "passed, failed, or skipped (not run: an earlier step failed)",
+          "type": "string"
+        },
+        "step": {
+          "description": "the step in one line (`tap \"General\"`), or its `name`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "n",
+        "step",
+        "status",
+        "ms"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`x86sim flow run --json`, MCP flow_run: how a flow ran, step by step",
+  "properties": {
+    "failure": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Failure"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "flow": {
+      "description": "the flow's name (its file's, without one)",
+      "type": "string"
+    },
+    "ms": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "ok": {
+      "description": "every step ran and passed",
+      "type": "boolean"
+    },
+    "phone": {
+      "type": "string"
+    },
+    "schema": {
+      "const": 1,
+      "description": "the layout version of this JSON",
+      "type": "integer"
+    },
+    "setup": {
+      "items": {
+        "$ref": "#/$defs/StepResult"
+      },
+      "type": "array"
+    },
+    "steps": {
+      "description": "the steps run (a shrink trial: only its subset), then those skipped after a failure",
+      "items": {
+        "$ref": "#/$defs/StepResult"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "flow",
+    "phone",
+    "ok",
+    "ms",
+    "setup",
+    "steps"
+  ],
+  "title": "Report",
+  "type": "object"
+}

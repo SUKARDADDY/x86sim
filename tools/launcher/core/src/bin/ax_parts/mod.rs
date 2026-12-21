@@ -146,6 +146,15 @@ fn run(mut args: Vec<String>) -> Result<()> {
             print!("{}", o.text());
         }
     };
+    // x86sim flow record: this command as the MCP call it is (x86sim_core::flow::record_step), kept once it succeeded
+    let recorded = if x86sim_core::flow::recording(&inst.dir) {
+        let conds = serde_json::json!({"label": xlabel, "value": xvalue, "contains": xcontains, "count": xcount.as_deref().and_then(|c| c.parse::<i64>().ok()),
+                                       "enabled": enabled, "selected": selected, "focused": focused});
+        let o = CliOpts { ms: ms.clone(), at: at.clone(), dir: dir.clone(), timeout: timeout.clone(), into: into.clone(), submit_tap: submit_tap.clone(), hold: hold.clone(), conds, gone, clear, submit, keys, append, kill, kdown, kup };
+        cli_step(&cmd, &args, &rest, &o)
+    } else {
+        None
+    };
     match cmd.as_str() {
         "snapshot" | "snap" | "ss" => {
             let prev = ax::last(&inst);
@@ -367,7 +376,72 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         o => bail!("unknown command {o} (x86sim help)"),
     }
+    if let Some((tool, a)) = recorded {
+        x86sim_core::flow::record_step(&inst.dir, tool, &a);
+    }
     Ok(())
+}
+
+/// The options an agent command was given, for [`cli_step`]
+struct CliOpts {
+    ms: Option<String>,
+    at: Option<String>,
+    dir: Option<String>,
+    timeout: Option<String>,
+    into: Option<String>,
+    submit_tap: Option<String>,
+    hold: Option<String>,
+    conds: serde_json::Value,
+    gone: bool,
+    clear: bool,
+    submit: bool,
+    keys: bool,
+    append: bool,
+    kill: bool,
+    kdown: bool,
+    kup: bool,
+}
+
+/// An agent command as the MCP call that does the same (tool, arguments): what `x86sim flow record` keeps of it.
+/// None for commands that are no step (snapshot, find, inspect, ...)
+fn cli_step(cmd: &str, args: &[String], rest: &str, o: &CliOpts) -> Option<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    let num = |s: &Option<String>| s.as_deref().and_then(|v| v.parse::<f64>().ok());
+    let arg = |i: usize| args.get(i).cloned();
+    let on = |b: bool| b.then_some(true);
+    let with = |mut v: serde_json::Value, extra: &serde_json::Value| {
+        if let (Some(m), Some(x)) = (v.as_object_mut(), extra.as_object()) {
+            m.extend(x.clone());
+        }
+        v
+    };
+    Some(match cmd {
+        "tap" => ("tap", json!({"target": rest})),
+        "long-press" | "longpress" => ("long_press", json!({"target": rest, "ms": num(&o.ms)})),
+        "type" => ("type", json!({"text": rest, "target": o.into, "clear": on(o.clear), "submit": on(o.submit), "keys": on(o.keys)})),
+        "fill" => {
+            let fields: Vec<_> = args.iter().filter_map(|a| a.split_once('=')).map(|(t, v)| json!({"target": t, "text": v, "clear": o.append.then_some(false)})).collect();
+            let submit = o.submit_tap.clone().map(serde_json::Value::String).or(on(o.submit).map(serde_json::Value::Bool));
+            ("fill", json!({"fields": fields, "submit": submit}))
+        }
+        "drag" => ("drag", json!({"from": arg(0), "to": arg(1), "hold_ms": num(&o.hold), "ms": num(&o.ms)})),
+        "set-value" | "setvalue" if args.len() >= 2 => ("set_value", json!({"target": args[0], "value": args[1..].join(" ")})),
+        "key" => ("key", json!({"key": rest, "action": if o.kdown { Some("down") } else if o.kup { Some("up") } else { None }, "hold_ms": num(&o.ms)})),
+        "scroll" => ("scroll", json!({"direction": arg(0).unwrap_or_else(|| "down".into()), "amount": args.get(1).and_then(|a| a.parse::<f64>().ok()), "target": o.at})),
+        "swipe" => match parse_swipe_points(args) {
+            Some(((x1, y1), (x2, y2), ms)) => ("swipe", json!({"x1": x1, "y1": y1, "x2": x2, "y2": y2, "ms": ms})),
+            None => ("swipe", json!({"direction": arg(0).unwrap_or_else(|| "up".into())})),
+        },
+        "scroll-to" | "scrollto" => ("scroll_to", json!({"target": rest, "direction": o.dir})),
+        "expect" => ("expect", with(json!({"target": rest, "exists": o.gone.then_some(false), "timeout": num(&o.timeout)}), &o.conds)),
+        "wait-for" | "waitfor" => ("wait_for", with(json!({"target": rest, "gone": on(o.gone), "timeout": num(&o.timeout)}), &o.conds)),
+        "wait-still" => ("wait", json!({"still": true, "seconds": args.first().and_then(|a| a.parse::<f64>().ok())})),
+        "press" => ("press", json!({"button": arg(0), "ms": args.get(1).and_then(|m| m.parse::<u64>().ok())})),
+        "open" => ("open_url", json!({"url": rest})),
+        "launch" => ("app_launch", json!({"bundle_id": arg(0), "args": (args.len() > 1).then(|| args[1..].to_vec())})),
+        "terminate" if !o.kill => ("app_terminate", json!({"bundle_id": rest})),
+        _ => return None,
+    })
 }
 
 /// Parses point-based `swipe` arguments: either `"X1,Y1" "X2,Y2" [MS]` (upright points, matching `tap "X,Y"` and

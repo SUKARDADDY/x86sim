@@ -58,6 +58,8 @@ mod tests {
             "net-capture" => net::CaptureSet,
             "net-log" => net::Log,
             "net-request" => net::Request,
+            "flow-run" => flow::Report,
+            "flow-shrink" => flow::Shrunk,
             "device-delete" => devdelete::Deleted,
             "device-prune" => devdelete::Pruned,
             "runtime-list" => runtimefetch::Catalogue,

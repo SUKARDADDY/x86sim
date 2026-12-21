@@ -283,11 +283,11 @@ pub fn ns_json(v: &serde_json::Value, ind: usize) -> String {
     }
 }
 
-fn xml_attr(s: &str) -> String {
+pub fn xml_attr(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\n', "&#10;").replace('\r', "&#13;").replace('\t', "&#09;")
 }
 
-fn xml_text(s: &str) -> String {
+pub fn xml_text(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 

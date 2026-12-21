@@ -31,6 +31,12 @@ const DEVICE_TOOLS: &[&str] = &[
     "file_upload_url", "sim_env", "screen_compare",
 ];
 
+/// Whether `tool` drives devices and apps (what a devices-only session may use): a flow's steps are these too
+/// (x86sim_core::flow), so a flow file cannot reach the machine itself (lldb, builds, sharing, host settings)
+pub fn drives_devices(tool: &str) -> bool {
+    DEVICE_TOOLS.contains(&tool)
+}
+
 /// Arguments that are paths on this machine, per tool
 const PATH_ARGS: &[(&str, &[&str])] = &[
     ("app_install", &["path"]),

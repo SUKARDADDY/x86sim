@@ -100,22 +100,9 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
     })())
 }
 
-/// A batch step's answer in its line: its first line, or for a tool that answers JSON (app_state, sim_button,
-/// sim_orientation, ...) its "text" summary (a line per process / value, joined), else the JSON on one line: the
-/// first line of pretty JSON is only "{".
-fn step_line(text: &str) -> String {
-    let t = text.trim();
-    if t.starts_with('{') {
-        if let Ok(v) = serde_json::from_str::<Value>(t) {
-            let s = match v.get("text").and_then(|x| x.as_str()) {
-                Some(s) => s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; "),
-                None => v.to_string(),
-            };
-            return if s.chars().count() > 300 { format!("{}...", s.chars().take(300).collect::<String>()) } else { s };
-        }
-    }
-    t.lines().next().unwrap_or("ok").to_string()
-}
+/// A batch step's answer in its line (a flow step's too): for a tool that answers JSON (app_state, sim_button,
+/// sim_orientation, ...) its "text" summary, not "{", the first line of pretty JSON
+use x86sim_core::flow::step_line;
 
 /// `wait`: `seconds` pass (cancellable: a cancelled call stops at once)
 fn wait(secs: &Value) -> anyhow::Result<String> {
