@@ -760,15 +760,24 @@ impl Ctx<'_, '_> {
 }
 
 fn host_clip_cmd(write: bool) -> Result<&'static [&'static str]> {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-    let which = |p: &str| crate::dev::shims::on_path(p).is_some();
-    Ok(match (write, wayland && which("wl-copy"), which("xclip"), which("xsel")) {
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    host_clip_pick(write, set("WAYLAND_DISPLAY"), set("DISPLAY"), &|p| crate::dev::shims::on_path(p).is_some())
+}
+
+/// The host clipboard tool for a session with these displays. Each tool needs its display: without one, xclip and xsel
+/// exit 1 ("Can't open display"), which read as an empty clipboard, so on a headless host `pbcopy --host` put an empty
+/// string on the device and `pbsync` synced nothing, silently (#739). No display is an error that says so.
+fn host_clip_pick(write: bool, wayland: bool, x11: bool, which: &dyn Fn(&str) -> bool) -> Result<&'static [&'static str]> {
+    Ok(match (write, wayland && which("wl-copy"), x11 && which("xclip"), x11 && which("xsel")) {
         (true, true, ..) => &["wl-copy"],
         (false, true, ..) => &["wl-paste", "--no-newline"],
         (true, _, true, _) => &["xclip", "-selection", "clipboard"],
         (false, _, true, _) => &["xclip", "-selection", "clipboard", "-o"],
         (true, _, _, true) => &["xsel", "--clipboard", "--input"],
         (false, _, _, true) => &["xsel", "--clipboard", "--output"],
+        _ if !wayland && !x11 => {
+            anyhow::bail!("x86sim: no host clipboard: no display (WAYLAND_DISPLAY and DISPLAY are unset); --host and pbsync need a desktop session")
+        }
         _ => anyhow::bail!("x86sim: no host clipboard tool: {}", crate::hosttools::missing("wl-copy").unwrap_or_else(|| "X11 needs xclip or xsel".into())),
     })
 }
@@ -1027,6 +1036,21 @@ fn frame_parts(l: &str) -> Option<(&str, &str, &str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn host_clipboard_needs_a_display() {
+        let all = |_: &str| true;
+        // #739: a headless host (no display) with xclip installed is an error, not an empty clipboard
+        let e = host_clip_pick(false, false, false, &all).unwrap_err().to_string();
+        assert!(e.contains("no display"), "{e}");
+        assert!(host_clip_pick(true, false, false, &all).is_err());
+        assert_eq!(host_clip_pick(false, false, true, &all).unwrap()[0], "xclip");
+        assert_eq!(host_clip_pick(true, true, false, &all).unwrap()[0], "wl-copy");
+        // Wayland without wl-clipboard: X11's tools through XWayland's DISPLAY
+        assert_eq!(host_clip_pick(true, true, true, &|p| p != "wl-copy").unwrap()[0], "xclip");
+        // a display but no tool: the install hint
+        assert!(host_clip_pick(false, false, true, &|_| false).unwrap_err().to_string().contains("no host clipboard tool"));
+    }
+
     use super::*;
 
     #[test]

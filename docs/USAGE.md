@@ -119,7 +119,7 @@ x86sim net work capture com.example.myapp on --relaunch   # its network requests
 
 x86sim ui appearance dark                     # also: content_size, increase_contrast, reduce_motion, ...
 x86sim status_bar override --time 9:41 --batteryLevel 100 --batteryState charged --cellularBars 4 --wifiBars 3
-x86sim pbcopy "text"                          # pbpaste; --host: the Linux clipboard; pbsync keeps both the same
+x86sim pbcopy "text"                          # pbpaste; --host: the Linux clipboard (needs a desktop session); pbsync keeps both the same
 x86sim locale --language fr-CA --locale fr_CA # also: timezone Europe/Paris, keychain reset
                                               # (a new language restarts SpringBoard, as Apple's: locale waits for it)
 x86sim fidelity fast                          # 3x iPhone at 2x + reduced effects (high: native)
