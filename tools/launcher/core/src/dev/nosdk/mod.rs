@@ -392,7 +392,7 @@ fn has_word(text: &str, word: &str) -> bool {
 
 /// Info.plist written as plistlib wrote it (XML, keys sorted)
 fn save_dict(p: &Path, d: &plist::Dictionary) -> Result<()> {
-    std::fs::write(p, super::convert::plist_xml(d)?).with_context(|| p.display().to_string())
+    super::pyplist::write_xml(p, &plist::Value::Dictionary(d.clone()))
 }
 
 /// Objective-C classes have no module prefix: "$(PRODUCT_MODULE_NAME).SceneDelegate" -> "SceneDelegate"

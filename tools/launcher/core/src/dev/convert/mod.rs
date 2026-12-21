@@ -829,7 +829,7 @@ impl Generator {
     fn write_bundle_plist(&self, target: &str, plist: Option<&Dictionary>, extension: bool) -> Result<Option<String>> {
         let Some(d) = plist else { return Ok(None) };
         let name = if extension { format!("{target}-Info.plist") } else { "Info.plist".into() };
-        self.write(&name, &plist_xml(d)?)?;
+        super::pyplist::write_xml(Path::new(&join(&self.out_dir, &name)), &Value::Dictionary(d.clone()))?;
         Ok(Some(name))
     }
 
@@ -926,24 +926,6 @@ impl Generator {
         }
         Ok(())
     }
-}
-
-/// A plist as Python's plistlib writes it: XML, keys sorted, only & < > escaped, a newline at the end
-pub fn plist_xml(d: &Dictionary) -> Result<String> {
-    fn sorted(v: &Value) -> Value {
-        match v {
-            Value::Dictionary(d) => {
-                let mut keys: Vec<&String> = d.keys().collect();
-                keys.sort();
-                Value::Dictionary(keys.into_iter().map(|k| (k.clone(), sorted(&d[k]))).collect())
-            }
-            Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
-            v => v.clone(),
-        }
-    }
-    let mut b = vec![];
-    sorted(&Value::Dictionary(d.clone())).to_writer_xml(&mut b)?;
-    Ok(String::from_utf8(b)?.replace("&apos;", "'").replace("&quot;", "\"") + "\n")
 }
 
 #[cfg(test)]

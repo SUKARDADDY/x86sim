@@ -31,6 +31,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub mod actool;
+pub mod bplist;
 pub mod build;
 pub mod convert;
 pub mod coremlc;

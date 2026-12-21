@@ -279,22 +279,7 @@ enum Pv {
 /// CoreFoundation's binary plist: objects depth first (a dictionary, its keys, then its values), each shared object
 /// once
 fn bplist(v: &Pv) -> Vec<u8> {
-    fn count(marker: u8, n: usize) -> Vec<u8> {
-        if n < 15 {
-            return vec![marker | n as u8];
-        }
-        let mut o = vec![marker | 0xF];
-        o.extend(int(n as i64));
-        o
-    }
-    fn int(v: i64) -> Vec<u8> {
-        match v {
-            0..=0xFF => vec![0x10, v as u8],
-            0..=0xFFFF => [vec![0x11], (v as u16).to_be_bytes().to_vec()].concat(),
-            0..=0xFFFF_FFFF => [vec![0x12], (v as u32).to_be_bytes().to_vec()].concat(),
-            _ => [vec![0x13], v.to_be_bytes().to_vec()].concat(),
-        }
-    }
+    use crate::dev::bplist::{self as bp, be, width};
     struct W {
         objs: Vec<Vec<u8>>,
         shared: HashMap<String, usize>,
@@ -309,22 +294,16 @@ fn bplist(v: &Pv) -> Vec<u8> {
                         if let Some(&i) = self.shared.get(s) {
                             return i;
                         }
+                        self.shared.insert(s.clone(), self.objs.len());
                     }
-                    let o = if s.is_ascii() {
-                        [count(0x50, s.len()), s.as_bytes().to_vec()].concat()
-                    } else {
-                        let u: Vec<u16> = s.encode_utf16().collect();
-                        [count(0x60, u.len()), u.iter().flat_map(|c| c.to_be_bytes()).collect()].concat()
-                    };
+                    let mut o = vec![];
+                    bp::string(&mut o, s);
                     self.objs.push(o);
-                    if *share {
-                        self.shared.insert(s.clone(), self.objs.len() - 1);
-                    }
-                    self.objs.len() - 1
                 }
                 Pv::I(n) => {
-                    self.objs.push(int(*n));
-                    self.objs.len() - 1
+                    let mut o = vec![];
+                    bp::int(&mut o, *n);
+                    self.objs.push(o);
                 }
                 Pv::D(kv) => {
                     let me = self.objs.len();
@@ -332,20 +311,19 @@ fn bplist(v: &Pv) -> Vec<u8> {
                     let ks: Vec<usize> = kv.iter().map(|(k, _)| self.add(k)).collect();
                     let vs: Vec<usize> = kv.iter().map(|(_, v)| self.add(v)).collect();
                     self.dicts.push((me, ks, vs));
-                    me
+                    return me;
                 }
             }
+            self.objs.len() - 1
         }
     }
     let mut w = W { objs: vec![], shared: HashMap::new(), dicts: vec![] };
     w.add(v);
-    let size = |n: u64| if n < 1 << 8 { 1 } else if n < 1 << 16 { 2 } else if n < 1 << 32 { 4 } else { 8 };
-    let rs = size(w.objs.len() as u64);
+    let rs = width(w.objs.len() as u64);
     for (me, ks, vs) in std::mem::take(&mut w.dicts) {
-        let mut o = count(0xD0, ks.len());
-        for r in ks.iter().chain(&vs) {
-            o.extend(&(*r as u64).to_be_bytes()[8 - rs..]);
-        }
+        let mut o = vec![];
+        bp::marker(&mut o, 0xD0, ks.len());
+        ks.iter().chain(&vs).for_each(|r| o.extend(be(*r as u64, rs)));
         w.objs[me] = o;
     }
     let mut out = b"bplist00".to_vec();
@@ -354,15 +332,7 @@ fn bplist(v: &Pv) -> Vec<u8> {
         offsets.push(out.len() as u64);
         out.extend(o);
     }
-    let table = out.len() as u64;
-    let os = size(table);
-    for off in offsets {
-        out.extend(&off.to_be_bytes()[8 - os..]);
-    }
-    out.extend([0, 0, 0, 0, 0, 0, os as u8, rs as u8]);
-    out.extend((w.objs.len() as u64).to_be_bytes());
-    out.extend(0u64.to_be_bytes());
-    out.extend(table.to_be_bytes());
+    bp::finish(&mut out, &offsets, rs);
     out
 }
 

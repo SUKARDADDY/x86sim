@@ -23,55 +23,9 @@ use std::path::{Path, PathBuf};
 
 // ------------------------------------------------------------------------------------------------ XML plists
 
-/// A plist as Apple's XML plist writer writes it (and Python's plistlib, which the stand-in used): keys sorted, tab
-/// indented, & < > escaped, empty arrays / dicts as <array/> / <dict/>
-pub fn plist_xml(v: &Value) -> Vec<u8> {
-    let mut o = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n",
-    );
-    write_value(&mut o, v, 0);
-    o.push_str("</plist>\n");
-    o.into_bytes()
-}
-
-fn esc(s: &str) -> String {
-    s.replace("\r\n", "\n").replace('\r', "\n").replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
-fn write_value(o: &mut String, v: &Value, level: usize) {
-    use std::fmt::Write;
-    let ind = "\t".repeat(level);
-    let _ = match v {
-        Value::Dictionary(d) if d.is_empty() => writeln!(o, "{ind}<dict/>"),
-        Value::Dictionary(d) => {
-            let _ = writeln!(o, "{ind}<dict>");
-            let mut keys: Vec<&String> = d.keys().collect();
-            keys.sort();
-            for k in keys {
-                let _ = writeln!(o, "{ind}\t<key>{}</key>", esc(k));
-                write_value(o, &d[k], level + 1);
-            }
-            writeln!(o, "{ind}</dict>")
-        }
-        Value::Array(a) if a.is_empty() => writeln!(o, "{ind}<array/>"),
-        Value::Array(a) => {
-            let _ = writeln!(o, "{ind}<array>");
-            a.iter().for_each(|x| write_value(o, x, level + 1));
-            writeln!(o, "{ind}</array>")
-        }
-        Value::String(s) => writeln!(o, "{ind}<string>{}</string>", esc(s)),
-        Value::Boolean(b) => writeln!(o, "{ind}<{b}/>"),
-        Value::Integer(i) => writeln!(o, "{ind}<integer>{i}</integer>"),
-        Value::Real(r) => writeln!(o, "{ind}<real>{}</real>", crate::xctest::py_float(*r)),
-        Value::Date(d) => writeln!(o, "{ind}<date>{}</date>", d.to_xml_format()),
-        // (no data in what the stand-in writes)
-        _ => writeln!(o, "{ind}<string></string>"),
-    };
-}
-
+/// A plist as Apple's XML plist writer writes it (and Python's plistlib, which the stand-in used)
 pub fn write_plist(path: &Path, v: &Value) -> Result<()> {
-    std::fs::write(path, plist_xml(v))?;
-    Ok(())
+    crate::dev::pyplist::write_xml(path, v)
 }
 
 /// A JSON value as a plist (what the stand-in builds .xctestrun files in), written as Apple writes it
@@ -797,21 +751,6 @@ pub fn write_other_platform(a: &Args, plan: Option<&str>, settings: Settings) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plist::Dictionary;
-
-    #[test]
-    fn xml_like_apple() {
-        let d: Dictionary = [
-            ("b".to_string(), Value::Array(vec![])),
-            ("a".to_string(), Value::String("x & <y>".into())),
-            ("c".to_string(), Value::Dictionary(Dictionary::new())),
-            ("d".to_string(), Value::Array(vec![Value::Boolean(true), Value::Integer(3.into()), Value::Real(600.0)])),
-        ]
-        .into_iter()
-        .collect();
-        let x = String::from_utf8(plist_xml(&Value::Dictionary(d))).unwrap();
-        assert!(x.ends_with("<plist version=\"1.0\">\n<dict>\n\t<key>a</key>\n\t<string>x &amp; &lt;y&gt;</string>\n\t<key>b</key>\n\t<array/>\n\t<key>c</key>\n\t<dict/>\n\t<key>d</key>\n\t<array>\n\t\t<true/>\n\t\t<integer>3</integer>\n\t\t<real>600.0</real>\n\t</array>\n</dict>\n</plist>\n"));
-    }
 
     #[test]
     fn rewrite_v1_keys() {

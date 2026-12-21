@@ -719,36 +719,19 @@ fn objc_file(assets: &[Asset], bundle: &str) -> String {
     o
 }
 
-fn xml(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
+/// The symbol index plist (plistlib's layout)
 fn index_file(assets: &[Asset]) -> String {
-    let mut o = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n");
+    use super::pyplist::V;
     let list = objc_list(assets);
-    for (key, kind) in [("colors", Kind::Color), ("images", Kind::Image), ("symbols", Kind::Symbol)] {
-        let entries: Vec<String> = list
-            .iter()
-            .filter(|a| a.kind == kind)
-            .filter_map(|a| {
-                let objc = objc_symbol(prefix(a.kind), a.leaf())?;
-                let fields = [("catalogPath", a.catalog.clone()), ("objcSymbol", objc), ("relativePath", a.rel.clone()), ("swiftSymbol", escaped(&swift_symbol(a.leaf(), true)))];
-                Some(fields.iter().map(|(k, v)| format!("\t\t\t<key>{k}</key>\n\t\t\t<string>{}</string>\n", xml(v))).collect())
-            })
-            .collect();
-        let _ = writeln!(o, "\t<key>{key}</key>");
-        if entries.is_empty() {
-            o.push_str("\t<array/>\n");
-        } else {
-            o.push_str("\t<array>\n");
-            for e in entries {
-                let _ = write!(o, "\t\t<dict>\n{e}\t\t</dict>\n");
-            }
-            o.push_str("\t</array>\n");
-        }
-    }
-    o.push_str("</dict>\n</plist>\n");
-    o
+    let top = [("colors", Kind::Color), ("images", Kind::Image), ("symbols", Kind::Symbol)].map(|(key, kind)| {
+        let entries = list.iter().filter(|a| a.kind == kind).filter_map(|a| {
+            let objc = objc_symbol(prefix(a.kind), a.leaf())?;
+            let fields = [("catalogPath", a.catalog.clone()), ("objcSymbol", objc), ("relativePath", a.rel.clone()), ("swiftSymbol", escaped(&swift_symbol(a.leaf(), true)))];
+            Some(V::Dict(fields.into_iter().map(|(k, v)| (k.to_string(), V::Str(v))).collect()))
+        });
+        (key.to_string(), V::Array(entries.collect()))
+    });
+    String::from_utf8(super::pyplist::xml(&V::Dict(top.into())).unwrap_or_default()).unwrap_or_default()
 }
 
 // ------------------------------------------------------------------------------------------------ the tool
