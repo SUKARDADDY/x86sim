@@ -8,39 +8,23 @@ import contextlib
 import fcntl
 import json
 import os
-import subprocess
+import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mcpclient  # noqa: E402
+
+ROOT = mcpclient.ROOT
 
 
-class Mcp:
-    def __init__(self, path, phone, log):
-        self.p = subprocess.Popen([path, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-        self.phone, self.log, self.n = phone, log, 0
-        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "dev_e2e", "version": "1"}})
-
-    def rpc(self, method, params):
-        self.n += 1
-        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
-        while True:
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError("x86sim mcp exited")
-            m = json.loads(line)
-            if m.get("id") == self.n:
-                return m
+class Mcp(mcpclient.Mcp):
+    """tests/mcpclient.py's client with the dev checks' answers: call() gives (text, error); sim_add_device and
+    phones_list are not given the session's phone"""
+    unscoped = ("sim_add_device", "phones_list")
 
     def call(self, tool, **args):
         """(text, error)"""
-        if self.phone and tool not in ("sim_add_device", "phones_list"):
-            args.setdefault("phone", self.phone)
-        t0 = time.monotonic()
-        r = self.rpc("tools/call", {"name": tool, "arguments": args})["result"]
-        self.last = r
-        text = "\n".join(c.get("text", "") for c in r.get("content", []) if c.get("type") == "text")
-        self.log.write("### %s %s (%.1f s)\n%s\n\n" % (tool, json.dumps(args), time.monotonic() - t0, text))
-        self.log.flush()
+        r, text, _ = self.tool(tool, args)
         return text, bool(r.get("isError"))
 
     def data(self):
@@ -63,22 +47,16 @@ class Mcp:
 
     def screenshot(self, path):
         """The screen as PNG into PATH (the screenshot tool's image)"""
-        import base64
-        r = self.rpc("tools/call", {"name": "screenshot", "arguments": {"phone": self.phone}})["result"]
-        for c in r.get("content", []):
-            if c.get("type") == "image":
-                with open(path, "wb") as f:
-                    f.write(base64.b64decode(c["data"]))
-                return path
-        return None
-
-    def close(self):
-        self.p.stdin.close()
-        self.p.wait(10)
+        self.tool("screenshot", {})
+        if not self.images:
+            return None
+        with open(path, "wb") as f:
+            f.write(self.images[0])
+        return path
 
 
 def default_mcp():
-    return os.path.join(ROOT, "tools/launcher/target/release/x86sim")
+    return mcpclient.X86SIM
 
 
 @contextlib.contextmanager

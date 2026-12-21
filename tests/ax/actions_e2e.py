@@ -25,7 +25,6 @@ test app tests/apps/x86forms (tests/apps/build.sh x86forms):
 Usage: tests/ax/actions_e2e.py --phone NAME [--mcp PATH] [--only focus,...] [--out DIR] [--app PATH]
 Exit status: failed checks. Use a phone of your own: the checks install, launch and terminate apps.
 """
-import argparse
 import json
 import os
 import re
@@ -33,20 +32,16 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcp_e2e import Mcp, els  # noqa: E402
+from mcp_e2e import Checks, connect, els, parser  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APP = "com.x86sim.test.x86forms"
 
 
-class Run:
+class Run(Checks):
     def __init__(self, m, app):
-        self.m, self.app, self.fails, self._installed = m, app, [], None
-
-    def check(self, name, ok, detail=""):
-        print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
-        if not ok:
-            self.fails.append(name)
+        Checks.__init__(self)
+        self.m, self.app, self._installed = m, app, None
 
     def launch(self, *args, wait="Sign up"):
         if self._installed is None:
@@ -301,16 +296,11 @@ class Run:
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--phone", required=True)
-    ap.add_argument("--mcp", default=os.path.join(ROOT, "tools/launcher/target/release/x86sim"))
+    ap = parser("ax-actions")
     ap.add_argument("--only", default="")
-    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/ax-actions"))
     ap.add_argument("--app", default=os.path.join(os.environ.get("X86SIM_SCRATCH", os.path.expanduser("~/scratch/x86sim")), "apps/x86forms.app"))
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    log = open(os.path.join(a.out, "mcp-%s.log" % a.phone), "w")
-    m = Mcp(a.mcp, a.phone, log)
+    m = connect(a)
     r = Run(m, a.app)
     only = set(filter(None, a.only.split(",")))
     want = lambda n: (not only or n in only)
@@ -321,8 +311,7 @@ def main():
     finally:
         m.call("app_terminate", bundle_id=APP, after="none")
         m.close()
-    print("%d failed: %s" % (len(r.fails), ", ".join(r.fails)))
-    sys.exit(len(r.fails))
+    r.finish()
 
 
 if __name__ == "__main__":

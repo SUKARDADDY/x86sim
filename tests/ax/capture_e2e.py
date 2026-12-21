@@ -9,7 +9,6 @@ sim_capture, on a running phone of your own:
 
 Usage: tests/ax/capture_e2e.py --phone NAME [--mcp PATH] [--out DIR]. Exit status: failed checks.
 """
-import argparse
 import json
 import os
 import shutil
@@ -18,27 +17,19 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcp_e2e import Mcp  # noqa: E402
+from mcp_e2e import Checks, connect, parser  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SETTINGS = "com.apple.Preferences"
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--phone", required=True)
-    ap.add_argument("--mcp", default=os.path.join(ROOT, "tools/launcher/target/release/x86sim"))
-    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/ax-capture"))
+    ap = parser("ax-capture")
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    fails = []
+    c = Checks()
+    check = c.check
 
-    def check(name, ok, detail=""):
-        print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
-        if not ok:
-            fails.append(name)
-
-    m = Mcp(a.mcp, a.phone, open(os.path.join(a.out, "mcp-%s.log" % a.phone), "w"))
+    m = connect(a)
     try:
         _, st, err, _ = m.call("sim_capture", action="ring_start", secs=10)
         check("keeper: ring_start", not err and st and st.get("running") is True, json.dumps(st)[:200])
@@ -82,8 +73,7 @@ def main():
     finally:
         m.call("sim_capture", action="ring_stop")
         m.close()
-    print("%d failed" % len(fails))
-    sys.exit(len(fails))
+    c.finish()
 
 
 if __name__ == "__main__":

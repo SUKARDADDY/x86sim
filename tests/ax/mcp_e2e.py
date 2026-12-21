@@ -23,55 +23,47 @@ Use a phone of your own: the checks rotate, fold, open and terminate apps.
 """
 import argparse
 import http.server
-import json
 import os
 import re
 import socketserver
-import subprocess
 import sys
 import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from mcpclient import ROOT, X86SIM, Mcp  # noqa: E402,F401 (the checks in tests/ax import them from here)
 
 
-class Mcp:
-    def __init__(self, path, phone, log):
-        self.p = subprocess.Popen([path, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-        self.phone, self.log, self.n = phone, log, 0
-        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "mcp_e2e", "version": "1"}})
+class Checks:
+    """PASS / FAIL lines as the checks run, the names of the failed ones in .fails; finish() prints how many failed
+    and exits with that number"""
 
-    def rpc(self, method, params):
-        self.n += 1
-        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
-        while True:
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError("x86sim mcp exited")
-            m = json.loads(line)
-            if m.get("id") == self.n:
-                return m
+    def __init__(self):
+        self.fails = []
 
-    def call(self, tool, **args):
-        """(text, structured, error, seconds)"""
-        args.setdefault("phone", self.phone)
-        t0 = time.monotonic()
-        r = self.rpc("tools/call", {"name": tool, "arguments": args})["result"]
-        dt = time.monotonic() - t0
-        text = "\n".join(c.get("text", "") for c in r.get("content", []) if c.get("type") == "text")
-        self.log.write("### %s %s (%.2f s)\n%s\n\n" % (tool, json.dumps(args), dt, text))
-        self.log.flush()
-        return text, r.get("structuredContent"), bool(r.get("isError")), dt
+    def check(self, name, ok, detail=""):
+        print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
+        if not ok:
+            self.fails.append(name)
 
-    def snap(self, **kw):
-        text, st, err, dt = self.call("snapshot", json=True, **kw)
-        if err:
-            raise RuntimeError("snapshot: " + text)
-        return st, dt
+    def finish(self):
+        print("%d failed: %s" % (len(self.fails), ", ".join(self.fails)))
+        sys.exit(len(self.fails))
 
-    def close(self):
-        self.p.stdin.close()
-        self.p.wait(10)
+
+def parser(out):
+    """the arguments every check here takes: --phone, --mcp (this checkout's x86sim), --out (~/scratch/x86sim/OUT)"""
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--phone", required=True)
+    ap.add_argument("--mcp", default=X86SIM)
+    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/" + out))
+    return ap
+
+
+def connect(a):
+    """x86sim mcp for a.phone, its log in a.out/mcp-<phone>.log"""
+    os.makedirs(a.out, exist_ok=True)
+    return Mcp(a.mcp, a.phone, open(os.path.join(a.out, "mcp-%s.log" % a.phone), "w"))
 
 
 def els(s, **kw):
@@ -142,14 +134,10 @@ def serve(port_holder):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-class Run:
+class Run(Checks):
     def __init__(self, m, out):
-        self.m, self.out, self.fails, self.notes = m, out, [], []
-
-    def check(self, name, ok, detail=""):
-        print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
-        if not ok:
-            self.fails.append(name)
+        Checks.__init__(self)
+        self.m, self.out, self.notes = m, out, []
 
     def home(self):
         self.m.call("press", button="home", after="none")
@@ -475,16 +463,11 @@ INPUT = "com.x86sim.test.x86input"
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--phone", required=True)
-    ap.add_argument("--mcp", default=os.path.join(ROOT, "tools/launcher/target/release/x86sim"))
+    ap = parser("ax-e2e")
     ap.add_argument("--only", default="")
-    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/ax-e2e"))
     ap.add_argument("--input-app", default=os.path.join(os.environ.get("X86SIM_SCRATCH", os.path.expanduser("~/scratch/x86sim")), "apps/x86input.app"))
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    log = open(os.path.join(a.out, "mcp-%s.log" % a.phone), "w")
-    m = Mcp(a.mcp, a.phone, log)
+    m = connect(a)
     r = Run(m, a.out)
     ports = []
     servers = serve(ports)
@@ -525,8 +508,7 @@ def main():
         m.close()
     for n in r.notes:
         print("NOTE " + n)
-    print("%d failed: %s" % (len(r.fails), ", ".join(r.fails)))
-    sys.exit(len(r.fails))
+    r.finish()
 
 
 if __name__ == "__main__":

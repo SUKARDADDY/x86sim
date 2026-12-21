@@ -20,7 +20,6 @@ Exit status: failed checks.
 """
 import argparse
 import base64
-import json
 import os
 import subprocess
 import sys
@@ -151,33 +150,18 @@ class Run:
 
 
 class Server(Mcp):
+    """an x86sim mcp of the check's own, with no default phone (each check names its own)"""
+
     def __init__(self, path, log):
-        self.path, self._log = path, log
         Mcp.__init__(self, path, None, log)
-        self.init = self.last_init
-
-    def rpc(self, method, params):
-        m = Mcp.rpc(self, method, params)
-        if method == "initialize":
-            self.last_init = m.get("result", {})
-        return m
-
-    def call(self, tool, **args):
-        # no default phone: each check names its own
-        self.n += 1
-        t0 = time.monotonic()
-        r = self.rpc("tools/call", {"name": tool, "arguments": args})["result"]
-        text = "\n".join(c.get("text", "") for c in r.get("content", []) if c.get("type") == "text")
-        self._log.write("### %s %s (%.2f s)\n%s\n\n" % (tool, json.dumps(args), time.monotonic() - t0, text))
-        self._log.flush()
-        return text, r.get("structuredContent"), bool(r.get("isError")), time.monotonic() - t0
+        self.path = path
 
     def restart(self):
         try:
             self.p.kill()
         except Exception:
             pass
-        return Server(self.path, self._log)
+        return Server(self.path, self.log)
 
 
 def first_off(mcp):

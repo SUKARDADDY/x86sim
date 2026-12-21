@@ -24,7 +24,6 @@ Usage: tests/ax/everyday_e2e.py --phone NAME [--mcp PATH] [--only check,document
   --phone: a running iPhone of yours. The apps: $X86SIM_SCRATCH/apps/{x86signin,x86forms}.app (tests/apps/build.sh).
 Exit status: failed checks.
 """
-import argparse
 import http.server
 import json
 import os
@@ -39,7 +38,7 @@ import unicodedata
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mcp_e2e import Mcp, els  # noqa: E402
+from mcp_e2e import Checks, connect, els, parser  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APPS = os.path.join(os.environ.get("X86SIM_SCRATCH", os.path.expanduser("~/scratch/x86sim")), "apps")
@@ -48,14 +47,10 @@ NFD = lambda s: unicodedata.normalize("NFD", s)
 NFC = lambda s: unicodedata.normalize("NFC", s)
 
 
-class Run:
+class Run(Checks):
     def __init__(self, m, out):
-        self.m, self.out, self.fails = m, out, []
-
-    def check(self, name, ok, detail=""):
-        print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
-        if not ok:
-            self.fails.append(name)
+        Checks.__init__(self)
+        self.m, self.out = m, out
 
     def phone(self):
         for p in self.m.call("phones_list")[1]["phones"]:
@@ -288,15 +283,10 @@ class Run:
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--phone", required=True)
-    ap.add_argument("--mcp", default=os.path.join(ROOT, "tools/launcher/target/release/x86sim"))
+    ap = parser("ax-everyday")
     ap.add_argument("--only", default="")
-    ap.add_argument("--out", default=os.path.expanduser("~/scratch/x86sim/ax-everyday"))
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    log = open(os.path.join(a.out, "mcp-%s.log" % a.phone), "w")
-    m = Mcp(a.mcp, a.phone, log)
+    m = connect(a)
     r = Run(m, a.out)
     only = set(filter(None, a.only.split(",")))
     try:
@@ -305,8 +295,7 @@ def main():
                 fn()
     finally:
         m.close()
-    print("%d failed: %s" % (len(r.fails), ", ".join(r.fails)))
-    sys.exit(len(r.fails))
+    r.finish()
 
 
 if __name__ == "__main__":
