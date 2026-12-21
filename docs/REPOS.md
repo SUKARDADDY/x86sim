@@ -167,7 +167,7 @@ After `.gitmodules` changes in an existing checkout run `git submodule sync --re
 darling's `src/external/dynarmic` (not built: `WITH_DYNARMIC`) and `xcbuild` (its `add_subdirectory` is commented out),
 the Swift overlays' sources (`swift-foundation`, `swift-cmark`, `swift-crypto`, `swift-log`, `swift-runtime-headers`,
 `OpenSwiftUI`, `OpenAttributeGraph`, `OpenCombine`, `OpenCoreGraphics`, `OpenObservation`, `OpenRenderBox`,
-`swift-system`) and darling-swift's AssetKit vendor dir, `Quesa` (QuickDraw 3D, built only for `DARLING_PPC`), darling-metal's `deps/indium` (Metal is off), darling-nghttp2's `third-party`
+`swift-system`, `swift-argument-parser`) and darling-swift's AssetKit vendor dir, `Quesa` (QuickDraw 3D, built only for `DARLING_PPC`), darling-metal's `deps/indium` (Metal is off), darling-nghttp2's `third-party`
 (only `lib/` is built), and dynarmic's `catch`, `biscuit`, `oaknut` and zydis's own `zycore` (tests off; x86-64 only).
 
 `build/darling-options.sh` gives Darling's CMake options (the Makefile and the release build use it). Nothing in
@@ -317,6 +317,49 @@ results page). Points to know:
   a pixel's own reads with a by-region barrier inside the rendering; our split of fetching list draws rides it. A
   layered or multisampled pass's fetching draw through the loop is now unordered within the draw (METAL.md).
   `SEMANTICS_VERSION` 2470. mtlvk's `fetch_form` follows the new capabilities.
+
+### Darling upstream sync 2026-12-21
+
+darling and twelve of its forks merged their upstreams' default branches (merge commits, `--no-ff`): darling (393
+commits, darlinghq `3f451effd`), darling-xnu (26), darlingserver (16), darling-libkqueue (4), darling-cocotron (163),
+darling-metal (37), darling-libxpc (9), darling-swift (65), darling-corefoundation (3), darling-foundation (24),
+darling-dyld (4), darling-libplatform (1) and darling-sqlite (1). metal2vulkan, dynarmic and the toolchain's
+llvm-project are not part of it. Checked by Darling's release build, x86sim's CI AppImage of the stack, and an iPhone
+18 Pro (iOS 27.2, WSL 2) against main's CI AppImage with only the Darling tree swapped: the same boot time to the home
+screen (main 38.0 / 40.0 / 42.1 s, the merge 37.8 / 40.0 / 40.0 s), Settings scrolls, an app installs and launches,
+#765's cold-Metal-cache launch draws with no trap 5 of 5, a WebGL page draws, and tests/arm64's hello, rawsvc,
+deadname, machlate and machdup (knote and own), tests/ax's lookup_e2e and testkit_e2e and tests/launch/insert.sh pass.
+Points to know:
+- One way: the launcher now makes a prefix's var (and tmp) a link to private/var, as on macOS, also in an existing
+  prefix. An older x86Sim refuses such a prefix ("not an initialized Darling prefix"): a phone booted with this Darling
+  needs its prefix made again before an older x86Sim boots it.
+- Prefixes take the modes of the image's directories. A Darling tree installed with group-writable directories (an
+  install under umask 002) makes prefixes whose LaunchDaemons launchctl refuses ("dubious permissions"): a
+  `darling shell` container then loads no job and times out waiting for shellspawn. The release build and CI install
+  with 755.
+- darling-swift: the QuartzCore, Accelerate and simd overlays are built from source only with the Swift toolchain;
+  without it (x86Sim's build) the prebuilt ones are installed again, which the other prebuilt overlays load.
+- darlingserver: x86sim/darlingserver#9 (the interrupt handler's stack), merged before but not pinned until now, comes
+  with this pin; its microthread host tests build again.
+- Shared anonymous memory: upstream backs `mmap(MAP_SHARED|MAP_ANON)` with a memfd that libsystem_kernel registers
+  with darlingserver (`register_shared_memory`), and forked tasks inherit the registrations. Taken, on our shared-entry
+  design: the memfd joins darlingserver's inode table, so a memory entry of such memory (MTLSimDriver's MTLBuffers)
+  shares it without a copy and remap. It is created sealable and sealed `F_SEAL_SHRINK` like our own memfds (mtlvk's
+  udmabuf import). Upstream's `unregister_shared_memory`, an RPC on every munmap, `MAP_FIXED` mmap and mseal, is not
+  taken: arm64jit sends nearly every guest mmap and free through those, and our lookups already check for stale ranges
+  and prune them in the background.
+- Not taken from upstream: named entries of a shared file mapping sharing the file (darlingserver 4953d8e; our
+  descriptor table is keyed by memfd inode, so file mappings keep their snapshot), posix_spawn returning after the
+  child's check-in (darling-xnu 571d1a8b, written against upstream's posix_spawn; ours is kept) and upstream's
+  workloop table behind `kqueue_workloop_ctl` (ours accepts it; the workloops are our kevent_qos.c emulation).
+- `mk_timer_arm_leeway` (Mach trap 95) keeps ours: upstream's reads its arguments in another order than XNU's
+  `(name, flags, expire_time, leeway)`.
+- Upstream's Sandbox policy (`sandbox_policy.c`: extension tokens, the applied-profile state) replaces our two answers;
+  `sandbox_passthrough_access` (call 12), which cfprefsd needs, is added to it.
+- libkqueue keeps the descriptors behind a kqueue in Darling's internal range (>= 1000, close-on-exec), ours too
+  (sigtap, EVFILT_SOCK, the vnode watches).
+- New upstream submodules: tinyusdz (ModelIO's USD reader; built) and swift-argument-parser (only with the Swift
+  toolchain; not fetched, build/submodules.sh). openpam stays at `ae37321`.
 
 ### metal2vulkan iDroid series and upstream sync 2026-12-21
 
