@@ -1,74 +1,15 @@
-#![doc = include_str!("../README.md")]
-#![warn(missing_docs)]
+//! DioxusLabs' headless components, the two the hub uses (radio group, collapsible), and the helpers they share.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use dioxus::core::{current_scope_id, use_drop};
 use dioxus::prelude::*;
-#[cfg(feature = "focus-trap")]
-use dioxus::prelude::{asset, manganis, Asset};
 use dioxus_core::AttributeValue::Text;
-use time::OffsetDateTime;
 
 pub use dioxus_attributes;
 
-pub mod accordion;
-#[cfg(feature = "focus-trap")]
-pub mod alert_dialog;
-pub mod aspect_ratio;
-pub mod avatar;
-#[cfg(feature = "focus-trap")]
-pub mod calendar;
-pub mod checkbox;
 pub mod collapsible;
 mod collection;
-pub mod color_picker;
-#[cfg(feature = "time")]
-pub mod combobox;
-#[cfg(feature = "time")]
-pub mod context_menu;
-#[cfg(feature = "focus-trap")]
-pub mod date_picker;
-#[cfg(feature = "focus-trap")]
-pub mod dialog;
-pub mod drag_and_drop_list;
-pub mod dropdown_menu;
-pub mod hover_card;
-pub mod label;
-mod listbox;
-pub mod menubar;
-mod move_interaction;
-#[cfg(feature = "router")]
-pub mod navbar;
-mod pointer;
-#[cfg(feature = "focus-trap")]
-pub mod popover;
-mod portal;
-pub mod progress;
 pub mod radio_group;
-pub mod scroll_area;
-#[cfg(feature = "time")]
-pub mod select;
-mod selectable;
-mod selection;
-pub mod separator;
-pub mod slider;
-pub mod switch;
-pub mod tabs;
-pub mod tag_group;
-#[cfg(feature = "time")]
-pub mod toast;
-pub mod toggle;
-pub mod toggle_group;
-pub mod toolbar;
-pub mod tooltip;
-pub(crate) mod r#virtual;
-pub mod virtual_list;
-
-#[cfg(feature = "focus-trap")]
-pub(crate) const FOCUS_TRAP_JS: Asset = asset!("/src/js/focus-trap.js");
 
 /// Generate a runtime-unique id.
 fn use_unique_id() -> Signal<String> {
@@ -115,17 +56,6 @@ fn use_id_or<T: Clone + PartialEq + 'static>(
     })
 }
 
-/// A controlled-or-uncontrolled prop trio: external value signal,
-/// fallback default signal, and change callback. Bundles the three
-/// pieces that always travel together when forwarding props into
-/// internal hooks like [`use_controlled`].
-#[derive(Clone, Copy)]
-pub(crate) struct Controlled<T: Clone + PartialEq + 'static> {
-    pub(crate) value: ReadSignal<Option<T>>,
-    pub(crate) default: ReadSignal<T>,
-    pub(crate) on_change: Callback<T>,
-}
-
 /// Allows some state to be either controlled or uncontrolled.
 pub fn use_controlled<T: Clone + PartialEq + 'static>(
     prop: ReadSignal<Option<T>>,
@@ -162,193 +92,6 @@ fn use_effect_with_cleanup<F: FnMut() -> C + 'static, C: FnOnce() + 'static>(mut
             cleanup();
         }
     }))
-}
-
-/// A stack of escape listeners to allow only the top-most listener to be called.
-#[derive(Clone)]
-struct EscapeListenerStack(Rc<RefCell<Vec<ScopeId>>>);
-
-fn use_global_escape_listener(mut on_escape: impl FnMut() + Clone + 'static) {
-    let scope_id = current_scope_id();
-    let stack = use_hook(move || {
-        // Get or create the escape listener stack
-        let stack: EscapeListenerStack = try_consume_context()
-            .unwrap_or_else(|| provide_context(EscapeListenerStack(Default::default())));
-        // Push the current scope onto the stack
-        stack.0.borrow_mut().push(scope_id);
-        stack
-    });
-    // Remove the current scope id from the stack when we unmount
-    use_drop({
-        let stack = stack.clone();
-        move || {
-            let mut stack = stack.0.borrow_mut();
-            stack.retain(|id| *id != scope_id);
-        }
-    });
-    use_global_keydown_listener("Escape", move || {
-        // Only call the listener if this component is on top of the stack
-        let stack = stack.0.borrow();
-        if stack.last() == Some(&scope_id) {
-            on_escape();
-        }
-    });
-}
-
-fn use_global_keydown_listener(key: &'static str, on_escape: impl FnMut() + Clone + 'static) {
-    use_effect_with_cleanup(move || {
-        let mut escape = document::eval(
-            "let targetKey = await dioxus.recv();
-            function listener(event) {
-                if (event.key === targetKey) {
-                    event.preventDefault();
-                    dioxus.send(true);
-                }
-            }
-            document.addEventListener('keydown', listener);
-            await dioxus.recv();
-            document.removeEventListener('keydown', listener);",
-        );
-        let _ = escape.send(key);
-        let mut on_escape = on_escape.clone();
-        spawn(async move {
-            while let Ok(true) = escape.recv().await {
-                on_escape();
-            }
-        });
-        move || _ = escape.send(true)
-    });
-}
-
-/// Light-dismiss when pointerdown/focusin lands outside the element with the given `id`.
-/// `id` should be the id of the popover/dialog root that contains every "inside" element.
-fn use_outside_dismiss(
-    id: impl Readable<Target = String> + Copy + 'static,
-    on_dismiss: impl FnMut() + Clone + 'static,
-) {
-    use_effect_with_cleanup(move || {
-        let mut eval = document::eval(
-            "const id = await dioxus.recv();
-            const f = e => {
-                const root = document.getElementById(id);
-                if (root && !root.contains(e.target)) dioxus.send(true);
-            };
-            document.addEventListener('pointerdown', f, true);
-            document.addEventListener('focusin', f, true);
-            await dioxus.recv();
-            document.removeEventListener('pointerdown', f, true);
-            document.removeEventListener('focusin', f, true);",
-        );
-        let _ = eval.send(id.cloned());
-        let mut on_dismiss = on_dismiss.clone();
-        spawn(async move {
-            while let Ok(true) = eval.recv().await {
-                on_dismiss();
-            }
-        });
-        move || {
-            let _ = eval.send(true);
-        }
-    });
-}
-
-fn use_animated_open(
-    id: impl Readable<Target = String> + Copy + 'static,
-    open: impl Readable<Target = bool> + Copy + 'static,
-) -> impl Fn() -> bool + Copy {
-    let animating = use_signal(|| false);
-
-    // Show in dom is a few frames behind the open signal to allow for the animation to start.
-    // If it does start, we wait for the animation to finish before showing removing the element from the DOM.
-    let mut show_in_dom = use_signal(|| false);
-
-    use_effect(move || {
-        if open.cloned() {
-            show_in_dom.set(true);
-        } else {
-            spawn(async move {
-                let id = id.cloned();
-                let mut eval = dioxus::document::eval(
-                    "const id = await dioxus.recv();
-                    const element = document.getElementById(id);
-                    if (element && element.getAnimations().length > 0) {
-                        Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => {}))).then(() => {
-                            dioxus.send(true);
-                        });
-                    } else {
-                        dioxus.send(true);
-                    }"
-                );
-                let _ = eval.send(id);
-                _ = eval.recv::<bool>().await;
-                // The element may have been reopened while we waited for the exit
-                // animation. Only hide it if it is still closed.
-                if !open.cloned() {
-                    show_in_dom.set(false);
-                }
-            });
-        }
-    });
-
-    move || show_in_dom() || animating()
-}
-
-/// The side where the content will be displayed relative to the trigger
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ContentSide {
-    /// The content will appear above the trigger
-    Top,
-    /// The content will appear to the right of the trigger
-    Right,
-    /// The content will appear below the trigger
-    Bottom,
-    /// The content will appear to the left of the trigger
-    Left,
-}
-
-impl ContentSide {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Self::Top => "top",
-            Self::Right => "right",
-            Self::Bottom => "bottom",
-            Self::Left => "left",
-        }
-    }
-}
-
-/// The alignment of the content relative to the trigger
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ContentAlign {
-    /// The content will be aligned to the start of the trigger
-    Start,
-    /// The content will be centered relative to the trigger
-    Center,
-    /// The content will be aligned to the end of the trigger
-    End,
-}
-
-impl ContentAlign {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Self::Start => "start",
-            Self::Center => "center",
-            Self::End => "end",
-        }
-    }
-}
-
-pub(crate) trait LocalDateExt {
-    /// A small extension method function to get the local date with a fallback to UTC date if this fails
-    fn now_local_date() -> time::Date;
-}
-
-impl LocalDateExt for time::OffsetDateTime {
-    fn now_local_date() -> time::Date {
-        OffsetDateTime::now_local()
-            .map(|x| x.date())
-            .unwrap_or_else(|_| time::UtcDateTime::now().date())
-    }
 }
 
 /// Merge multiple attribute vectors.

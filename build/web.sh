@@ -36,7 +36,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$W/target}
 # of this machine goes into the WebAssembly: each source root is mapped to a fixed name (rustc takes the last mapping
 # that matches, so the general ones come first). Nothing stamps the time; SOURCE_DATE_EPOCH for any build script that
 # would. No compiler wrapper (sccache) between cargo and rustc. Proc macros that bake an absolute path into the binary
-# (manganis asset!()) are kept out: see web/vendor/dioxus-components/README.x86sim.md.
+# (manganis asset!()) are kept out (web/vendor/dioxus-components/README.x86sim.md).
 # (RUSTUP_TOOLCHAIN, set in some shells and containers, would override the pin: another rustc, other bytes)
 unset RUSTUP_TOOLCHAIN
 TC=$(rustup show active-toolchain | cut -d' ' -f1)
