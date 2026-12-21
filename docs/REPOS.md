@@ -381,6 +381,26 @@ dynarmic's `x86sim` took #15 at the same time (pin 8c809afd0 -> 7943ef156): `A64
 `ResetSharedLockInChild`, used by iDroid's ikernel; additions only, nothing the simulator calls changes. Mesa's
 `x86sim` took #5, Dozen's `dualSrcBlend` (above).
 
+### metal2vulkan upstream sync 2026-12-21, second merge
+
+x86sim/metal2vulkan#11 merged steelbrain's `master` at 97e6de68f (38 commits, pin e863e8072 -> 48fdd0aee): the
+32-bit float shader blend (upstream's PR 115), vertex stage caches keyed on stepped attributes, attachment reads that
+check every attachment of their image, discards of a whole level from the undefined layout, and BGR10_XR_sRGB refused
+again with the sRGB transfer gone from every sample site. Points to know:
+- Upstream's float shader blend and nearest-sampler offsets are its reviewed versions of patches we carried
+  (eepytofu's, iDroid#1587); ours gave way to them. Our per-shape extended-range decode stays, without the sRGB
+  transfer. Upstream's discards apply only where the pass's render area covers its reach (our render-area hint).
+- On top: PR 115's check of colours a draw reads in place refused our extended-range in-shader blends
+  (`FetchedAttachment`); it now leaves a colour not held as its own format as before.
+- `SEMANTICS_VERSION` 2492, `ARTIFACT_FORMAT_VERSION` 640, `RUNTIME_VERSION` 2636 (above both sides). The runtime's
+  disk cache keys lowerings and render records on the first two, so each phone's first run after the update lowers
+  its pipelines again: a record of the old versions is a miss and is removed, and the old lowerings go
+  (an iPhone 18 Pro's cache went from 230 lowerings and 163 records to 127 and 88 at its first boot, no error).
+- Checked by the workspace's fmt, clippy, docs and suites, the runtime's device tests (RTX 5090, RADV, lavapipe)
+  against e863e8072, `mtlvk --floor` / `selftest` / `selftest-compute` on Dozen and lavapipe, and an iPhone 18 Pro on
+  WSL 2 / Dozen against main's CI AppImage with only mtlvk swapped (boot time and Settings-scroll frame rate the same,
+  #765's cold-cache launch, WebGL).
+
 ### metal2vulkan fetch order 2026-12-14
 
 x86sim/metal2vulkan's `x86sim-fetch-order` (on `x86sim` after #5's merge and its two follow-ups: the linear
