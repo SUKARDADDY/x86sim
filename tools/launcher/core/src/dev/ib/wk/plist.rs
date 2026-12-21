@@ -240,99 +240,45 @@ impl<'a> Walk<'a> {
     }
 }
 
-fn size_of(n: u64) -> usize {
-    match n {
-        n if n < 1 << 8 => 1,
-        n if n < 1 << 16 => 2,
-        n if n < 1 << 32 => 4,
-        _ => 8,
-    }
-}
-
-fn be(n: u64, size: usize) -> impl Iterator<Item = u8> {
-    n.to_be_bytes().into_iter().skip(8 - size)
-}
-
-fn write_size(out: &mut Vec<u8>, token: u8, n: usize) {
-    if n < 15 {
-        out.push(token | n as u8);
-    } else {
-        out.push(token | 0xF);
-        let s = size_of(n as u64);
-        out.push(0x10 | s.trailing_zeros() as u8);
-        out.extend(be(n as u64, s));
-    }
-}
-
 /// The bplist00 bytes of `v`
 pub fn binary(v: &V) -> Vec<u8> {
+    use crate::dev::bplist::{self as bp, be, width};
     let mut w = Walk { objs: vec![], refs: Default::default(), shared: Default::default(), orders: Default::default() };
     w.flatten(v);
-    let rs = size_of(w.objs.len() as u64);
+    let rs = width(w.objs.len() as u64);
     let r = |x: &V| be(w.refs[&(x as *const V)] as u64, rs);
     let mut out = b"bplist00".to_vec();
     let mut offsets = vec![];
     for obj in &w.objs {
         offsets.push(out.len() as u64);
+        let o = &mut out;
         match obj {
-            V::Str(s, _) if s.is_ascii() => {
-                write_size(&mut out, 0x50, s.len());
-                out.extend(s.as_bytes());
-            }
-            V::Str(s, _) => {
-                let u: Vec<u16> = s.encode_utf16().collect();
-                write_size(&mut out, 0x60, u.len());
-                u.iter().for_each(|c| out.extend(c.to_be_bytes()));
-            }
-            V::Bool(b) => out.push(if *b { 9 } else { 8 }),
-            V::Int(i) | V::Num(i, _) if *i < 0 => {
-                out.push(0x13);
-                out.extend(i.to_be_bytes());
-            }
-            V::Int(i) | V::Num(i, _) => {
-                let s = size_of(*i as u64);
-                out.push(0x10 | s.trailing_zeros() as u8);
-                out.extend(be(*i as u64, s));
-            }
-            V::Real(f, _) => {
-                out.push(0x23);
-                out.extend(f.to_be_bytes());
-            }
+            V::Str(s, _) => bp::string(o, s),
+            V::Bool(b) => o.push(if *b { 9 } else { 8 }),
+            V::Int(i) | V::Num(i, _) => bp::int(o, *i),
+            V::Real(f, _) => bp::real(o, *f),
             V::Array(a) => {
-                write_size(&mut out, 0xA0, a.len());
-                a.iter().for_each(|x| out.extend(r(x)));
+                bp::marker(o, 0xA0, a.len());
+                a.iter().for_each(|x| o.extend(r(x)));
             }
             // removed entries are left out of the order, so never flattened
             V::Gone => unreachable!(),
-            V::Data(b) => {
-                write_size(&mut out, 0x40, b.len());
-                out.extend(b);
-            }
-            V::Uid(u) => {
-                let s = size_of(*u);
-                out.push(0x80 | (s - 1) as u8);
-                out.extend(be(*u, s));
-            }
+            V::Data(b) => bp::data(o, b),
+            V::Uid(u) => bp::uid(o, *u),
             V::Fixed(d) => {
-                write_size(&mut out, 0xD0, d.len());
-                d.iter().for_each(|(k, _)| out.extend(r(k)));
-                d.iter().for_each(|(_, x)| out.extend(r(x)));
+                bp::marker(o, 0xD0, d.len());
+                d.iter().for_each(|(k, _)| o.extend(r(k)));
+                d.iter().for_each(|(_, x)| o.extend(r(x)));
             }
             V::Dict(d, _) => {
                 let order = &w.orders[&(*obj as *const V)];
-                write_size(&mut out, 0xD0, order.len());
-                order.iter().for_each(|&i| out.extend(r(&d[i].0)));
-                order.iter().for_each(|&i| out.extend(r(&d[i].1)));
+                bp::marker(o, 0xD0, order.len());
+                order.iter().for_each(|&i| o.extend(r(&d[i].0)));
+                order.iter().for_each(|&i| o.extend(r(&d[i].1)));
             }
         }
     }
-    let table = out.len() as u64;
-    let os = size_of(table);
-    offsets.iter().for_each(|o| out.extend(be(*o, os)));
-    out.extend([0, 0, 0, 0, 0, 0, os as u8, rs as u8]);
-    out.extend((w.objs.len() as u64).to_be_bytes());
-    out.extend(0u64.to_be_bytes());
-    out.extend(table.to_be_bytes());
+    bp::finish(&mut out, &offsets, rs);
     out
 }
 

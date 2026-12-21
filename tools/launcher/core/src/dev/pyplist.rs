@@ -10,6 +10,7 @@ pub enum V {
     Real(f64),
     Bool(bool),
     Data(Vec<u8>),
+    Date(plist::Date),
     /// A UID; values with the same `Some(identity)` are one object
     Uid(u64, Option<usize>),
     Array(Vec<V>),
@@ -24,6 +25,7 @@ enum Key<'a> {
     Real(u64),
     Bool(bool),
     Data(&'a [u8]),
+    Date(u64),
     Uid(usize),
 }
 
@@ -34,6 +36,7 @@ fn key(v: &V) -> Option<Key<'_>> {
         V::Real(f) if !f.is_nan() => Key::Real(if *f == 0.0 { 0 } else { f.to_bits() }),
         V::Bool(b) => Key::Bool(*b),
         V::Data(d) => Key::Data(d),
+        V::Date(d) => Key::Date(since_2001(d).to_bits()),
         V::Uid(_, Some(id)) => Key::Uid(*id),
         _ => return None,
     })
@@ -86,99 +89,53 @@ impl<'a> Walk<'a> {
     }
 }
 
-fn size_of(n: u64) -> usize {
-    match n {
-        n if n < 1 << 8 => 1,
-        n if n < 1 << 16 => 2,
-        n if n < 1 << 32 => 4,
-        _ => 8,
-    }
-}
-
-fn be(n: u64, size: usize) -> impl Iterator<Item = u8> {
-    n.to_be_bytes().into_iter().skip(8 - size)
-}
-
-fn write_size(out: &mut Vec<u8>, token: u8, n: usize) {
-    if n < 15 {
-        out.push(token | n as u8);
-    } else {
-        out.push(token | 0xF);
-        let s = size_of(n as u64);
-        out.push(0x10 | s.trailing_zeros() as u8);
-        out.extend(be(n as u64, s));
-    }
-}
-
-fn write_str(out: &mut Vec<u8>, s: &str) {
-    if s.is_ascii() {
-        write_size(out, 0x50, s.len());
-        out.extend(s.as_bytes());
-    } else {
-        let u: Vec<u16> = s.encode_utf16().collect();
-        write_size(out, 0x60, u.len());
-        u.iter().for_each(|c| out.extend(c.to_be_bytes()));
-    }
-}
-
 /// plistlib.dumps(v, fmt=FMT_BINARY)
 pub fn binary(v: &V) -> Vec<u8> {
+    use super::bplist::{be, finish, width};
     let mut w = Walk::default();
     w.flatten(v);
-    let rs = size_of(w.objs.len() as u64);
+    let rs = width(w.objs.len() as u64);
     let mut out = b"bplist00".to_vec();
     let mut offsets = vec![];
     for (obj, k) in w.objs.iter().zip(&w.keys) {
         offsets.push(out.len() as u64);
-        if let Some(k) = k {
-            write_str(&mut out, k);
-            continue;
-        }
-        match obj {
-            V::Str(s) => write_str(&mut out, s),
-            V::Bool(b) => out.push(if *b { 9 } else { 8 }),
-            V::Int(i) if *i < 0 => {
-                out.push(0x13);
-                out.extend(i.to_be_bytes());
+        let o = &mut out;
+        match (obj, k) {
+            (_, Some(k)) => super::bplist::string(o, k),
+            (V::Str(s), _) => super::bplist::string(o, s),
+            (V::Bool(b), _) => o.push(if *b { 9 } else { 8 }),
+            (V::Int(i), _) => super::bplist::int(o, *i),
+            (V::Real(r), _) => super::bplist::real(o, *r),
+            (V::Date(d), _) => {
+                o.push(0x33);
+                o.extend(since_2001(d).to_be_bytes());
             }
-            V::Int(i) => {
-                let s = size_of(*i as u64);
-                out.push(0x10 | s.trailing_zeros() as u8);
-                out.extend(be(*i as u64, s));
+            (V::Data(d), _) => super::bplist::data(o, d),
+            (V::Uid(u, _), _) => super::bplist::uid(o, *u),
+            (V::Array(a), _) => {
+                super::bplist::marker(o, 0xA0, a.len());
+                a.iter().for_each(|x| o.extend(be(w.num(x) as u64, rs)));
             }
-            V::Real(r) => {
-                out.push(0x23);
-                out.extend(r.to_be_bytes());
-            }
-            V::Data(d) => {
-                write_size(&mut out, 0x40, d.len());
-                out.extend(d);
-            }
-            V::Uid(u, _) => {
-                let s = size_of(*u);
-                out.push(0x80 | (s as u8 - 1));
-                out.extend(be(*u, s));
-            }
-            V::Array(a) => {
-                write_size(&mut out, 0xA0, a.len());
-                a.iter().for_each(|x| out.extend(be(w.num(x) as u64, rs)));
-            }
-            V::Dict(d) => {
+            (V::Dict(d), _) => {
                 let items = sorted(d);
-                write_size(&mut out, 0xD0, items.len());
-                items.iter().for_each(|(k, _)| out.extend(be(w.shared[&Key::Str(k)] as u64, rs)));
-                items.iter().for_each(|(_, x)| out.extend(be(w.num(x) as u64, rs)));
+                super::bplist::marker(o, 0xD0, items.len());
+                items.iter().for_each(|(k, _)| o.extend(be(w.shared[&Key::Str(k)] as u64, rs)));
+                items.iter().for_each(|(_, x)| o.extend(be(w.num(x) as u64, rs)));
             }
         }
     }
-    let table = out.len() as u64;
-    let os = size_of(table);
-    offsets.iter().for_each(|o| out.extend(be(*o, os)));
-    out.extend([0, 0, 0, 0, 0, 0, os as u8, rs as u8]);
-    out.extend((w.objs.len() as u64).to_be_bytes());
-    out.extend(0u64.to_be_bytes());
-    out.extend(table.to_be_bytes());
+    finish(&mut out, &offsets, rs);
     out
+}
+
+/// A date as a binary plist holds it: seconds since 2001-01-01 UTC
+fn since_2001(d: &plist::Date) -> f64 {
+    let t = std::time::SystemTime::from(*d);
+    let unix = match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs_f64(),
+        Err(e) => -e.duration().as_secs_f64(),
+    };
+    unix - 978_307_200.0
 }
 
 /// plistlib.dumps(v) (XML); None where plistlib raises (control characters in a string)
@@ -206,6 +163,16 @@ fn xml_value(v: &V, depth: usize, out: &mut String) -> Option<()> {
         V::Int(i) => writeln!(out, "{ind}<integer>{i}</integer>"),
         V::Real(r) => writeln!(out, "{ind}<real>{}</real>", super::py::repr_f64(*r)),
         V::Bool(b) => writeln!(out, "{ind}<{b}/>"),
+        V::Date(d) => writeln!(out, "{ind}<date>{}</date>", d.to_xml_format()),
+        // base64 in lines of at most 76 characters less the indent (tabs as 8), at the tag's indent
+        V::Data(d) => {
+            use base64::Engine;
+            let _ = writeln!(out, "{ind}<data>");
+            for c in d.chunks(76usize.saturating_sub(8 * depth).max(16) / 4 * 3) {
+                let _ = writeln!(out, "{ind}{}", base64::engine::general_purpose::STANDARD.encode(c));
+            }
+            writeln!(out, "{ind}</data>")
+        }
         V::Dict(d) if d.is_empty() => writeln!(out, "{ind}<dict/>"),
         V::Dict(d) => {
             let _ = writeln!(out, "{ind}<dict>");
@@ -223,7 +190,62 @@ fn xml_value(v: &V, depth: usize, out: &mut String) -> Option<()> {
             }
             writeln!(out, "{ind}</array>")
         }
-        V::Data(_) | V::Uid(..) => return None,
+        V::Uid(..) => return None,
     };
     Some(())
+}
+
+impl From<&plist::Value> for V {
+    fn from(v: &plist::Value) -> V {
+        use plist::Value as P;
+        match v {
+            P::String(s) => V::Str(s.clone()),
+            P::Integer(i) => V::Int(i.as_signed().unwrap_or(i.as_unsigned().unwrap_or(0) as i64)),
+            P::Real(r) => V::Real(*r),
+            P::Boolean(b) => V::Bool(*b),
+            P::Data(d) => V::Data(d.clone()),
+            P::Date(d) => V::Date(*d),
+            P::Uid(u) => V::Uid(u.get(), None),
+            P::Array(a) => V::Array(a.iter().map(V::from).collect()),
+            P::Dictionary(d) => V::Dict(d.iter().map(|(k, x)| (k.clone(), V::from(x))).collect()),
+            _ => V::Str(String::new()),
+        }
+    }
+}
+
+/// [`xml`] of a plist value written to `path`; an error where plistlib raises (control characters in a string)
+pub fn write_xml(path: &std::path::Path, v: &plist::Value) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let b = xml(&v.into()).with_context(|| format!("{}: plistlib can't write control characters in a string", path.display()))?;
+    std::fs::write(path, b).with_context(|| path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plist::{Date, Dictionary, Value};
+
+    /// plistlib.dumps of the same dictionary (Python 3.13), byte for byte
+    #[test]
+    fn xml_as_plistlib() {
+        let date = Date::from_xml_format("2026-12-21T01:02:03Z").unwrap();
+        let d: Dictionary = [
+            ("b".to_string(), Value::Array(vec![])),
+            ("a".to_string(), Value::String("x & <y>".into())),
+            ("c".to_string(), Value::Dictionary(Dictionary::new())),
+            ("e".to_string(), Value::Array(vec![Value::Boolean(true), Value::Integer(3.into()), Value::Real(600.0), Value::Real(1e20)])),
+            ("f".to_string(), Value::Data([0, 1].repeat(40))),
+            ("g".to_string(), Value::Array(vec![Value::Dictionary([("x".to_string(), Value::Data(b"hi".to_vec()))].into_iter().collect())])),
+            ("h".to_string(), Value::Date(date)),
+        ]
+        .into_iter()
+        .collect();
+        let x = String::from_utf8(xml(&(&Value::Dictionary(d)).into()).unwrap()).unwrap();
+        assert!(x.ends_with(
+            "<plist version=\"1.0\">\n<dict>\n\t<key>a</key>\n\t<string>x &amp; &lt;y&gt;</string>\n\t<key>b</key>\n\t<array/>\n\t<key>c</key>\n\t<dict/>\n\t<key>e</key>\n\t<array>\n\t\t<true/>\n\t\t<integer>3</integer>\n\t\t<real>600.0</real>\n\t\t<real>1e+20</real>\n\t</array>\n\t<key>f</key>\n\t<data>\n\tAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEA\n\tAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAE=\n\t</data>\n\t<key>g</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>x</key>\n\t\t\t<data>\n\t\t\taGk=\n\t\t\t</data>\n\t\t</dict>\n\t</array>\n\t<key>h</key>\n\t<date>2026-12-21T01:02:03Z</date>\n</dict>\n</plist>\n"
+        ));
+        assert_eq!(xml(&V::Str("\x01".into())), None);
+        let date = V::Dict(vec![("d".into(), V::Date(date))]);
+        assert_eq!(crate::hex(&binary(&date)), "62706c6973743030d1010251643341c86c5905800000080b0d0000000000000101000000000000000300000000000000000000000000000016");
+    }
 }

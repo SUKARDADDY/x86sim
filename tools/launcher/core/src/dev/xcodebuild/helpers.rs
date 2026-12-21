@@ -597,7 +597,7 @@ pub fn provisioning_main(argv: Vec<OsString>) -> Result<i32> {
     let mut out = r.stdout.clone();
     if rc == 0 && env("X86SIM_PROVISIONING_AS_IS").as_deref() != Some("1") {
         if let (Ok(inp), Ok(ans)) = (plist::from_bytes::<plist::Dictionary>(&data), plist::from_bytes::<plist::Dictionary>(&r.stdout)) {
-            out = super::xctestrun::plist_xml(&Value::Dictionary(xcode_answer(&inp, ans)));
+            out = crate::dev::pyplist::xml(&(&Value::Dictionary(xcode_answer(&inp, ans))).into()).unwrap_or(out);
         }
     }
     if let Some(log) = env("X86SIM_PROVISIONING_LOG") {
