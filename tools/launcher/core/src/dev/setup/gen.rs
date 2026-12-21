@@ -88,8 +88,7 @@ fn runs(t: &Tool, d: &Path) -> Result<(), String> {
 
 /// What the installed one says it is
 fn version(id: &str, d: &Path) -> String {
-    let out =
-        |args: &[&str]| Command::new(d.join(id)).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let out = |args: &[&str]| crate::dev::stdout(Command::new(d.join(id)).args(args)).unwrap_or_default().trim().to_string();
     match id {
         "carthage" => format!("carthage {}", out(&["version"])),
         "xcodegen" => format!("xcodegen {}", out(&["version"]).trim_start_matches("Version: ")),

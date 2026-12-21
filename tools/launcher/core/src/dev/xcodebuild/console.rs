@@ -2,7 +2,7 @@
 //! build log a result bundle gets (<bundle>.x86sim/build-log.json, read by the test engine), and xcodebuild's
 //! failure blocks.
 use super::args::Kind;
-use super::{buildlog, out, py_json, sweetpad, Ctx};
+use super::{buildlog, out, sweetpad, Ctx};
 use anyhow::Result;
 use regex_lite::Regex;
 use serde_json::{json, Value as J};
@@ -80,7 +80,7 @@ pub fn write_build_log(x: &mut Ctx, ok: bool, out_dir: &Path) -> Result<Option<P
     x.last.failed = failed;
     std::fs::create_dir_all(out_dir)?;
     let f = out_dir.join("build-log.json");
-    std::fs::write(&f, py_json(&doc, 1))?;
+    std::fs::write(&f, crate::dev::py::json(&doc, Some(1)))?;
     Ok(Some(f))
 }
 

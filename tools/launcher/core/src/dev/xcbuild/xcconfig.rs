@@ -1,7 +1,7 @@
 //! .xcconfig files: `KEY = value` and `KEY[cond] = value` assignments in order, `#include` / `#include?` followed,
 //! `//` comments (not a URL's `://`). Each assignment of a key already set starts a new settings level, so its
 //! `$(inherited)` is the earlier assignment, as in Xcode.
-use super::path;
+use crate::dev::pypath as path;
 use super::settings::{cond_match, Ctx, Layer};
 use regex_lite::Regex;
 use std::collections::HashSet;

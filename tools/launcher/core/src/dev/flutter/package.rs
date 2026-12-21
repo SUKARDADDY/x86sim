@@ -250,7 +250,7 @@ pub struct Pods {
 }
 
 fn split(v: &str) -> Vec<String> {
-    crate::dev::xcbuild::path::split(v).unwrap_or_else(|| v.split_whitespace().map(String::from).collect())
+    crate::dev::pypath::split(v).unwrap_or_else(|| v.split_whitespace().map(String::from).collect())
 }
 
 /// Where and how the CocoaPods plugins are built: the SDK (iphoneos, iphonesimulator) and configuration (Release, Debug)

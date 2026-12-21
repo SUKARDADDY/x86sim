@@ -74,7 +74,7 @@ pub fn plain(v: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Boolean(b) => if *b { "True" } else { "False" }.into(),
         Value::Integer(i) => i.to_string(),
-        Value::Real(x) => super::py_float(*x),
+        Value::Real(x) => crate::dev::py::repr_f64(*x),
         v => format!("{v:?}"),
     }
 }
@@ -286,8 +286,8 @@ pub fn thin_platform(src: &Path, p: &Platform) -> Result<PathBuf> {
     let stamp = format!(
         "{} {} {}\n",
         src.display(),
-        crate::fsx::mtime_secs(&src.join("Developer/Library/Frameworks/XCTest.framework")).map_or("-".into(), super::py_float),
-        crate::fsx::mtime_secs(&agent).filter(|_| agent.is_file()).map_or("-".into(), super::py_float)
+        crate::fsx::mtime_secs(&src.join("Developer/Library/Frameworks/XCTest.framework")).map_or("-".into(), crate::dev::py::repr_f64),
+        crate::fsx::mtime_secs(&agent).filter(|_| agent.is_file()).map_or("-".into(), crate::dev::py::repr_f64)
     );
     std::fs::create_dir_all(&dst_root)?;
     let lock = std::fs::File::create(dst_root.join(format!(".{}.lock", p.name)))?;

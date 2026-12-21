@@ -776,26 +776,7 @@ pub fn main(argv: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
-
-    fn fixtures() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/dev/fixtures/xcstrings")
-    }
-
-    fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-        let mut out = BTreeMap::new();
-        let mut stack = vec![root.to_path_buf()];
-        while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-                if e.path().is_dir() {
-                    stack.push(e.path());
-                } else {
-                    out.insert(e.path().strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap());
-                }
-            }
-        }
-        out
-    }
+    use crate::dev::testutil::{fixtures, tree};
 
     /// The Python original's tables (XML and binary), diagnostics and Swift symbols for two catalogs with plurals,
     /// named and positional arguments, substitutions, device variations and manual keys
@@ -804,8 +785,8 @@ mod tests {
         let out = std::env::temp_dir().join(format!("x86sim-xcstrings-test-{}", std::process::id()));
         for name in ["Localizable", "Settings"] {
             let _ = std::fs::remove_dir_all(&out);
-            let src = fixtures().join(format!("{name}.xcstrings"));
-            let golden = fixtures().join(format!("golden-{name}"));
+            let src = fixtures("xcstrings").join(format!("{name}.xcstrings"));
+            let golden = fixtures("xcstrings").join(format!("golden-{name}"));
             let s = src.to_str().unwrap();
             let ok = compile(s, out.join("text").to_str().unwrap(), "stringsAndStringsdict", &[], false, false).ok().unwrap();
             assert_eq!(ok, i32::from(name == "Settings"));

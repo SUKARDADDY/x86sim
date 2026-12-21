@@ -2,7 +2,7 @@
 //! command line), lowest first; `$(inherited)` is the value one level down; `$(VAR)`, `${VAR}` and `$VAR` expand,
 //! with modifiers (`$(PRODUCT_NAME:c99extidentifier)`, `:default=...`); `KEY[sdk=iphonesimulator*][config=Debug]`
 //! applies where its conditions match.
-use super::path;
+use crate::dev::pypath as path;
 use regex_lite::Regex;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};

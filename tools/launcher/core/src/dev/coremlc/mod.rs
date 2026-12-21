@@ -111,7 +111,7 @@ fn file_url(p: &Path) -> String {
 }
 
 fn absolute(p: &Path) -> PathBuf {
-    super::xcbuild::path::abspath(&p.to_string_lossy()).into()
+    super::pypath::abspath(&p.to_string_lossy()).into()
 }
 
 /// The model's name: its file name without .mlmodel / .mlpackage

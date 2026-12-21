@@ -4,16 +4,10 @@
 use super::shims::test_macho::*;
 use super::shims::*;
 use super::*;
+use crate::dev::testutil::tmp;
 
 const ARM64: u32 = 0x0100000C;
 const X86_64: u32 = 0x01000007;
-
-fn tmp(n: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("x86sim-nosdk-t-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 
 fn a(v: &[&str]) -> Vec<OsString> {
     v.iter().map(OsString::from).collect()

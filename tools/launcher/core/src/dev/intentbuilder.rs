@@ -67,7 +67,7 @@ pub fn run(argv: Vec<OsString>) -> Result<i32> {
     };
     if sub == Some("compile") {
         load(Path::new(input))?;
-        let name = super::xcbuild::path::basename(input);
+        let name = super::pypath::basename(input);
         let dst = Path::new(output).join(format!("{}.intentdefinition", name.strip_suffix(".intentdefinition").unwrap_or(name)));
         std::fs::create_dir_all(output)?;
         std::fs::copy(input, &dst).with_context(|| dst.display().to_string())?;
@@ -126,7 +126,7 @@ pub fn generate(input: &Path, out: &str, dry_run: bool, style: &Style) -> Result
             *text = re.replace_all(text, "internal").into_owned();
         }
     }
-    use super::xcbuild::path::{join, normpath};
+    use super::pypath::{join, normpath};
     let paths: Vec<String> = files.iter().map(|(n, _)| normpath(&join(out, n))).collect();
     if !dry_run {
         std::fs::create_dir_all(out).with_context(|| out.to_string())?;

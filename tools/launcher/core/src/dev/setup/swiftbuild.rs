@@ -26,10 +26,9 @@ pub fn universal_platform() -> PathBuf {
 }
 
 pub fn piece() -> Piece {
-    let v = sweetpad().and_then(|p| Command::new(p).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()).filter(|o| o.status.success());
-    match v {
-        Some(o) => {
-            let what = format!("{} (Swift Build) in {}", String::from_utf8_lossy(&o.stdout).trim(), swiftbuild_dir().display());
+    match sweetpad().and_then(|p| crate::dev::stdout(Command::new(p).arg("--version"))) {
+        Some(v) => {
+            let what = format!("{} (Swift Build) in {}", v.trim(), swiftbuild_dir().display());
             let hard = crate::boot::proc::nofile_limits().map_or(u64::MAX, |(_, hard)| hard);
             match host_limits(crate::setup::apparmor_userns_restricted(), hard) {
                 None => Piece::new("swiftbuild", "Swift Build", "ok", what, ""),

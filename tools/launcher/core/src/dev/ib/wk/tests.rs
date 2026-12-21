@@ -3,10 +3,7 @@
 //! link's must be byte-identical. Two orders differ between Apple's own runs, so each golden says which it got: the
 //! size classes (`sizes`, the ibtoold session's; none = order::SIZES) and the controllers (its "controllers" keys)
 use super::*;
-
-fn fixtures() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/dev/fixtures/ibtool/wk")
-}
+use crate::dev::testutil::fixtures;
 
 fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
     let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())).collect();
@@ -54,7 +51,7 @@ fn golden_watchkit_storyboards() {
     let tmp = std::env::temp_dir().join(format!("wk-golden-{}", std::process::id()));
     let mut bad = vec![];
     let mut n = 0;
-    let mut docs: Vec<_> = std::fs::read_dir(fixtures()).unwrap().flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect();
+    let mut docs: Vec<_> = std::fs::read_dir(fixtures("ibtool/wk")).unwrap().flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect();
     docs.sort();
     for d in docs {
         let name = d.file_name().unwrap().to_string_lossy().into_owned();

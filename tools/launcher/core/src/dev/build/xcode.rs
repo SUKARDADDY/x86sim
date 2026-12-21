@@ -98,8 +98,7 @@ fn build_args(flag: &str, path: &Path, scheme: &str, dest: &str, derived: &Path,
 fn designed_for_ipad(d: &Path, flag: &str, path: &Path, scheme: &str) -> bool {
     let mut c = tool("xcodebuild");
     c.arg(flag).arg(path).args(["-scheme", scheme, "-destination", "generic/platform=iOS Simulator", "-showBuildSettings", "-json"]).current_dir(d);
-    let Ok(o) = c.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() else { return false };
-    let rows: Vec<serde_json::Value> = serde_json::from_slice(&o.stdout).unwrap_or_default();
+    let rows: Vec<serde_json::Value> = crate::dev::stdout(&mut c).and_then(|o| serde_json::from_str(&o).ok()).unwrap_or_default();
     let app = rows.iter().map(|r| &r["buildSettings"]).find(|b| b["WRAPPER_EXTENSION"] == "app");
     app.is_some_and(|b| {
         let p: Vec<&str> = b["SUPPORTED_PLATFORMS"].as_str().unwrap_or("").split_whitespace().collect();

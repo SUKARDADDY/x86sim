@@ -102,7 +102,7 @@ pub fn catalog_names(catalog: &str) -> Vec<(String, bool)> {
     fn walk(dir: &str, prefix: &str, out: &mut Vec<(String, bool)>) {
         for child in listdir(dir) {
             let p = format!("{dir}/{child}");
-            let (base, ext) = crate::dev::xcbuild::path::splitext(&child);
+            let (base, ext) = crate::dev::pypath::splitext(&child);
             match ext {
                 ".colorset" => out.push((format!("{prefix}{base}"), true)),
                 ".imageset" => out.push((format!("{prefix}{base}"), false)),

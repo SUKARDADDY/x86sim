@@ -26,8 +26,8 @@ mod plan;
 
 use super::pbxproj::{self, Pbxproj};
 use super::py::{repr_list, repr_opt, repr_str};
-pub(crate) use super::xcbuild::path::relpath;
-use super::xcbuild::path::{abspath, basename, dirname, join, normpath, quote};
+pub(crate) use super::pypath::relpath;
+use super::pypath::{abspath, basename, dirname, join, normpath, quote};
 use crate::exit::fail;
 use anyhow::{Context, Result};
 use indexmap::IndexMap;
@@ -919,8 +919,7 @@ impl Generator {
             self.say(Line::Err(format!("adapter is outside {}; no .bsp written there", self.proj_dir)));
         } else if !exists(&p) {
             mkdirs(dirname(&p))?;
-            let mut r = String::new();
-            super::xcbuild::py_json(&serde_json::Value::String(rel), None, 0, &mut r);
+            let r = super::py::json(&rel, None);
             let t = format!("{{\n    \"name\": \"xtool\",\n    \"version\": \"1.0\",\n    \"bspVersion\": \"2.2.0\",\n    \"languages\": [\n        \"c\",\n        \"cpp\",\n        \"objective-c\",\n        \"objective-cpp\",\n        \"swift\"\n    ],\n    \"argv\": [\n        \"/usr/bin/env\",\n        \"xtool\",\n        \"dev\",\n        \"build-server\",\n        \"--package-path\",\n        {r}\n    ]\n}}\n");
             std::fs::write(&p, t).with_context(|| p.clone())?;
         }

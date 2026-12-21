@@ -31,7 +31,7 @@ pub fn compat(root: &Path, say: &mut dyn FnMut(&str)) -> Result<()> {
     let dir = compat_dir();
     std::fs::create_dir_all(&dir)?;
     say(&format!("== curses compat aliases in {}", dir.display()));
-    let cache = Command::new("ldconfig").arg("-p").stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let cache = crate::dev::stdout(Command::new("ldconfig").arg("-p")).unwrap_or_default();
     let known = |n: &str| cache.lines().any(|l| l.split_whitespace().next() == Some(n));
     for stem in ["ncurses", "form", "panel", "menu", "tinfo"] {
         let narrow = format!("lib{stem}.so.6");

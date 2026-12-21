@@ -15,7 +15,7 @@
 //! - Directories (diagnostics, coverage archives) are JSON listings [{"name", "type": 1 file | 2 dir}], their objects
 //!   referenced in the same order.
 use super::model::Summary;
-use super::py_float;
+use crate::dev::py::repr_f64;
 use anyhow::{Context, Result};
 use base64::Engine;
 use blake2::Digest;
@@ -148,7 +148,7 @@ pub fn vi(n: i64) -> Val {
 }
 
 pub fn vd(x: f64) -> Val {
-    Val::Leaf("Double", py_float(x))
+    Val::Leaf("Double", repr_f64(x))
 }
 
 pub fn vb(x: bool) -> Val {

@@ -28,7 +28,7 @@ mod package;
 pub mod sweetpad;
 pub mod xctestrun;
 
-use crate::dev::xcbuild::path::{normpath, relpath};
+use crate::dev::pypath::{normpath, relpath};
 use crate::exit::fail;
 use anyhow::Result;
 use args::{invocation, sim_platform, Args, Kind};
@@ -72,40 +72,6 @@ pub fn die<T>(msg: &str, code: i32) -> Result<T> {
 
 /// Python's str() of a JSON value (settings, scheme names)
 pub use crate::xctest::py_str;
-
-/// JSON as Python's json.dumps(v, indent=N) writes it (non-ASCII escaped, ", " / ": ")
-pub fn py_json<T: serde::Serialize>(v: &T, indent: usize) -> String {
-    struct Ascii<'a>(serde_json::ser::PrettyFormatter<'a>);
-    macro_rules! fwd {
-        ($($f:ident($($a:ident: $t:ty),*);)*) => {$(
-            fn $f<W: ?Sized + std::io::Write>(&mut self, w: &mut W $(, $a: $t)*) -> std::io::Result<()> { self.0.$f(w $(, $a)*) }
-        )*};
-    }
-    impl serde_json::ser::Formatter for Ascii<'_> {
-        fwd! {
-            begin_array(); end_array(); begin_array_value(first: bool); end_array_value();
-            begin_object(); end_object(); begin_object_key(first: bool); begin_object_value(); end_object_value();
-        }
-        fn write_string_fragment<W: ?Sized + std::io::Write>(&mut self, w: &mut W, s: &str) -> std::io::Result<()> {
-            for c in s.chars() {
-                if (c as u32) < 0x7f {
-                    write!(w, "{c}")?;
-                } else {
-                    let mut b = [0u16; 2];
-                    for u in c.encode_utf16(&mut b) {
-                        write!(w, "\\u{u:04x}")?;
-                    }
-                }
-            }
-            Ok(())
-        }
-    }
-    let ind = " ".repeat(indent);
-    let mut buf = vec![];
-    let mut ser = serde_json::Serializer::with_formatter(&mut buf, Ascii(serde_json::ser::PrettyFormatter::with_indent(ind.as_bytes())));
-    let _ = v.serialize(&mut ser);
-    String::from_utf8(buf).unwrap_or_default()
-}
 
 /// The last sweetpad build: its wall-clock start and end, sweetpad's diagnostic events, Swift Build's events file,
 /// the commands that failed
@@ -191,7 +157,7 @@ fn main(argv: Vec<String>) -> Result<i32> {
     }
     let a = args::parse(&argv)?;
     if a.flag("-version") {
-        let (v, b) = archive::xcode_version();
+        let (v, b) = crate::dev::ship::stamp::xcode_or_default();
         out(&format!("Xcode {v}\nBuild version {b}"));
         return Ok(0);
     }
@@ -829,11 +795,6 @@ fn target_sources(a: &Args, products_root: &Path) -> std::collections::HashMap<S
 mod tests {
     use super::*;
 
-    #[test]
-    fn python_json() {
-        let v = serde_json::json!({"a": ["é", {}], "b": []});
-        assert_eq!(py_json(&v, 2), "{\n  \"a\": [\n    \"\\u00e9\",\n    {}\n  ],\n  \"b\": []\n}");
-    }
 
     #[test]
     fn repetition() {

@@ -4,11 +4,8 @@
 //! Swift does not read).
 use super::assets::{asset_symbol_name, swift_member, symbol_extensions};
 use super::*;
+use crate::dev::testutil::fixtures;
 use std::collections::BTreeMap;
-
-fn fixtures() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/dev/fixtures/convert")
-}
 
 /// path -> file text or "-> link"
 fn tree(d: &Path, out: &mut BTreeMap<String, String>, rel: &str) {
@@ -29,7 +26,7 @@ fn golden(name: &str, gname: &str, proj: &str, args: &[&str]) {
     let root = std::env::temp_dir().join(format!("x86sim-convert-test-{gname}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    assert!(std::process::Command::new("cp").arg("-a").arg(fixtures().join(name)).arg(root.join("proj")).status().unwrap().success());
+    assert!(std::process::Command::new("cp").arg("-a").arg(fixtures("convert").join(name)).arg(root.join("proj")).status().unwrap().success());
     let r = root.to_string_lossy().to_string();
     let mut argv = vec![format!("{r}/proj/{proj}")];
     argv.extend(args.iter().map(|a| a.replace("@ROOT@", &r)));
@@ -45,7 +42,7 @@ fn golden(name: &str, gname: &str, proj: &str, args: &[&str]) {
     let text = |f: fn(&Line) -> Option<&String>| lines.iter().filter_map(f).map(|s| s.replace(&r, "@ROOT@") + "\n").collect::<String>();
     got.insert("stdout.txt".into(), text(|l| if let Line::Out(s) = l { Some(s) } else { None }));
     got.insert("stderr.txt".into(), text(|l| if let Line::Err(s) = l { Some(s) } else { None }) + &res.err().map(|e| format!("{e:#}\n")).unwrap_or_default());
-    let gdir = fixtures().join("golden").join(gname);
+    let gdir = fixtures("convert").join("golden").join(gname);
     if std::env::var_os("X86SIM_BLESS").is_some() {
         let _ = std::fs::remove_dir_all(&gdir);
         for (k, v) in &got {
@@ -69,7 +66,7 @@ fn fixture_app() {
     // the fork's golden-fixture.sh: classic Sources phase under iOS/, a synced group, $(...) in INFOPLIST_FILE,
     // a local package; --configuration Debug; an unknown configuration refused
     golden("fixture", "fixture", "FixtureApp.xcodeproj", &["--out", "@ROOT@/gen"]);
-    let (_, r) = main(&[format!("{}/fixture/FixtureApp.xcodeproj", fixtures().display()), "--configuration".into(), "Staging".into(), "--out".into(), "/nonexistent/x".into()]);
+    let (_, r) = main(&[format!("{}/fixture/FixtureApp.xcodeproj", fixtures("convert").display()), "--configuration".into(), "Staging".into(), "--out".into(), "/nonexistent/x".into()]);
     assert_eq!(r.unwrap_err().to_string(), "error: target 'FixtureApp' has no configuration 'Staging' (have: Debug, Release)");
 }
 
@@ -151,7 +148,7 @@ fn symbol_names() {
 #[test]
 fn requirements() {
     // a revision pin uses the project's commit; a branch pin names the Package.resolved commit it does not follow
-    let g = Generator::new(&format!("{}/coll/CollApp.xcodeproj", fixtures().display()), None, None, None, "Release").unwrap();
+    let g = Generator::new(&format!("{}/coll/CollApp.xcodeproj", fixtures("convert").display()), None, None, None, "Release").unwrap();
     let r = |kind: &str, extra: &[(&str, &str)]| {
         let mut req = Dictionary::new();
         req.insert("kind".into(), Value::String(kind.into()));

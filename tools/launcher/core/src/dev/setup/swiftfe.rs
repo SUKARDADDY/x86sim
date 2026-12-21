@@ -7,7 +7,7 @@
 use super::{dev_home, pins, Say};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 fn pin() -> &'static pins::Pin {
     pins::get("swift_frontend")
@@ -25,8 +25,7 @@ pub fn view() -> PathBuf {
 
 /// The release a swift-frontend --version names (swift-6.4.4-RELEASE)
 fn release_of(frontend: &Path) -> Option<String> {
-    let o = Command::new(frontend).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).envs(super::env()).output().ok()?;
-    let s = String::from_utf8_lossy(&o.stdout);
+    let s = crate::dev::output(frontend, &["--version"])?;
     let i = s.find("(swift-")?;
     Some(s[i + 1..].split(')').next()?.to_string())
 }

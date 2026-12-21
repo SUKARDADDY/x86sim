@@ -1,5 +1,5 @@
 //! A workspace's projects and their targets, read from project.pbxproj (dev/pbxproj.rs)
-use super::path;
+use crate::dev::pypath as path;
 use super::settings::Settings;
 use crate::dev::pbxproj::{self, Pbxproj};
 use anyhow::{Context, Result};

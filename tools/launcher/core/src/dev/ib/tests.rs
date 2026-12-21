@@ -2,26 +2,8 @@
 //! storyboardc trees must be byte-identical
 use super::nib::Archive;
 use super::*;
+use crate::dev::testutil::{fixtures, tree};
 use std::collections::BTreeMap;
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/dev/fixtures/ibtool")
-}
-
-fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut out = BTreeMap::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            if e.path().is_dir() {
-                stack.push(e.path());
-            } else {
-                out.insert(e.path().strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap());
-            }
-        }
-    }
-    out
-}
 
 fn ctx(module: Option<&str>) -> Ctx {
     Ctx { module: module.map(String::from), ..Default::default() }
@@ -29,7 +11,7 @@ fn ctx(module: Option<&str>) -> Ctx {
 
 #[test]
 fn golden_nibs_round_trip_and_key_order() {
-    let golden = tree(&fixtures().join("golden"));
+    let golden = tree(&fixtures("ibtool").join("golden"));
     let nibs: Vec<_> = golden.iter().filter(|(k, _)| k.ends_with(".nib")).collect();
     assert_eq!(nibs.len(), 77);
     for (name, raw) in nibs {
@@ -49,7 +31,7 @@ fn cf_string_hash() {
 
 #[test]
 fn golden_xibs() {
-    let (src, golden) = (fixtures().join("src"), fixtures().join("golden"));
+    let (src, golden) = (fixtures("ibtool").join("src"), fixtures("ibtool").join("golden"));
     // the NetNewsWire goldens were compiled with --module NetNewsWire, as Xcode does; Module/Name with --module Module
     for (name, path, module) in [
         ("TinyView", "TinyView.xib", None),
@@ -66,7 +48,7 @@ fn golden_xibs() {
 /// Apple's ibtool 27.0 on macOS xibs (golden-mac, compiled without --module): the .lproj ones localized
 #[test]
 fn golden_mac_xibs() {
-    let (src, golden) = (fixtures().join("src-mac"), fixtures().join("golden-mac"));
+    let (src, golden) = (fixtures("ibtool").join("src-mac"), fixtures("ibtool").join("golden-mac"));
     let mut n = 0;
     for dir in [src.clone(), src.join("Base.lproj")] {
         for e in std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "xib")) {
@@ -81,7 +63,7 @@ fn golden_mac_xibs() {
 
 #[test]
 fn golden_storyboards() {
-    let (src, golden) = (fixtures().join("src"), fixtures().join("golden"));
+    let (src, golden) = (fixtures("ibtool").join("src"), fixtures("ibtool").join("golden"));
     let tmp = std::env::temp_dir().join(format!("x86sim-ibtool-test-{}", std::process::id()));
     let golden_tree = tree(&golden);
     for (src_rel, golden_rel) in [
@@ -123,7 +105,7 @@ fn golden_storyboards() {
     let c = Ctx { min_deploy: Some((16, 6)), ..Default::default() };
     let sbc = compile_storyboard(&c, src.join("Runner/Base.lproj/LaunchScreen.storyboard").to_str().unwrap(), tmp.to_str().unwrap()).unwrap();
     let nib = "01J-lp-oVM-view-Ze5-6b-2t3.nib";
-    assert_eq!(std::fs::read(Path::new(&sbc).join(nib)).unwrap(), std::fs::read(fixtures().join("golden-pre17/Runner/Base.lproj/LaunchScreen.storyboardc").join(nib)).unwrap());
+    assert_eq!(std::fs::read(Path::new(&sbc).join(nib)).unwrap(), std::fs::read(fixtures("ibtool").join("golden-pre17/Runner/Base.lproj/LaunchScreen.storyboardc").join(nib)).unwrap());
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -212,7 +194,7 @@ fn signatures(raw: &[u8]) -> BTreeMap<String, i64> {
 /// lists' duplicates and set order.
 #[test]
 fn gen_probes() {
-    let base = fixtures().join("gen");
+    let base = fixtures("ibtool").join("gen");
     let (src, golden) = (base.join("src"), base.join("golden"));
     let tmp = std::env::temp_dir().join(format!("x86sim-ibtool-gen-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -258,7 +240,7 @@ fn gen_probes() {
 /// (in a table cell with a priority constraint and data source / delegate outlets, and a top-level one)
 #[test]
 fn gen_pickers() {
-    let base = fixtures().join("gen");
+    let base = fixtures("ibtool").join("gen");
     let c = Ctx { module: Some("Probe".into()), min_deploy: Some((16, 0)), ..Default::default() };
     for name in ["Pickers", "Wheels"] {
         let ours = compile_xib(&c, base.join(format!("src/{name}.xib")).to_str().unwrap()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
@@ -294,7 +276,7 @@ fn gen_pickers() {
 /// Info.plists too.
 #[test]
 fn gen_storyboards_byte_identical() {
-    let base = fixtures().join("gen");
+    let base = fixtures("ibtool").join("gen");
     let tmp = std::env::temp_dir().join(format!("x86sim-ibtool-gen-sb-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let c = Ctx { module: Some("Probe".into()), min_deploy: Some((16, 0)), ..Default::default() };
@@ -317,7 +299,7 @@ fn gen_storyboards_byte_identical() {
 /// what it names.
 #[test]
 fn gen_storyboard_references() {
-    let base = fixtures().join("gen");
+    let base = fixtures("ibtool").join("gen");
     let tmp = std::env::temp_dir().join(format!("x86sim-ibtool-refs-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let c = Ctx { module: Some("Probe".into()), min_deploy: Some((16, 0)), ..Default::default() };

@@ -3,14 +3,14 @@
 use super::super::status::Piece;
 use super::super::which;
 use anyhow::Result;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 const TARGETS: &[&str] = &["aarch64-apple-ios-sim", "aarch64-apple-ios"];
 
 fn installed() -> Vec<String> {
     which("rustup")
-        .and_then(|r| Command::new(r).args(["target", "list", "--installed"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok())
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).collect())
+        .and_then(|r| crate::dev::stdout(Command::new(r).args(["target", "list", "--installed"])))
+        .map(|o| o.lines().map(|l| l.trim().to_string()).collect())
         .unwrap_or_default()
 }
 

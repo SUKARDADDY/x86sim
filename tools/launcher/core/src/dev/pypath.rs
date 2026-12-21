@@ -1,6 +1,7 @@
-//! Paths as strings, joined and normalized as Xcode's settings expect (POSIX rules: `join(a, "/abs")` is "/abs",
-//! `join(a, "")` ends in "/", normpath keeps "//" at the start), and shell words split and quoted as a POSIX shell
-//! reads them. The build's paths end up in the ninja file and the step files, so they are made one way only.
+//! Paths as strings, as Python's os.path (posixpath) joins and normalizes them and as Xcode's settings expect them
+//! (POSIX rules: `join(a, "/abs")` is "/abs", `join(a, "")` ends in "/", normpath keeps "//" at the start), and shell
+//! words split and quoted as a POSIX shell reads them. xcbuild's paths end up in the ninja file and the step files,
+//! and convert, coremlc, flutter, tuist and the rest write what the Python originals did, so they are made one way only.
 
 pub fn join(a: &str, b: &str) -> String {
     if b.starts_with('/') || a.is_empty() {

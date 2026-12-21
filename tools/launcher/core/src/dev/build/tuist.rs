@@ -12,7 +12,7 @@
 //! libraries and SDKs, explicit and automatic schemes, ProjectDescriptionHelpers. Not covered: plugins, several projects
 //! in one workspace, Tuist's server features, resource synthesizers.
 use super::{lookup, Say};
-use crate::dev::xcbuild::path::{abspath, basename, dirname, join, normpath, relpath};
+use crate::dev::pypath::{abspath, basename, dirname, join, normpath, relpath};
 use crate::dev::xcodebuild::xctestrun::truthy;
 use crate::exit::Exit;
 use anyhow::{bail, Context, Result};

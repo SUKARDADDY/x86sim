@@ -436,7 +436,7 @@ fn sdk_simulators() -> Result<i32> {
     struct List {
         devices: IndexMap<String, Vec<SdkSimulator>>,
     }
-    println!("{}", super::xcodebuild::py_json(&List { devices }, 2));
+    println!("{}", crate::dev::py::json(&List { devices }, Some(2)));
     Ok(0)
 }
 
@@ -691,7 +691,7 @@ fn simctl(args: &[String]) -> Result<i32> {
         if matches!(what, "" | "runtimes") {
             out.runtimes = Some(runtimes.iter().map(|(o, v)| SimRuntime { name: format!("{o} {v}"), version: v.clone(), is_available: true, identifier: runtime_id(o, v) }).collect());
         }
-        println!("{}", super::xcodebuild::py_json(&out, 2));
+        println!("{}", crate::dev::py::json(&out, Some(2)));
         return Ok(0);
     }
     if matches!(what, "" | "devices") {

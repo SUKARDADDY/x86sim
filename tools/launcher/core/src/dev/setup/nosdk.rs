@@ -1006,13 +1006,7 @@ fn remove_block(text: &str, start: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn tmp(n: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("x86sim-nosdk-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
+    use crate::dev::testutil::tmp;
 
     #[test]
     fn blocks() {

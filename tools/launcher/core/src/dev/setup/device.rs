@@ -15,7 +15,7 @@ fn bin(name: &str) -> PathBuf {
 /// A pinned release binary into ~/.local/bin unless `check` (its version command) already names the pinned version
 fn release(name: &str, check: &str, member: &str, say: Say) -> Result<()> {
     let p = pins::get(name);
-    let has = Command::new(bin(name)).arg(check).stdin(Stdio::null()).stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).contains(&p.version)).unwrap_or(false);
+    let has = crate::dev::stdout(Command::new(bin(name)).arg(check)).is_some_and(|o| o.contains(&p.version));
     if !has {
         let tmp = tempdir(&std::env::temp_dir(), &format!("x86sim-{name}"))?;
         download(p, &tmp.0.join("a.tar.gz"), say)?;
