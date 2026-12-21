@@ -41,6 +41,10 @@ AssetKit             MIT                                       https://github.co
 (x86sim dev's actool:                                          (tools/dev/actool/Package.swift: the commit; Darling's
 built on the user's                                            own AssetKit build, DARLING_ASSETKIT, is off)
 machine, not bundled)
+openusd (adapted:    MIT                                       https://github.com/mxpv/openusd (0.9.0)
+the USD crate-file                                             (the license text is in the file's header)
+decoding in core
+devicemodel/usd.rs)
 Rust crates          MIT / Apache-2.0 and others: see each     tools/launcher/Cargo.lock, linux/mtlvk/Cargo.lock
                      crate (crates.io)
 

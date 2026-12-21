@@ -47,9 +47,10 @@ sha2 = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 base64 = "0.23"
 flate2 = "1"
-# Xcode's 3D device models (devicemodel.rs): Apple's .usdz read from the user's own Xcode.xip (never shipped); a pure Rust
-# USD reader and the package's zip (the web page decodes the textures itself)
-openusd = "0.9"
+# Xcode's 3D device models (devicemodel.rs): Apple's .usdz read from the user's own Xcode.xip (never shipped) by
+# devicemodel/usd.rs; LZ4 (block decoding only) for its crate layers, and the package's zip (the web page decodes the
+# textures itself)
+lz4_flex = { version = "0.14", default-features = false, features = ["safe-decode"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # Unicode normalization: names in the Files app's storage matched in any form (documents.rs), labels compared
 # composed (ax.rs: Foundation hands file names out decomposed)

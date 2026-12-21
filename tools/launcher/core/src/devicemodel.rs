@@ -4,16 +4,18 @@
 //! 3D phone (gui duo3d) and the web page's (share/web/duo3d.js, served by `x86sim serve`) draw them when they are
 //! there; without them both show the phone flat.
 //!
-//! The model is read with a pure Rust USD reader (openusd) and turned into one skinned mesh in the 3D phone's space
+//! The model is read with x86Sim's own USD reader (`usd`: only what these models use) and turned into one skinned mesh in the 3D phone's space
 //! (`Model`): inner-screen pixels, x from the hinge (the left half at x < 0), y up, the inner screen at z = 0 facing +z.
 //! Its materials are UsdPreviewSurface's inputs (colours, factors, textures and the uv set each reads), its skeleton a
 //! chain of links along the hinge. The animation has three clips of 1.5 degrees a frame from flat (bend 0) to closed
 //! (bend 180): frames 0..120 the right half folds (the left one holds still, as the 3D phone draws it), 130..250 the
 //! left one, 260..380 both; the hub page (web/js/duo3d.js) blends the first clip's frames for a hinge angle. Apple's
 //! model puts the outer screen on the left half's back and the cameras on the right half's.
+mod usd;
+
 use anyhow::{Context, Result};
-use openusd::{sdf, usd, vt};
 use std::collections::HashMap;
+use usd::Value;
 use std::path::{Path, PathBuf};
 
 /// The iPhone Duo's model file name in `dir()`
@@ -283,95 +285,85 @@ fn trs(t: [f64; 3], q: [f64; 4], s: [f64; 3]) -> M4 {
     m
 }
 
-// ---- reading values
-fn val(p: &usd::Prim, name: &str) -> Option<vt::Value> {
-    p.attribute(name).get::<vt::Value>().ok().flatten()
-}
-fn val_at(p: &usd::Prim, name: &str, t: f64) -> Option<vt::Value> {
-    p.attribute(name).get_at::<vt::Value>(usd::TimeCode::new(t)).ok().flatten()
-}
-fn f3s(v: Option<vt::Value>) -> Vec<[f64; 3]> {
+// ---- reading values (`usd` widens numbers to f64 exactly; these narrow them as the model keeps them)
+fn f3s(v: Option<Value>) -> Vec<[f64; 3]> {
     match v {
-        Some(vt::Value::Vec3fVec(a)) => a.iter().map(|q| [q.x as f64, q.y as f64, q.z as f64]).collect(),
-        Some(vt::Value::Vec3dVec(a)) => a.iter().map(|q| [q.x, q.y, q.z]).collect(),
-        Some(vt::Value::Vec3hVec(a)) => a.iter().map(|q| [q.x.to_f64(), q.y.to_f64(), q.z.to_f64()]).collect(),
+        Some(Value::Vecs(3, a)) => a.chunks_exact(3).map(|q| [q[0], q[1], q[2]]).collect(),
         _ => vec![],
     }
 }
-fn f2s(v: Option<vt::Value>) -> Vec<[f32; 2]> {
+fn f2s(v: Option<Value>) -> Vec<[f32; 2]> {
     match v {
-        Some(vt::Value::Vec2fVec(a)) => a.iter().map(|q| [q.x, q.y]).collect(),
-        Some(vt::Value::Vec2dVec(a)) => a.iter().map(|q| [q.x as f32, q.y as f32]).collect(),
+        Some(Value::Vecs(2, a)) => a.chunks_exact(2).map(|q| [q[0] as f32, q[1] as f32]).collect(),
         _ => vec![],
     }
 }
-fn ints(v: Option<vt::Value>) -> Vec<i32> {
+fn ints(v: Option<Value>) -> Vec<i32> {
     match v {
-        Some(vt::Value::IntVec(a)) => a,
+        Some(Value::Ints(a)) => a,
         _ => vec![],
     }
 }
-fn floats(v: Option<vt::Value>) -> Vec<f32> {
+fn floats(v: Option<Value>) -> Vec<f32> {
     match v {
-        Some(vt::Value::FloatVec(a)) => a,
-        Some(vt::Value::DoubleVec(a)) => a.iter().map(|x| *x as f32).collect(),
+        Some(Value::Nums(a)) => a.iter().map(|x| *x as f32).collect(),
         _ => vec![],
     }
 }
-fn toks(v: Option<vt::Value>) -> Vec<String> {
+fn toks(v: Option<Value>) -> Vec<String> {
     match v {
-        Some(vt::Value::TokenVec(a)) => a.iter().map(|t| t.as_str().to_string()).collect(),
-        Some(vt::Value::StringVec(a)) => a,
+        Some(Value::Texts(a)) => a,
         _ => vec![],
     }
 }
-fn mats(v: Option<vt::Value>) -> Vec<M4> {
+fn mats(v: Option<Value>) -> Vec<M4> {
     match v {
-        Some(vt::Value::Matrix4dVec(a)) => a.iter().map(|m| m.0).collect(),
+        Some(Value::Matrices(a)) => a,
         _ => vec![],
     }
 }
-fn mat4(v: Option<vt::Value>) -> Option<M4> {
+fn mat4(v: Option<Value>) -> Option<M4> {
     match v {
-        Some(vt::Value::Matrix4d(m)) => Some(m.0),
+        Some(Value::Matrix(m)) => Some(m),
         _ => None,
     }
 }
-fn quats(v: Option<vt::Value>) -> Vec<[f64; 4]> {
+fn quats(v: Option<Value>) -> Vec<[f64; 4]> {
     match v {
-        Some(vt::Value::QuatfVec(a)) => a.iter().map(|q| [q.w as f64, q.x as f64, q.y as f64, q.z as f64]).collect(),
-        Some(vt::Value::QuathVec(a)) => a.iter().map(|q| [q.w.to_f64(), q.x.to_f64(), q.y.to_f64(), q.z.to_f64()]).collect(),
-        Some(vt::Value::QuatdVec(a)) => a.iter().map(|q| [q.w, q.x, q.y, q.z]).collect(),
+        Some(Value::Quats(a)) => a,
         _ => vec![],
     }
 }
-fn scalar(v: &vt::Value) -> Option<f32> {
+fn scalar(v: &Value) -> Option<f32> {
     match v {
-        vt::Value::Float(x) => Some(*x),
-        vt::Value::Double(x) => Some(*x as f32),
-        vt::Value::Int(x) => Some(*x as f32),
+        Value::Num(x) => Some(*x as f32),
+        Value::Int(x) => Some(*x as f32),
         _ => None,
     }
 }
-fn vec3(v: &vt::Value) -> Option<[f32; 3]> {
+fn vec3(v: &Value) -> Option<[f32; 3]> {
     match v {
-        vt::Value::Vec3f(q) => Some([q.x, q.y, q.z]),
-        vt::Value::Vec3d(q) => Some([q.x as f32, q.y as f32, q.z as f32]),
+        Value::Vec(q) if q.len() == 3 => Some([q[0] as f32, q[1] as f32, q[2] as f32]),
         _ => None,
     }
 }
-fn vec4(v: Option<vt::Value>) -> Option<[f32; 4]> {
+fn vec4(v: Option<Value>) -> Option<[f32; 4]> {
     match v {
-        Some(vt::Value::Vec4f(q)) => Some([q.x, q.y, q.z, q.w]),
-        Some(vt::Value::Vec4d(q)) => Some([q.x as f32, q.y as f32, q.z as f32, q.w as f32]),
+        Some(Value::Vec(q)) if q.len() == 4 => Some([q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32]),
         _ => None,
     }
 }
 fn interp(p: &usd::Prim, name: &str) -> String {
-    p.attribute(name).metadata::<openusd::tf::Token>("interpolation").ok().flatten().map(|t| t.as_str().to_string()).unwrap_or_default()
+    match p.meta(name, "interpolation") {
+        Some(Value::Text(t)) => t,
+        _ => String::new(),
+    }
 }
 fn element_size(p: &usd::Prim, name: &str) -> usize {
-    p.attribute(name).metadata::<i32>("elementSize").ok().flatten().unwrap_or(1).max(1) as usize
+    match p.meta(name, "elementSize") {
+        Some(Value::Int(n)) => n.max(1) as usize,
+        _ => 1,
+    }
 }
 /// the last element of a joint path ("/a/b" -> "b"): joints are matched by their whole path
 fn joint_key(s: &str) -> String {
@@ -380,11 +372,11 @@ fn joint_key(s: &str) -> String {
 
 /// A primvar read per face corner: values and, per corner, the value's index
 fn primvar(p: &usd::Prim, name: &str, fvi: &[i32]) -> (Vec<[f32; 2]>, Vec<usize>) {
-    let vals = f2s(val(p, &format!("primvars:{name}")));
+    let vals = f2s(p.get(&format!("primvars:{name}")));
     if vals.is_empty() {
         return (vec![[0.0, 0.0]], vec![0; fvi.len()]);
     }
-    let idx = ints(val(p, &format!("primvars:{name}:indices")));
+    let idx = ints(p.get(&format!("primvars:{name}:indices")));
     let fv = interp(p, &format!("primvars:{name}")) != "vertex" && (vals.len() != fvi.iter().map(|&i| i as usize + 1).max().unwrap_or(0) || !idx.is_empty() || vals.len() == fvi.len());
     let per: Vec<usize> = if !idx.is_empty() {
         if idx.len() == fvi.len() {
@@ -402,9 +394,9 @@ fn primvar(p: &usd::Prim, name: &str, fvi: &[i32]) -> (Vec<[f32; 2]>, Vec<usize>
 }
 
 /// The texture a shader input is connected to (a UsdUVTexture), with its uv set and channel
-fn texture(stage: &usd::Stage, input: &usd::Attribute, images: &mut Vec<Image>, pkg: &mut Package) -> Option<Tex> {
-    let src = input.connections().ok()?.into_iter().next()?;
-    let (prim_path, prop) = src.split_property()?;
+fn texture(stage: &usd::Stage, shader: &usd::Prim, input: &str, images: &mut Vec<Image>, pkg: &mut usd::Package) -> Option<Tex> {
+    let src = shader.connections(input).into_iter().next()?;
+    let (prim_path, prop) = usd::split_property(&src)?;
     let channel = match prop.trim_start_matches("outputs:") {
         "r" => 0,
         "g" => 1,
@@ -412,15 +404,10 @@ fn texture(stage: &usd::Stage, input: &usd::Attribute, images: &mut Vec<Image>, 
         "a" => 3,
         _ => 4,
     };
-    let sh = stage.prim(prim_path).ok()?;
-    // the path inside the package: the resolved one's "pkg.usdz[inner/path]", else the authored one (relative to the
-    // layer that holds it, so matched by its end)
-    let (authored, resolved) = match val(&sh, "inputs:file") {
-        Some(vt::Value::AssetPath(a)) => (a.authored_path.clone(), a.resolved_path().map(str::to_string)),
-        _ => return None,
-    };
-    let inner = |s: &str| s.rsplit_once('[').map(|(_, r)| r.trim_end_matches(']').to_string());
-    let name = resolved.as_deref().and_then(inner).or_else(|| inner(&authored)).or_else(|| pkg.find(authored.trim_start_matches("./"))).unwrap_or(authored);
+    let sh = stage.prim(prim_path)?;
+    // the path inside the package: resolved against the layer that holds it, else the authored one matched by its end
+    let Some(Value::Asset(authored, resolved)) = sh.get("inputs:file") else { return None };
+    let name = resolved.or_else(|| pkg.find(authored.trim_start_matches("./"))).unwrap_or(authored);
     let image = match images.iter().position(|i| i.name == name) {
         Some(i) => i,
         None => {
@@ -431,46 +418,24 @@ fn texture(stage: &usd::Stage, input: &usd::Attribute, images: &mut Vec<Image>, 
     };
     // the uv set: the st input's primvar reader's varname
     let mut uv = 0;
-    if let Some(st) = sh.attribute("inputs:st").connections().ok().and_then(|c| c.into_iter().next()) {
-        if let Ok(reader) = stage.prim(st.prim_path()) {
-            let v = match val(&reader, "inputs:varname") {
-                Some(vt::Value::String(s)) => s,
-                Some(vt::Value::Token(t)) => t.as_str().to_string(),
-                _ => String::new(),
-            };
-            uv = u8::from(v == "st1");
+    if let Some(st) = sh.connections("inputs:st").into_iter().next() {
+        if let Some(reader) = usd::split_property(&st).and_then(|(p, _)| stage.prim(p)) {
+            uv = u8::from(matches!(reader.get("inputs:varname"), Some(Value::Text(v)) if v == "st1"));
         }
     }
-    Some(Tex { image, uv, channel, scale: vec4(val(&sh, "inputs:scale")).unwrap_or([1.0; 4]), bias: vec4(val(&sh, "inputs:bias")).unwrap_or([0.0; 4]) })
-}
-
-/// The .usdz's files (a zip, stored)
-struct Package(zip::ZipArchive<std::io::Cursor<Vec<u8>>>);
-impl Package {
-    /// the package's file whose path ends with `tail`
-    fn find(&mut self, tail: &str) -> Option<String> {
-        (0..self.0.len()).filter_map(|i| self.0.by_index(i).ok().and_then(|f| f.name().ok().map(|n| n.to_string()))).find(|n| n.ends_with(&format!("/{tail}")) || n == tail)
-    }
-    fn read(&mut self, name: &str) -> Option<Vec<u8>> {
-        use std::io::Read;
-        let mut f = self.0.by_name(name).ok()?;
-        let mut b = vec![];
-        f.read_to_end(&mut b).ok()?;
-        Some(b)
-    }
+    Some(Tex { image, uv, channel, scale: vec4(sh.get("inputs:scale")).unwrap_or([1.0; 4]), bias: vec4(sh.get("inputs:bias")).unwrap_or([0.0; 4]) })
 }
 
 /// A material prim's UsdPreviewSurface
-fn material(stage: &usd::Stage, path: &sdf::Path, images: &mut Vec<Image>, pkg: &mut Package) -> Mat {
+fn material(stage: &usd::Stage, path: &str, images: &mut Vec<Image>, pkg: &mut usd::Package) -> Mat {
     let mut m = Mat { base: [0.18; 3], metallic: 0.0, roughness: 0.5, opacity: 1.0, clearcoat_roughness: 0.01, ..Default::default() };
-    let Ok(prim) = stage.prim(path.clone()) else { return m };
-    let Ok(children) = prim.children() else { return m };
-    let Some(surf) = children.into_iter().find(|c| matches!(val(c, "info:id"), Some(vt::Value::Token(t)) if t.as_str() == "UsdPreviewSurface")) else { return m };
+    let Some(prim) = stage.prim(path) else { return m };
+    let Some(surf) = prim.children().find(|c| matches!(c.get("info:id"), Some(Value::Text(t)) if t == "UsdPreviewSurface")) else { return m };
     let mut emissive = false;
     for (name, slot) in [("diffuseColor", 0), ("metallic", 1), ("roughness", 2), ("occlusion", 3), ("normal", 4), ("opacity", 5), ("clearcoat", 6), ("clearcoatRoughness", 7), ("emissiveColor", 8)] {
-        let a = surf.attribute(format!("inputs:{name}"));
-        let tex = texture(stage, &a, images, pkg);
-        let v = a.get::<vt::Value>().ok().flatten();
+        let a = format!("inputs:{name}");
+        let tex = texture(stage, &surf, &a, images, pkg);
+        let v = surf.get(&a);
         match slot {
             0 => {
                 if let Some(c) = v.as_ref().and_then(vec3) {
@@ -509,35 +474,26 @@ fn material(stage: &usd::Stage, path: &sdf::Path, images: &mut Vec<Image>, pkg: 
 
 /// Reads a .usdz into a `Model`
 pub fn load(path: &Path) -> Result<Model> {
-    let bytes = std::fs::read(path)?;
-    let mut pkg = Package(zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("not a usdz (zip) package")?);
-    let stage = usd::Stage::open(path.to_string_lossy().as_ref()).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let mut paths = vec![];
-    stage.traverse(usd::PrimPredicate::ALL, |p| paths.push(p.clone())).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let kind = |p: &sdf::Path| stage.prim(p.clone()).ok().and_then(|q| q.type_name().ok().flatten()).map(|t| t.as_str().to_string()).unwrap_or_default();
+    let mut pkg = usd::Package::open(path)?;
+    let stage = usd::Stage::open(&mut pkg)?;
+    let prims: Vec<(usd::Prim, String)> = stage.prims().map(|p| (p, p.type_name())).collect();
+    let of_type = |t: &'static str| prims.iter().filter(move |(_, k)| k == t).map(|(p, _)| *p);
 
     // the skeleton and its animation
-    let skel_path = paths.iter().find(|p| kind(p) == "Skeleton").context("no Skeleton")?.clone();
-    let skel = stage.prim(skel_path.clone())?;
-    let joints: Vec<String> = toks(val(&skel, "joints")).iter().map(|j| joint_key(j)).collect();
+    let skel = of_type("Skeleton").next().context("no Skeleton")?;
+    let joints: Vec<String> = toks(skel.get("joints")).iter().map(|j| joint_key(j)).collect();
     // the shaders hold 32 joint matrices (WebGL 2 promises 256 vertex uniform vectors)
     anyhow::ensure!(!joints.is_empty() && joints.len() <= 32, "{} joints", joints.len());
-    let bind = mats(val(&skel, "bindTransforms"));
-    let rest = mats(val(&skel, "restTransforms"));
+    let bind = mats(skel.get("bindTransforms"));
+    let rest = mats(skel.get("restTransforms"));
     anyhow::ensure!(bind.len() == joints.len(), "bindTransforms");
     let parent: Vec<Option<usize>> = joints.iter().map(|j| j.rsplit_once('/').and_then(|(par, _)| joints.iter().position(|k| k == par))).collect();
-    let anim_path = paths.iter().find(|p| kind(p) == "SkelAnimation").context("no SkelAnimation")?.clone();
-    let anim = stage.prim(anim_path)?;
-    let anim_joints: Vec<Option<usize>> = toks(val(&anim, "joints")).iter().map(|j| joints.iter().position(|k| *k == joint_key(j))).collect();
+    let anim = of_type("SkelAnimation").next().context("no SkelAnimation")?;
+    let anim_joints: Vec<Option<usize>> = toks(anim.get("joints")).iter().map(|j| joints.iter().position(|k| *k == joint_key(j))).collect();
 
     // the 3D phone's space from the model's: the model has the thickness along +y (the inner screen's side), the height
     // along z (its top at -z) and the width along x; ours is (x, -z, y - screen) in pixels. Found from the inner screen.
-    let mut meshes = vec![];
-    for p in &paths {
-        if kind(p) == "Mesh" {
-            meshes.push(stage.prim(p.clone())?);
-        }
-    }
+    let meshes: Vec<usd::Prim> = of_type("Mesh").collect();
     // materials, in order of first use
     let mut mat_list: Vec<Mat> = vec![];
     let mut mat_of: HashMap<String, usize> = HashMap::new();
@@ -554,14 +510,14 @@ pub fn load(path: &Path) -> Result<Model> {
     }
     let mut raws = vec![];
     for m in &meshes {
-        let points = f3s(val(m, "points"));
-        let fvc = ints(val(m, "faceVertexCounts"));
-        let fvi = ints(val(m, "faceVertexIndices"));
+        let points = f3s(m.get("points"));
+        let fvc = ints(m.get("faceVertexCounts"));
+        let fvi = ints(m.get("faceVertexIndices"));
         if points.is_empty() || fvi.is_empty() {
             continue;
         }
-        let mpath = m.relationship("material:binding").targets().ok().and_then(|t| t.into_iter().next());
-        let key = mpath.as_ref().map(|p| p.as_str().to_string()).unwrap_or_default();
+        let mpath = m.targets("material:binding").into_iter().next();
+        let key = mpath.clone().unwrap_or_default();
         let mat = match mat_of.get(&key) {
             Some(&i) => i,
             None => {
@@ -574,14 +530,14 @@ pub fn load(path: &Path) -> Result<Model> {
                 mat_list.len() - 1
             }
         };
-        let normals = f3s(val(m, "normals"));
+        let normals = f3s(m.get("normals"));
         let n_fv = normals.len() == fvi.len() && interp(m, "normals") != "vertex";
         let (st, st_i) = primvar(m, "st", &fvi);
         let (st1, st1_i) = primvar(m, "st1", &fvi);
         // the skin: per point, its joints in the skeleton's order and weights
-        let mj: Vec<Option<usize>> = toks(val(m, "skel:joints")).iter().map(|j| joints.iter().position(|k| *k == joint_key(j))).collect();
-        let ji = ints(val(m, "primvars:skel:jointIndices"));
-        let jw = floats(val(m, "primvars:skel:jointWeights"));
+        let mj: Vec<Option<usize>> = toks(m.get("skel:joints")).iter().map(|j| joints.iter().position(|k| *k == joint_key(j))).collect();
+        let ji = ints(m.get("primvars:skel:jointIndices"));
+        let jw = floats(m.get("primvars:skel:jointWeights"));
         let es = element_size(m, "primvars:skel:jointIndices");
         let constant = interp(m, "primvars:skel:jointIndices") == "constant";
         let mut infl = vec![];
@@ -623,7 +579,7 @@ pub fn load(path: &Path) -> Result<Model> {
             }
             at += c;
         }
-        let gbind = mat4(val(m, "primvars:skel:geomBindTransform")).unwrap_or(ID);
+        let gbind = mat4(m.get("primvars:skel:geomBindTransform")).unwrap_or(ID);
         raws.push(Raw { mat, corners, tris, points, st, st1, infl, gbind });
     }
     anyhow::ensure!(!raws.is_empty(), "no meshes");
@@ -734,9 +690,9 @@ pub fn load(path: &Path) -> Result<Model> {
     let mut frames = vec![];
     for f in 0..=CLIP_END {
         let t = f as f64;
-        let tr = f3s(val_at(&anim, "translations", t));
-        let ro = quats(val_at(&anim, "rotations", t));
-        let sc = f3s(val_at(&anim, "scales", t));
+        let tr = f3s(anim.get_at("translations", t));
+        let ro = quats(anim.get_at("rotations", t));
+        let sc = f3s(anim.get_at("scales", t));
         let mut local: Vec<M4> = rest.iter().copied().chain(std::iter::repeat(ID)).take(joints.len()).collect();
         for (ai, j) in anim_joints.iter().enumerate() {
             let Some(j) = *j else { continue };
