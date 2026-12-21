@@ -1,7 +1,7 @@
 //! x86sim mcp: test setup tools. sim_env (a device's test environment in one call: core simenv.rs, which runs the ui /
 //! locale / timezone / status_bar / location / privacy / keychain commands), screen_compare (core compare.rs),
 //! sim_saved (saved device states: core saved.rs).
-//! Kept apart from mcp.rs's own tools so the two merge easily; mcp.rs adds `tools()` to its list and asks `call()`.
+//! Kept apart from mcp.rs's own tools so the two merge easily; mcp_parts/mod.rs's FAMILIES lists them.
 use serde_json::{json, Value};
 use x86sim_core::{compare, instance, saved, simenv};
 
@@ -121,7 +121,7 @@ fn saved(a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> a
     })
 }
 
-/// Some(result) for the tools of this module, None for others
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
     match name {
         "sim_env" => Some(phone().and_then(|i| sim_env(&i, a))),

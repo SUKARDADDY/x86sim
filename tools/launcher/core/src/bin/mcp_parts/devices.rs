@@ -1,6 +1,6 @@
 //! x86sim mcp: devices and apps, round 2 (feat/agent-tools-2 D): sim_delete, app_state, sim_processes;
 //! app_terminate signal=kill. Kept apart from mcp.rs's own tools so
-//! the two merge easily; mcp.rs adds `tools()` to its list and asks `call()` first.
+//! the two merge easily; mcp_parts/mod.rs's FAMILIES lists them.
 use serde_json::{json, Value};
 use x86sim_core::{appstate, ax, devdelete, instance, procs};
 
@@ -25,15 +25,13 @@ pub fn tools(_phone: &Value) -> Vec<Value> {
     ]
 }
 
-fn is_ours(name: &str, a: &Value) -> bool {
-    matches!(name, "sim_delete" | "app_state" | "sim_processes") || (name == "app_terminate" && a["signal"].as_str() == Some("kill"))
+/// app_terminate signal=kill is this module's
+pub fn extends(name: &str, a: &Value) -> bool {
+    name == "app_terminate" && a["signal"].as_str() == Some("kill")
 }
 
-/// Some(json) for the tools of this module, None for others.
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
-    if !is_ours(name, a) {
-        return None;
-    }
     Some((|| -> anyhow::Result<Value> {
         match name {
             "sim_delete" => {

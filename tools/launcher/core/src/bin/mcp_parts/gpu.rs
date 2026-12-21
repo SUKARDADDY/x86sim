@@ -8,11 +8,8 @@ pub fn tools(phone: &Value) -> Vec<Value> {
            "inputSchema": {"type": "object", "properties": {"phone": phone, "gpu": {"type": "string", "description": "auto | cpu | a GPU's id, index or part of its name"}}}})]
 }
 
-/// Some(json) for sim_gpu, None for other tools
-pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
-    if name != "sim_gpu" {
-        return None;
-    }
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
+pub fn call(a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
     Some((|| -> anyhow::Result<Value> {
         let inst = phone()?;
         let mut changed = false;

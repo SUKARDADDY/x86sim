@@ -26,11 +26,8 @@ fn secs(a: &Value, k: &str, default: f64, max: f64) -> Duration {
     Duration::from_secs_f64(a[k].as_f64().unwrap_or(default).clamp(0.0, max))
 }
 
-/// Some(result) for the web_* tools, None for others.
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
-    if !name.starts_with("web_") {
-        return None;
-    }
     let target = a["target"].as_str();
     let limit = a["limit"].as_u64().unwrap_or(200).clamp(1, 5000) as usize;
     Some((|| {

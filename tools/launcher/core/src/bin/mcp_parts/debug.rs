@@ -35,11 +35,8 @@ fn run(inst: &instance::Instance, args: &[String]) -> anyhow::Result<Value> {
     }
 }
 
-/// Some(result) for the debug_* tools, None for other tools.
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
-    if !name.starts_with("debug_") {
-        return None;
-    }
     Some((|| {
         let inst = phone()?;
         let mut args: Vec<String> = Vec::new();
