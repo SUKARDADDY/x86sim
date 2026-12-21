@@ -51,15 +51,23 @@ extern "C" fn on_usr1(_: libc::c_int) {
 pub fn open_device() -> Result<(Device, gpus::Gpu), String> {
     use metal2vulkan_runtime::{DeviceOptions, Instance};
     gpus::prepare_loader(false);
-    let instance = Instance::new(&[]).map_err(|e| format!("Vulkan instance: {e}"))?;
-    let mut physical = instance.physical_devices().map_err(|e| format!("physical devices: {e}"))?;
+    let want = gpus::want();
+    // auto with no usable device (no driver at all, none that enumerates, or none above the floor): the CPU device
+    // (gpus::auto_on_cpu, which returns only when it cannot)
+    let none = |e: String| {
+        if want == "auto" {
+            gpus::auto_on_cpu();
+        }
+        e
+    };
+    let instance = Instance::new(&[]).map_err(|e| none(format!("Vulkan instance: {e}")))?;
+    let mut physical = instance.physical_devices().map_err(|e| none(format!("physical devices: {e}")))?;
     let mut all = gpus::describe(instance.raw().1, &physical);
     for g in all.iter().filter(|g| !g.usable) {
         eprintln!("mtlvk: a Vulkan device below the runtime's floor: {} ({}): it lacks {}", g.name, g.kind, g.missing.join("; "));
     }
-    let want = gpus::want();
     let Some((pick, note)) = gpus::pick(&all, &want) else {
-        return Err("no Vulkan device above metal2vulkan-runtime's floor".into());
+        return Err(none("no Vulkan device above metal2vulkan-runtime's floor".into()));
     };
     if let Some(n) = note {
         eprintln!("mtlvk: {n}");
