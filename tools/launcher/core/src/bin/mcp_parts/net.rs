@@ -36,11 +36,8 @@ pub fn tools(phone: &Value) -> Vec<Value> {
     ]
 }
 
-/// Some(result) for the net_* tools, None for other tools.
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<(String, Option<Value>)>> {
-    if !name.starts_with("net_") {
-        return None;
-    }
     Some((|| {
         let inst = phone()?;
         let app = a["app"].as_str().filter(|s| !s.is_empty());

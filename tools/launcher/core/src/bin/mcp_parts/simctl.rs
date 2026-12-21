@@ -1,6 +1,6 @@
 //! x86sim mcp: simctl-parity tools (deleting an OS version, ui / status bar / pasteboard / keychain / language / time
 //! zone / fidelity, erase / clone, app logs, video and audio recording). Kept apart from mcp.rs's own tools so the two
-//! merge easily; mcp.rs adds `tools()` to its list and asks `call()` first.
+//! merge easily; mcp_parts/mod.rs's FAMILIES lists them.
 //! The device settings, erase / clone and app logs are core devctl.rs; simctl's commands (screenshot, recordVideo,
 //! appinfo, install_app_data) core simctl.rs, getenv / logverbose / upgrade / diagnose core simdevice.rs and diagnose.rs,
 //! the audio recording core share/audio.rs (`x86sim audio record`): all called here directly.
@@ -86,7 +86,7 @@ fn s(a: &Value, k: &str) -> Option<String> {
     a[k].as_str().map(String::from).or_else(|| a[k].as_i64().map(|n| n.to_string()))
 }
 
-/// Some(result) for the tools of this module, None for others.
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
     let r = match name {
         "runtime_delete" => (|| {
@@ -165,8 +165,7 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
         _ => {
             let inst = match phone() {
                 Ok(i) => i,
-                Err(e) if is_ours(name) => return Some(Err(e)),
-                Err(_) => return None,
+                Err(e) => return Some(Err(e)),
             };
             let d = inst.dir.clone();
             let opt = |k: &str| s(a, k);
@@ -325,13 +324,6 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
         }
     };
     Some(r)
-}
-
-fn is_ours(name: &str) -> bool {
-    matches!(
-        name,
-        "sim_ui" | "sim_status_bar" | "sim_pasteboard" | "sim_erase" | "sim_clone" | "app_logs" | "sim_keychain_reset" | "sim_locale" | "sim_timezone" | "sim_fidelity" | "sim_record_video" | "sim_record_audio" | "sim_screenshot" | "sim_appinfo" | "sim_getenv" | "sim_install_app_data" | "sim_logverbose" | "sim_upgrade"
-    )
 }
 
 /// app_logs relaunch=true: what the app logged after its relaunch is cut to its last `n` lines, as the os_log tail is

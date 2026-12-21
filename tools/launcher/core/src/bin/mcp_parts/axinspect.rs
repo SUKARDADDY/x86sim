@@ -1,6 +1,6 @@
 //! x86sim mcp: the Accessibility Inspector's tools (ax_inspect, ax_audit, ax_action; x86sim_core::axinspect /
-//! axaudit). Kept apart from mcp.rs's own tools so the two merge easily; mcp.rs adds `tools()` to its list and asks
-//! `call()` first.
+//! axaudit). Kept apart from mcp.rs's own tools so the two merge easily; mcp_parts/mod.rs's FAMILIES lists
+//! them.
 use serde_json::{json, Value};
 use x86sim_core::{ax, axaudit, axinspect, instance};
 
@@ -18,15 +18,8 @@ pub fn tools(phone: &Value) -> Vec<Value> {
     ]
 }
 
-fn is_ours(name: &str) -> bool {
-    matches!(name, "ax_inspect" | "ax_audit" | "ax_action")
-}
-
-/// Some((text, structured)) for the tools of this module, None for others.
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<(String, Option<Value>)>> {
-    if !is_ours(name) {
-        return None;
-    }
     let inst = match phone() {
         Ok(i) => i,
         Err(e) => return Some(Err(e)),

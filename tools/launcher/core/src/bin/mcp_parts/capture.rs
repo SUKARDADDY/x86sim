@@ -15,11 +15,8 @@ pub fn tools(phone: &Value) -> Vec<Value> {
                "fps": {"type": "number", "description": "ring_start: frames kept a second (default 8)"}}}})]
 }
 
-/// Some(json) for sim_capture, None for other tools
-pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
-    if name != "sim_capture" {
-        return None;
-    }
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
+pub fn call(a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
     Some((|| -> anyhow::Result<Value> {
         let inst = phone()?;
         let s = |k: &str| a[k].as_str().filter(|v| !v.is_empty()).map(String::from);

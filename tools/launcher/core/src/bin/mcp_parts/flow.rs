@@ -104,11 +104,8 @@ fn flow_of(a: &Value) -> Result<(flow::Flow, Option<PathBuf>)> {
     }
 }
 
-/// Some(answer) for this module's tools, None for others
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> Result<instance::Instance>) -> Option<Result<Value>> {
-    if !matches!(name, "flow_run" | "flow_shrink" | "flow_record") {
-        return None;
-    }
     Some((|| -> Result<Value> {
         let inst = phone()?;
         match name {

@@ -34,11 +34,8 @@ pub fn tools(phone: &Value) -> Vec<Value> {
     ]
 }
 
-/// Some(result) for xctest_run, None for other tools.
-pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
-    if name != "xctest_run" {
-        return None;
-    }
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
+pub fn call(a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
     Some((|| {
         let inst = phone()?;
         // x86sim test's command line, run here (core xctest::run_json: its JSON answer, nothing printed)

@@ -12,11 +12,8 @@ pub fn tools(phone: &Value) -> Vec<Value> {
                "clear": {"type": "boolean", "description": "remove every setting"}}}})]
 }
 
-/// Some(json) for sim_translator, None for other tools
-pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
-    if name != "sim_translator" {
-        return None;
-    }
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
+pub fn call(a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
     Some((|| -> anyhow::Result<Value> {
         let inst = phone()?;
         let program = a["program"].as_str().filter(|p| !p.is_empty());
