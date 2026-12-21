@@ -318,9 +318,6 @@ fn sim_platform(mut b: Vec<u8>) -> Option<Vec<u8>> {
     done.then_some(b)
 }
 
-fn mtime(p: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
-}
 
 /// Copy + rename (running processes keep their mapping), with the source's mtime (the age check compares build times)
 fn install(bytes: &[u8], when: Option<std::time::SystemTime>, mode: Option<std::fs::Permissions>, dst: &Path) -> Result<()> {
@@ -361,7 +358,7 @@ pub fn heal(b: &Path, lower: &Path, prefix: &Path, force: bool) {
         warn!("prefix heal: {w}");
     }
     let (rpc, ds) = (b.join("../src/external/darlingserver/scripts/generate-rpc-wrappers.py"), b.join(PIECES[4].0));
-    if mtime(&rpc).zip(mtime(&ds)).is_some_and(|(r, d)| r > d) {
+    if crate::fsx::mtime(&rpc).zip(crate::fsx::mtime(&ds)).is_some_and(|(r, d)| r > d) {
         warn!("prefix heal: {} is older than its RPC table: rebuild it (ninja -C {} darlingserver)", ds.display(), b.display());
     }
     let mut kern_new = None;
@@ -377,7 +374,7 @@ pub fn heal(b: &Path, lower: &Path, prefix: &Path, force: bool) {
         }
         let host = dst.starts_with("..");
         if std::fs::read(&inst).ok().as_deref() != Some(&bytes[..]) {
-            let mut new = force || mtime(&inst).is_none_or(|i| mtime(&built).is_some_and(|m| m > i));
+            let mut new = force || crate::fsx::mtime(&inst).is_none_or(|i| crate::fsx::mtime(&built).is_some_and(|m| m > i));
             if host {
                 new = kern_new.unwrap_or(new);
             }
@@ -385,7 +382,7 @@ pub fn heal(b: &Path, lower: &Path, prefix: &Path, force: bool) {
                 kern_new = Some(new);
             }
             if new {
-                if let Err(e) = install(&bytes, mtime(&built), std::fs::metadata(&built).ok().map(|m| m.permissions()), &inst) {
+                if let Err(e) = install(&bytes, crate::fsx::mtime(&built), std::fs::metadata(&built).ok().map(|m| m.permissions()), &inst) {
                     warn!("prefix heal: {}: {e:#}", inst.display());
                 }
             } else {
@@ -398,7 +395,7 @@ pub fn heal(b: &Path, lower: &Path, prefix: &Path, force: bool) {
         }
         if let Ok(i) = std::fs::read(&inst) {
             if std::fs::read(&p).ok().as_deref() != Some(&i[..]) {
-                let _ = install(&i, mtime(&inst), std::fs::metadata(&inst).ok().map(|m| m.permissions()), &p);
+                let _ = install(&i, crate::fsx::mtime(&inst), std::fs::metadata(&inst).ok().map(|m| m.permissions()), &p);
             }
         }
     }

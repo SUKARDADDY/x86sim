@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 /// Streams one phone runs at once, each an ffmpeg: a guest cannot start any number of them
@@ -75,7 +75,7 @@ fn handle(srv: &Arc<Server>, s: UnixStream) -> Result<()> {
             let (w, h, fps) = (w.clamp(16, 4096) & !1, h.clamp(16, 4096) & !1, fps.clamp(1, 60));
             let Some(cfg) = load(&srv.dev) else { return reply(&s, "off") };
             let id = srv.next.fetch_add(1, Ordering::Relaxed);
-            let st = StreamStatus { id, width: w, height: h, format: fcc.to_string(), fps, facing: if *facing == "front" { "front" } else { "back" }.into(), frames: 0, source: cfg.describe(), started: crate::services::now() };
+            let st = StreamStatus { id, width: w, height: h, format: fcc.to_string(), fps, facing: if *facing == "front" { "front" } else { "back" }.into(), frames: 0, source: cfg.describe(), started: crate::now() };
             if srv.update(|x| x.streams.len() >= MAX_STREAMS || { x.streams.push(st); false }) {
                 return reply(&s, &format!("err at most {MAX_STREAMS} streams"));
             }
@@ -220,9 +220,6 @@ fn publish(sh: &Shared, frame: Vec<u8>) {
     sh.cv.notify_all();
 }
 
-fn mtime(p: &Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
-}
 
 /// The ffmpeg command for a source at this shape: scaled to fill a portrait frame of the scene, cropped, turned into
 /// the landscape sensor frame, then as the connection asks (rot degrees clockwise, mirrored)
@@ -274,7 +271,7 @@ fn produce(srv: &Server, sh: &Shared, shape: &Shape, id: u64) {
     let cfgp = config_path(&srv.dev);
     let size = shape.bytes();
     while !sh.stop.load(Ordering::Relaxed) {
-        let seen = mtime(&cfgp);
+        let seen = crate::fsx::mtime(&cfgp);
         let Some(cfg) = load(&srv.dev) else {
             // no source (camera off while streaming): a black frame until one is set
             srv.update(|st| {
@@ -283,7 +280,7 @@ fn produce(srv: &Server, sh: &Shared, shape: &Shape, id: u64) {
                 }
             });
             publish(sh, shape.black());
-            while !sh.stop.load(Ordering::Relaxed) && mtime(&cfgp) == seen {
+            while !sh.stop.load(Ordering::Relaxed) && crate::fsx::mtime(&cfgp) == seen {
                 std::thread::sleep(Duration::from_millis(250));
             }
             continue;
@@ -321,7 +318,7 @@ fn produce(srv: &Server, sh: &Shared, shape: &Shape, id: u64) {
             scope.spawn(|| {
                 while !ended.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(300));
-                    if mtime(&cfgp) != seen {
+                    if crate::fsx::mtime(&cfgp) != seen {
                         if let Some(c) = sh.child.lock().unwrap().as_mut() {
                             let _ = c.kill();
                         }
@@ -348,7 +345,7 @@ fn produce(srv: &Server, sh: &Shared, shape: &Shape, id: u64) {
         if sh.stop.load(Ordering::Relaxed) {
             break;
         }
-        if mtime(&cfgp) == seen {
+        if crate::fsx::mtime(&cfgp) == seen {
             // ffmpeg ended by itself: a bad file, a busy webcam
             let msg = format!("{}: ffmpeg ended after {n} frames ({:.1} s): {}", cfg.describe(), t0.elapsed().as_secs_f64(), tail.trim().lines().last().unwrap_or(""));
             warn!("{msg}");

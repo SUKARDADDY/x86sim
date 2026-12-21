@@ -120,10 +120,6 @@ pub(super) fn run(c: &mut Command) -> Result<()> {
 }
 
 /// A program on PATH
-pub(super) fn which(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file())
-}
-
 /// omarchy-apple-dev's cache dir (the DDI, the phones' Swift runtimes), kept so nothing is fetched again
 pub(super) fn cache() -> PathBuf {
     home().join(".cache/omarchy-apple-dev")
@@ -341,7 +337,7 @@ impl Dev {
     /// binary and its Frameworks' Mach-O files. Only a failed pull is an error; no report for this app is a note.
     fn symbolicate(&self, pkg: &str, dir: &str, host: &str, port: &str) -> Result<()> {
         let dir = if dir.is_empty() {
-            format!("./crash-{}", crate::xctest::strftime(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64(), "%Y%m%dT%H%M%SZ", true))
+            format!("./crash-{}", crate::xctest::strftime(crate::now(), "%Y%m%dT%H%M%SZ", true))
         } else {
             dir.to_string()
         };
@@ -398,7 +394,7 @@ fn environment() -> Option<PathBuf> {
     for (k, v) in super::env() {
         std::env::set_var(k, v);
     }
-    let toolchain = which("swift").and_then(|s| s.canonicalize().ok()).and_then(|s| s.parent().map(Path::to_path_buf))?;
+    let toolchain = crate::fsx::which("swift").and_then(|s| s.canonicalize().ok()).and_then(|s| s.parent().map(Path::to_path_buf))?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::set_var("PATH", std::env::join_paths(std::iter::once(toolchain.clone()).chain(std::env::split_paths(&path))).unwrap_or(path));
     Some(toolchain)
@@ -409,7 +405,7 @@ fn tool(at: PathBuf, name: &str) -> PathBuf {
     if std::fs::metadata(&at).is_ok_and(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0) {
         return at;
     }
-    which(name).unwrap_or(at)
+    crate::fsx::which(name).unwrap_or(at)
 }
 
 fn parse(args: &[String]) -> Result<Args> {

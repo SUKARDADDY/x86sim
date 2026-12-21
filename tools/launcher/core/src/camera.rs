@@ -163,7 +163,7 @@ pub fn status(inst: &Instance) -> Vec<String> {
         out.push("streaming: nothing (no capture session runs)".into());
     }
     for s in &st.streams {
-        let age = crate::services::now() - s.started;
+        let age = crate::now() - s.started;
         out.push(format!("streaming: {}x{} {} {} fps, {} camera, {} frames in {age:.0} s, from {}", s.width, s.height, s.format, s.fps, s.facing, s.frames, s.source));
     }
     if !st.codes.is_empty() {

@@ -182,17 +182,6 @@ fn rmtree(p: &Path) {
     let _ = std::fs::remove_dir_all(p);
 }
 
-/// `cp -a SRC DST` (shutil.copytree with links kept; DST/. merges into an existing folder)
-fn copy_tree(src: &Path, dst: &Path, merge: bool) -> Result<()> {
-    let s = if merge { src.join(".") } else { src.to_path_buf() };
-    if merge {
-        std::fs::create_dir_all(dst)?;
-    }
-    let ok = Command::new("cp").arg("-a").arg(&s).arg(dst).status()?.success();
-    anyhow::ensure!(ok, "copying {} to {}", src.display(), dst.display());
-    Ok(())
-}
-
 pub fn archive(x: &mut Ctx) -> Result<i32> {
     let Some(p) = x.a.opt("-archivePath").map(String::from) else { return die("archive needs -archivePath", 64) };
     let path = PathBuf::from(if p.ends_with(".xcarchive") { p } else { format!("{p}.xcarchive") });
@@ -216,7 +205,7 @@ pub fn archive(x: &mut Ctx) -> Result<i32> {
             rmtree(&path);
             std::fs::create_dir_all(super::args::parent_abs(&path))?;
             if std::fs::rename(&m, &path).is_err() {
-                copy_tree(&m, &path, false)?;
+                crate::fsx::copy_tree(&m, &path, Default::default())?;
                 rmtree(&m);
             }
             rmtree(&out_dir);
@@ -254,7 +243,7 @@ fn framework_archive(x: &Ctx, path: &Path) -> Result<bool> {
         let dst = path.join("Products/Library/Frameworks");
         std::fs::create_dir_all(&dst)?;
         for f in glob(products.join("*.framework")) {
-            copy_tree(&f, &dst.join(f.file_name().unwrap()), true)?;
+            crate::fsx::copy_tree(&f, &dst.join(f.file_name().unwrap()), Default::default())?;
         }
     }
     let info: Dictionary = [
@@ -403,14 +392,14 @@ pub fn create_xcframework(argv: &[String]) -> Result<i32> {
         let dest = out_path.join(&ident);
         std::fs::create_dir_all(&dest)?;
         let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        copy_tree(&src, &dest.join(&name), false)?;
+        crate::fsx::copy_tree(&src, &dest.join(&name), Default::default())?;
         let bin = if rel_bin.is_empty() { name.clone() } else { format!("{name}/{rel_bin}") };
         let mut lib = json!({"LibraryIdentifier": ident, "LibraryPath": name, "SupportedArchitectures": arch_list, "SupportedPlatform": plat, "BinaryPath": bin});
         if let Some(v) = variant {
             lib["SupportedPlatformVariant"] = v.into();
         }
         if let Some(h) = &it.headers {
-            copy_tree(h, &dest.join("Headers"), false)?;
+            crate::fsx::copy_tree(h, &dest.join("Headers"), Default::default())?;
             lib["HeadersPath"] = "Headers".into();
         }
         for sym in &it.symbols {
@@ -423,7 +412,7 @@ pub fn create_xcframework(argv: &[String]) -> Result<i32> {
                 return die(&format!("{s}: debug symbols must be a .dSYM or a .bcsymbolmap"), 64);
             };
             std::fs::create_dir_all(dest.join(sub))?;
-            copy_tree(sym, &dest.join(sub).join(sym.file_name().unwrap()), false)?;
+            crate::fsx::copy_tree(sym, &dest.join(sub).join(sym.file_name().unwrap()), Default::default())?;
             if lib.get(key).is_none() {
                 lib[key] = sub.into();
             }

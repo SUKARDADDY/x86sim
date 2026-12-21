@@ -7,7 +7,7 @@ use std::io::Write;
 use std::sync::{LazyLock, Mutex};
 
 /// when this process started (xcodebuild's elapsed time in its debug lines)
-pub static STARTED: LazyLock<f64> = LazyLock::new(super::now);
+pub static STARTED: LazyLock<f64> = LazyLock::new(crate::now);
 
 /// Where a run's lines go: stdout (none in --json - mode: everything on stderr) and the parallel workers' lines that
 /// xcodebuild prints after its closing block
@@ -64,14 +64,14 @@ fn tid() -> i64 {
 
 /// xcodebuild's lines (stderr) when it launches the app a UI test asks for (no debugger on a command line run)
 pub fn launch_parameters_lines() {
-    let who = format!("{} xcodebuild[{}:{}] [MT] IDELaunchParametersSnapshot: ", super::local_ms(super::now()), std::os::unix::process::parent_id(), tid());
+    let who = format!("{} xcodebuild[{}:{}] [MT] IDELaunchParametersSnapshot: ", super::local_ms(crate::now()), std::os::unix::process::parent_id(), tid());
     let _ = std::io::stdout().flush();
     eprintln!("{who}debugger version lookup failed for path '<nil>': noURL\n{who}no debugger version");
 }
 
 /// xcodebuild's own debug lines at the end of a test run
 fn ide_debug_lines(e: &dyn Fn(&str)) {
-    let now = super::now();
+    let now = crate::now();
     let el = now - *STARTED;
     let who = format!("xcodebuild[{}:{}] [MT] IDETestOperationsObserverDebug: ", std::os::unix::process::parent_id(), tid());
     let stamp = super::local_ms(now);

@@ -15,7 +15,7 @@
 pub mod account;
 pub mod aot;
 
-use super::now_s;
+use crate::now_s;
 use super::server::{Grant, Req, Server};
 use crate::{host, instance, sim};
 use serde_json::{json, Value};

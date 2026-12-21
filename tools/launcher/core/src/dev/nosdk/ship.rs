@@ -4,7 +4,7 @@
 //! (docs/NO-XCODE.md). The steps are `x86sim dev ship`'s (dev/ship/). Account: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH; BUILD_NUMBER (default UTC yyyymmddHHMM);
 //! ASC_ENTITLEMENTS_PATH (capability entitlements); XCODE_VERSION / XCODE_BUILD.
 use super::{home, tmp};
-use crate::dev::ship::{archive, asc, copy_tree, dict, sign, stamp, validate, zip_tree};
+use crate::dev::ship::{archive, asc, dict, sign, stamp, validate, zip_tree};
 use crate::exit::Exit;
 use anyhow::{ensure, Result};
 use std::path::Path;
@@ -54,7 +54,7 @@ pub fn ship(app: &Path, upload: bool) -> Result<i32> {
     let ipa = out.join("Runner-store.ipa");
     let stage = tmp("x86sim-nosdk-ship")?;
     std::fs::create_dir(stage.0.join("Payload"))?;
-    copy_tree(&bundle, &stage.0.join("Payload/Runner.app"))?;
+    crate::fsx::copy_tree(&bundle, &stage.0.join("Payload/Runner.app"), Default::default())?;
     zip_tree(&stage.0, "Payload", &ipa)?;
     println!("wrote {}", ipa.display());
 

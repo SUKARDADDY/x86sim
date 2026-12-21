@@ -30,7 +30,7 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
             "ring_status" => json::value(&capture::ring_status(&inst)),
             "capture" => {
                 let dir = s("out").map(std::path::PathBuf::from).unwrap_or_else(|| {
-                    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                    let t = x86sim_core::now_s();
                     x86sim_core::aot::scratch().join("captures").join(format!("{}-{t}", inst.name.replace(['/', ' '], "_")))
                 });
                 let o = capture::BundleOpts { app: s("bundle_id"), label: s("label"), note: s("note"), secs: a["secs"].as_f64(), ..Default::default() };

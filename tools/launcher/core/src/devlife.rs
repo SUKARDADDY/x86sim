@@ -21,10 +21,6 @@ pub fn realpath(p: &Path) -> PathBuf {
     norm.ancestors().find_map(resolved).unwrap_or(norm)
 }
 
-fn read(p: impl AsRef<Path>) -> Option<String> {
-    std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
 /// The device's launchd_sim is alive (as the launcher's Monitor finds it)
 pub fn running(dev: &Path) -> bool {
     launchd_pid(dev).is_some()
@@ -33,7 +29,14 @@ pub fn running(dev: &Path) -> bool {
 /// What the command line of the launchd_sim of the device folder `dir` (as written, or resolved) holds: its bootstrap
 /// plist in the Darling view
 pub(crate) fn launchd_marker(dir: impl std::fmt::Display) -> String {
-    format!("/Volumes/SystemRoot{dir}/data/var/run/launchd_bootstrap.plist")
+    format!("/Volumes/SystemRoot{dir}{BOOTSTRAP}")
+}
+
+const BOOTSTRAP: &str = "/data/var/run/launchd_bootstrap.plist";
+
+/// The device folder a launchd_sim's command line names (the inverse of [`launchd_marker`])
+pub(crate) fn launchd_dir(cmdline: &str) -> Option<&str> {
+    cmdline.split("/Volumes/SystemRoot").find_map(|s| s.split_once(BOOTSTRAP).map(|(d, _)| d))
 }
 
 /// The home marker is a hint. A cloned device can have its template's pid,
@@ -43,8 +46,8 @@ pub(crate) fn launchd_pid(dev: &Path) -> Option<u32> {
     let real = realpath(dev);
     let marks = [real.as_path(), dev].map(|d| launchd_marker(d.display()));
     let matches = |pid: &u32| {
-        read(format!("/proc/{pid}/comm")).is_some_and(|c| c.trim() == "launchd_sim")
-            && read(format!("/proc/{pid}/cmdline")).is_some_and(|cl| marks.iter().any(|m| cl.contains(m.as_str())))
+        crate::fsx::text(format!("/proc/{pid}/comm")).is_some_and(|c| c.trim() == "launchd_sim")
+            && crate::fsx::text(format!("/proc/{pid}/cmdline")).is_some_and(|cl| marks.iter().any(|m| cl.contains(m.as_str())))
     };
     let hint = crate::boot::proc::pidfile(&crate::instance::home_marker(dev));
     resolve_launchd(hint, matches, || crate::boot::proc::Proc::all().map(|p| p.0))
@@ -52,11 +55,6 @@ pub(crate) fn launchd_pid(dev: &Path) -> Option<u32> {
 
 fn resolve_launchd<I: Iterator<Item = u32>>(hint: Option<u32>, matches: impl Fn(&u32) -> bool, all: impl FnOnce() -> I) -> Option<u32> {
     hint.filter(&matches).or_else(|| all().find(matches))
-}
-
-fn ppid_of(pid: i64) -> Option<i64> {
-    let s = read(format!("/proc/{pid}/stat"))?;
-    s.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Pids of anything booting, running or stopping the device: a process whose environment names it in A64_DEVICE
@@ -69,14 +67,13 @@ pub fn boot_processes(dev: &Path) -> Vec<i64> {
     let mut mine = std::collections::HashSet::new();
     let mut q = std::process::id() as i64;
     while q > 1 && mine.insert(q) {
-        let Some(p) = ppid_of(q) else { break };
-        q = p;
+        q = crate::boot::proc::Proc(q as u32).ppid() as i64;
     }
     let mut out = vec![];
     if let Ok(rd) = std::fs::read_dir("/proc") {
         for e in rd.flatten() {
             let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i64>().ok()) else { continue };
-            if mine.contains(&pid) || read(format!("/proc/{pid}/comm")).is_some_and(|c| c.trim() == "mtlvk") {
+            if mine.contains(&pid) || crate::fsx::text(format!("/proc/{pid}/comm")).is_some_and(|c| c.trim() == "mtlvk") {
                 continue;
             }
             let Ok(env) = std::fs::read(format!("/proc/{pid}/environ")) else { continue };

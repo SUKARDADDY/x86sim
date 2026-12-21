@@ -17,7 +17,7 @@
 //! Inputs, from Darling's libsystem_kernel: private/var/run/x86sim-suspended/<pid> and x86sim-jetsam/<pid> ("<band>
 //! <dirty flags: 1 tracked, 2 idle exit, 4 dirty> <user data> <darwin bg> <role>"). The policy runs over a [`World`]:
 //! the phone ([`Live`]) or a recorded scenario (`--simulate`, tests/cli/jetsam-guards.py).
-use super::now;
+use crate::now;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -221,16 +221,12 @@ impl Config {
     }
 }
 
-fn mtime(p: &Path) -> Option<f64> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(p).ok().map(|m| m.mtime() as f64 + m.mtime_nsec() as f64 / 1e9)
-}
 
 /// A marks directory: pid -> (mtime, the numbers in the file when `fields`)
 pub fn read_marks(d: &Path, fields: bool) -> Marks {
     let mark = |e: std::fs::DirEntry| {
         let pid = e.file_name().to_string_lossy().parse::<i64>().ok()?;
-        let mt = mtime(&e.path())?;
+        let mt = crate::fsx::mtime_secs(&e.path())?;
         let nums = if fields { std::fs::read_to_string(e.path()).ok()?.split_whitespace().map(str::parse).collect::<Result<_, _>>().ok()? } else { vec![] };
         Some((pid, (mt, nums)))
     };
@@ -272,13 +268,9 @@ pub fn parse_front(text: &str) -> Front {
 
 /// openurl's last answer, None when missing, older than 3 × FRONT_EVERY or than `newer_than`
 pub fn front_state(path: &Path, newer_than: f64) -> Option<Front> {
-    let mt = mtime(path)?;
+    let mt = crate::fsx::mtime_secs(path)?;
     let text = std::fs::read(path).ok()?;
     (now() - mt <= 3.0 * FRONT_EVERY && mt >= newer_than).then(|| parse_front(&String::from_utf8_lossy(&text)))
-}
-
-fn stat_fields(s: &str) -> Option<Vec<&str>> {
-    Some(s.rsplit_once(')')?.1.split_whitespace().collect())
 }
 
 fn proc_pids() -> Vec<String> {
@@ -335,8 +327,7 @@ pub struct Live {
 impl Live {
     pub fn new(cfg: Config, start: f64) -> Live {
         let up: f64 = std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split_whitespace().next()?.parse().ok()).unwrap_or(0.0);
-        // SAFETY: sysconf has no preconditions
-        let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+        let clk = crate::boot::proc::hz();
         Live { cfg, boot: now() - up, clk, start, ns: None, ns_t: 0.0, cg: None, server: None, full_t: 0.0, ns_missing: false }
     }
 
@@ -370,10 +361,10 @@ impl Live {
         let mut servers: Vec<String> = Vec::new();
         let mut kids: HashMap<String, Vec<String>> = HashMap::new();
         for p in proc_pids() {
-            let Ok(st) = std::fs::read_to_string(format!("/proc/{p}/stat")) else { continue };
-            let Some(ppid) = stat_fields(&st).and_then(|f| f.get(1).map(|s| s.to_string())) else { continue };
-            kids.entry(ppid).or_default().push(p.clone());
-            if st.starts_with(&format!("{p} (darlingserver) ")) && p.parse().is_ok_and(|pid| crate::boot::container::is_server(&crate::boot::proc::Proc(pid), prefix)) {
+            let Some(pid) = p.parse().ok().map(crate::boot::proc::Proc) else { continue };
+            let Some(st) = pid.stat() else { continue };
+            kids.entry(st.ppid.to_string()).or_default().push(p.clone());
+            if st.comm == "darlingserver" && crate::boot::container::is_server(&pid, prefix) {
                 servers.push(p);
             }
         }
@@ -457,15 +448,11 @@ impl World for Live {
             }
             let Ok(cmd) = std::fs::read(format!("/proc/{p}/cmdline")) else { continue };
             let exe = String::from_utf8_lossy(cmd.split(|&b| b == 0).next().unwrap_or(&[])).into_owned();
-            let Ok(st) = std::fs::read_to_string(format!("/proc/{p}/stat")) else { continue };
-            let Some(st) = stat_fields(&st).filter(|f| f.len() > 19) else { continue };
             // a zombie is not a process to reclaim (its empty cmdline once had "" killed every 2 s)
-            if st[0] == "Z" || st[0] == "X" {
-                continue;
-            }
+            let Some(st) = p.parse().ok().and_then(|pid| crate::boot::proc::Proc(pid).stat()).filter(|s| !s.gone()) else { continue };
             let n = |s: &str| s.parse::<i64>().ok();
-            let (Some(t0), Some(ut), Some(stt), Some(dpid), Some(lpid)) = (n(st[19]), n(st[11]), n(st[12]), n(ns[ns.len() - 1]), n(&p)) else { continue };
-            out.insert(dpid, Proc { lpid, exe, start: self.boot + t0 as f64 / self.clk, cpu: (ut + stt) as f64 / self.clk });
+            let (Some(dpid), Some(lpid)) = (n(ns[ns.len() - 1]), n(&p)) else { continue };
+            out.insert(dpid, Proc { lpid, exe, start: self.boot + st.start as f64 / self.clk, cpu: st.ticks as f64 / self.clk });
         }
         if full {
             self.check_cgroup(&seen);
@@ -498,8 +485,7 @@ impl World for Live {
     }
 
     fn start_of(&mut self, lpid: i64) -> f64 {
-        let st = std::fs::read_to_string(format!("/proc/{lpid}/stat")).unwrap_or_default();
-        stat_fields(&st).and_then(|f| f.get(19)?.parse::<i64>().ok()).map_or(0.0, |t| self.boot + t as f64 / self.clk)
+        u32::try_from(lpid).ok().and_then(|p| crate::boot::proc::Proc(p).stat()).map_or(0.0, |s| self.boot + s.start as f64 / self.clk)
     }
 
     fn kill(&mut self, lpid: i64) -> bool {
@@ -586,7 +572,7 @@ impl Jetsam {
     fn debugged(&mut self, dpid: i64, start: f64) -> bool {
         let Some(udid) = &self.cfg.udid else { return false };
         let dir = self.cfg.dbg_dir.get_or_insert_with(|| crate::rundir::run_dir().to_string_lossy().into_owned());
-        mtime(&Path::new(dir).join(format!("x86sim-dbg-{udid}-{dpid}.sock"))).is_some_and(|mt| mt + 1.0 >= start)
+        crate::fsx::mtime_secs(&Path::new(dir).join(format!("x86sim-dbg-{udid}-{dpid}.sock"))).is_some_and(|mt| mt + 1.0 >= start)
     }
 
     fn info(&mut self, exe: &str) -> Option<&plist::Dictionary> {
@@ -767,7 +753,7 @@ impl Jetsam {
             w.ask_front(&judged.iter().map(|&i| rows[i].dpid).collect::<Vec<_>>());
         }
         let fs = w.front_state();
-        let inp = mtime(&self.cfg.data.join("tmp/x86sim-input")).unwrap_or(0.0);
+        let inp = crate::fsx::mtime_secs(&self.cfg.data.join("tmp/x86sim-input")).unwrap_or(0.0);
         // (not a UI service, background since, row)
         let mut apps: Vec<(bool, f64, usize)> = vec![];
         for &i in judged {

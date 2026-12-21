@@ -501,7 +501,7 @@ impl<'a> Writer<'a> {
         let project = nz(&s.project).or(nz(&info.project)).unwrap_or_else(|| guess_project(&names));
         let scheme = nz(&s.scheme).or(nz(&info.scheme)).unwrap_or_else(|| project.clone());
         let plan_used = nz(&s.test_plan).is_some() || nz(&info.plan).is_some();
-        let t0 = if s.started_unix != 0.0 { s.started_unix } else { parse_local(&s.started).unwrap_or_else(super::now) };
+        let t0 = if s.started_unix != 0.0 { s.started_unix } else { parse_local(&s.started).unwrap_or_else(crate::now) };
         Ok(Writer {
             s,
             fin: fin.into(),

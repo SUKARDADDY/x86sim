@@ -320,11 +320,11 @@ pub fn collect(profraw: &Path, root: &Path, out: &Path, say: &mut dyn FnMut(&str
     let pd = out.join("Coverage.profdata");
     // Xcode's action log: the profiles, the merge with llvm-profdata's version, times
     res.profiles = Some(raws.len() as i64);
-    res.started = Some(round(super::now(), 3));
+    res.started = Some(round(crate::now(), 3));
     let v = Command::new(&profdata).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     res.profdata_version = regex_lite::Regex::new(r"version\s+(\S+)").unwrap().captures(&v).map(|c| c[1].to_string());
     let r = Command::new(&profdata).args(["merge", "-sparse", "-o"]).arg(&pd).args(&raws).output();
-    res.merged = Some(round(super::now(), 3));
+    res.merged = Some(round(crate::now(), 3));
     match r {
         Ok(o) if o.status.success() => {}
         r => {
@@ -365,7 +365,7 @@ pub fn collect(profraw: &Path, root: &Path, out: &Path, say: &mut dyn FnMut(&str
         lcov += &llvm_cov(&cov, &["-format=lcov"], &pds, &objs);
     }
     res.lines = CovLines { covered: tot_c, executable: tot_n, percent: if tot_n != 0 { round(100.0 * tot_c as f64 / tot_n as f64, 2) } else { 0.0 } };
-    res.finished = Some(round(super::now(), 3));
+    res.finished = Some(round(crate::now(), 3));
     let _ = std::fs::write(out.join("lcov.info"), lcov);
     let _ = std::fs::write(out.join("coverage.json"), serde_json::to_string_pretty(&res).unwrap_or_default());
     let mut lines = vec![format!("{:<70} Coverage", "Name"), format!("{} {}", "-".repeat(70), "-".repeat(15))];

@@ -28,7 +28,7 @@ pub fn test(x: &mut Ctx, argv: &[String]) -> Result<i32> {
         out(&format!("Resolve Package Graph\n\n\nResolved source packages:\n  {name}: {}\n", cwd.display()));
     }
     // (Xcode 27.2 on a package's scheme, stderr: its run destination lookup finds no platforms in the buildables)
-    let now = super::now();
+    let now = crate::now();
     // SAFETY: plain syscall
     let tid = unsafe { libc::syscall(libc::SYS_gettid) };
     eprintln!("{} xcodebuild[{}:{tid}] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.", crate::xctest::local_ms(now), std::process::id());
@@ -82,7 +82,7 @@ fn swiftbuild(x: &mut Ctx, name: &str, phones: Vec<String>) -> Result<i32> {
     let events = tmp.join(format!("xcodebuild-{}-swbuild-events.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&events);
     x.temp_events.push(events.clone());
-    x.last = super::LastBuild { started: Some(super::now()), events: Some(events.clone()), ..Default::default() };
+    x.last = super::LastBuild { started: Some(crate::now()), events: Some(events.clone()), ..Default::default() };
     let settings = sweetpad::passthrough(x)?;
     let rc = match build(&std::env::current_dir()?, &dd, x.a.destination(), &sweetpad::sweetpad()?, &env, &events, &settings, &config) {
         Ok(rc) => rc,
@@ -91,7 +91,7 @@ fn swiftbuild(x: &mut Ctx, name: &str, phones: Vec<String>) -> Result<i32> {
             1
         }
     };
-    x.last.ended = Some(super::now());
+    x.last.ended = Some(crate::now());
     let ok = rc == 0;
     let side = PathBuf::from(format!("{}.x86sim", rb.clone().unwrap_or_else(|| tmp.join(format!("xcodebuild-{}", std::process::id())).display().to_string())));
     let build_log = console::write_build_log(x, ok, &side)?;

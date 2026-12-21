@@ -14,7 +14,8 @@
 //!   X86SIM_PRIORITY or a call's own `priority` ranks them among themselves (background | normal | high). A priority
 //!   never moves one group ahead of another, so calling oneself important only matters to one's own team.
 use crate::boot::proc::ProcId;
-use crate::limits::{now, proc_start, state_dir, Lock};
+use crate::limits::{state_dir, Lock};
+use crate::now;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -53,7 +54,7 @@ impl Who {
             priority: env("X86SIM_PRIORITY").filter(|p| PRIORITIES.contains(&p.as_str())).unwrap_or_else(|| "normal".into()),
             holder,
             pid: Some(pid),
-            start: proc_start(pid),
+            start: ProcId::start_of(pid),
         }
     }
 
@@ -65,7 +66,7 @@ impl Who {
     /// A pool, for its free members and its resets: the last in line
     pub fn pool(name: &str, pid: Option<i64>) -> Who {
         let holder = format!("pool:{name}");
-        Who { group: holder.clone(), holder, pid, start: pid.and_then(proc_start), priority: "background".into() }
+        Who { group: holder.clone(), holder, pid, start: pid.and_then(ProcId::start_of), priority: "background".into() }
     }
 
     /// With a call's own priority (None: as it is)

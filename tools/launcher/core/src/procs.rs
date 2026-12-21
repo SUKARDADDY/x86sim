@@ -4,7 +4,8 @@
 //! (Darling's pid namespace, as app_state and launchd answer) and the Linux pid, RSS and PSS, CPU % over a short
 //! window, state and uptime. app_state falls back to this for a bundle id that is no installed app (SpringBoard, a
 //! daemon's launchd label).
-use crate::appstate::{launchd_log, linux_path, ns_pid, phone_pids, read, sample, scan};
+use crate::appstate::{launchd_log, linux_path, ns_pid, phone_pids, sample, scan};
+use crate::fsx::read;
 use crate::instance::Instance;
 use anyhow::{bail, Result};
 use serde::Serialize;
@@ -108,9 +109,8 @@ pub fn list(inst: &Instance, filter: Option<&str>, sort: Option<&str>) -> Result
     if pids.is_empty() {
         bail!("{} is not running (no launchd_sim of it)", inst.name);
     }
-    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
-    let btime: f64 = read("/proc/stat").lines().find_map(|l| l.strip_prefix("btime ")).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let (hz, btime) = (crate::boot::proc::hz(), crate::boot::proc::boot_time());
+    let now = crate::now();
     let jobs = labels(&launchd_log(inst));
     let guest: HashMap<u32, u32> = pids.iter().map(|&p| (p, ns_pid(p))).collect();
     let mut out: Vec<GuestProc> = pids

@@ -667,7 +667,7 @@ impl Ctx<'_, '_> {
         if let Some((path, txt)) = &crash {
             let ps = path.display().to_string();
             let pid = ps.rsplit('.').nth(1).unwrap_or("");
-            self.out(&format!("\n== crash of {exe} pid {pid}, {} (translator log {ps})", local_time(mtime(path))));
+            self.out(&format!("\n== crash of {exe} pid {pid}, {} (translator log {ps})", crate::capture::local_time(crate::fsx::mtime_secs(path).unwrap_or(0.0))));
             let mut sym = Symbolizer::new(&repo_root().join("runtimes").join(crate::devlife::runtime_dir(&dev)).join("RuntimeRoot"));
             let start = txt[..crash_at(txt).unwrap_or(0)].rfind('\n').map_or(0, |i| i + 1);
             for l in txt[start..].lines().take(80) {
@@ -679,7 +679,7 @@ impl Ctx<'_, '_> {
         }
         // why its last run that aborted did (abort_with_payload / abort_with_reason, dyld's halts)
         if let Some((apath, why)) = last_abort(&dev, &exe) {
-            self.out(&format!("\n== abort reason, {} ({})\n{why}", local_time(mtime(&apath)), apath.display()));
+            self.out(&format!("\n== abort reason, {} ({})\n{why}", crate::capture::local_time(crate::fsx::mtime_secs(&apath).unwrap_or(0.0)), apath.display()));
         }
         // the translator's log of its newest run (the running one): what it says besides a crash (guest signals,
         // GC suspends, a fault the app survived)
@@ -690,7 +690,7 @@ impl Ctx<'_, '_> {
                     let all: Vec<&str> = t.lines().filter(|l| grep.is_none_or(|g| l.contains(g))).collect();
                     let pid = p.file_name().unwrap_or_default().to_string_lossy().rsplit('.').nth(1).unwrap_or("").to_string();
                     let matching = grep.map(|g| format!(", {} matching {g:?}", all.len())).unwrap_or_default();
-                    self.out(&format!("\n== translator log of pid {pid}, {} lines{matching}, last written {} ({}; last {tn})", t.lines().count(), local_time(mtime(&p)), p.display()));
+                    self.out(&format!("\n== translator log of pid {pid}, {} lines{matching}, last written {} ({}; last {tn})", t.lines().count(), crate::capture::local_time(crate::fsx::mtime_secs(&p).unwrap_or(0.0)), p.display()));
                     for l in &all[all.len().saturating_sub(tn)..] {
                         self.out(l);
                     }
@@ -699,7 +699,7 @@ impl Ctx<'_, '_> {
             }
         }
         let mut logs: Vec<PathBuf> = logs_of(&[dev.join("data/var/log")], &format!("oslog.{exe}"));
-        logs.sort_by_key(|p| mtime(p));
+        logs.sort_by_key(|p| crate::fsx::mtime(p));
         if relaunch {
             self.need_running("logs --relaunch")?;
             let r = crate::simctl::relaunch_with_oslog(&crate::simctl::Dev::new(&dev), bid)?;
@@ -866,12 +866,9 @@ fn logs_of(dirs: &[PathBuf], stem: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-fn mtime(p: &Path) -> std::time::SystemTime {
-    std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH)
-}
 
 fn newest_first(mut v: Vec<PathBuf>) -> Vec<PathBuf> {
-    v.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
+    v.sort_by_key(|p| std::cmp::Reverse(crate::fsx::mtime(p)));
     v
 }
 
@@ -957,13 +954,10 @@ fn apple_reports(dev: &Path, exe: &str) -> Vec<PathBuf> {
         .flat_map(|(dir, sfx)| std::fs::read_dir(d.join(dir)).into_iter().flatten().flatten().filter(move |e| e.file_name().to_str().is_some_and(|n| n.starts_with(exe) && n.ends_with(sfx))))
         .map(|e| e.path())
         .collect();
-    out.sort_by_key(|p| mtime(p));
+    out.sort_by_key(|p| crate::fsx::mtime(p));
     out
 }
 
-fn local_time(t: std::time::SystemTime) -> String {
-    crate::capture::local_time(t.duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()))
-}
 
 /// Guest backtrace lines symbolicated by the images' symbol tables (crate::profile::symbols): dyld cache addresses
 /// by the cache's images, file addresses by the file's

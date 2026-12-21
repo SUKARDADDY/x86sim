@@ -39,9 +39,6 @@ fn env_s(name: &str, default: f64) -> f64 {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
-fn now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 pub fn marker(dir: &Path) -> PathBuf {
     dir.join(".stall-restart")
@@ -50,12 +47,12 @@ pub fn marker(dir: &Path) -> PathBuf {
 /// The phone was restarted for a stall within the cooldown
 pub fn restarted_recently(dir: &Path) -> bool {
     let t = last_restart(dir).map_or(0.0, |r| r.0);
-    now() - t < env_s("A64_STALL_COOLDOWN", 600.0)
+    crate::now() - t < env_s("A64_STALL_COOLDOWN", 600.0)
 }
 
 /// Records a restart for a stall (`why`): the time, then the reason
 pub fn note_restart(dir: &Path, why: &str) {
-    let _ = std::fs::write(marker(dir), format!("{:.0}\n{why}\n", now()));
+    let _ = std::fs::write(marker(dir), format!("{:.0}\n{why}\n", crate::now()));
 }
 
 /// The newest frame came after `after` (unix s) and has something on it (not all black)
@@ -235,7 +232,7 @@ pub fn guard(dev: &Path, st: &Path, prefix: &Path, at_home: impl FnOnce()) {
         return tracing::warn!("{}: stalled again ({why}), within {:.0} s of the last restart: left as it is", inst.name, env_s("A64_STALL_COOLDOWN", 600.0));
     }
     note_restart(dev, &why);
-    let now = crate::capture::local_time(now()).replace('-', "").replace(' ', "-").replace(':', "");
+    let now = crate::capture::local_time(crate::now()).replace('-', "").replace(' ', "-").replace(':', "");
     let out = st.join(format!("stall-{now}"));
     let _ = std::fs::create_dir_all(&out);
     let _ = std::fs::copy(st.join("launchd.log"), out.join("launchd.log"));

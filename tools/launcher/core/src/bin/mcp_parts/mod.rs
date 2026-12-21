@@ -636,7 +636,7 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
         "phone_park" => {
             let on = a["park"].as_bool().unwrap_or(true);
             let h = mcp_hold::park(&device, on)?;
-            json!({"phone": inst.name, "state": h.state(x86sim_core::limits::now()), "waiting": x86sim_core::queue::waiting_for_room(std::process::id() as i64)})
+            json!({"phone": inst.name, "state": h.state(x86sim_core::now()), "waiting": x86sim_core::queue::waiting_for_room(std::process::id() as i64)})
         }
         "sim_limits" => {
             let mut s = instance::load_settings(&device);

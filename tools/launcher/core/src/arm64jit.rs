@@ -12,7 +12,7 @@ pub fn install() -> Result<()> {
     let b = std::env::var_os("ARM64JIT_BUILD").map_or_else(|| crate::aot::scratch().join("arm64/build-arm64jit"), PathBuf::from);
     std::fs::create_dir_all(&b).with_context(|| b.display().to_string())?;
     // ccache when installed (CI sets it up too): a build dir configured without it is reconfigured once to use it
-    let ccache = crate::dev::xcrun::command_v("ccache");
+    let ccache = crate::fsx::which("ccache");
     let cache = std::fs::read_to_string(b.join("CMakeCache.txt")).unwrap_or_default();
     let has_ccache = cache.lines().any(|l| l.starts_with("CMAKE_CXX_COMPILER_LAUNCHER:") && l.contains("ccache"));
     if !b.join("build.ninja").exists() || (ccache.is_some() && !has_ccache) {

@@ -115,36 +115,12 @@ fn mkdirs(p: &str) -> Result<()> {
 
 /// A file copied with its mode (made user-writable, as Xcode's copy does) and times (a link's target)
 pub fn copy2(src: &Path, dst: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let at = || format!("copying {} to {}", src.display(), dst.display());
-    // a read-only copy (CocoaPods' sources are 0444) is replaced, and its times set through a read-only handle
-    let _ = std::fs::remove_file(dst);
-    std::fs::copy(src, dst).with_context(at)?;
-    let m = std::fs::metadata(src).with_context(at)?;
-    let times = std::fs::FileTimes::new().set_accessed(m.accessed()?).set_modified(m.modified()?);
-    std::fs::File::open(dst).and_then(|f| f.set_times(times)).with_context(at)?;
-    std::fs::set_permissions(dst, std::fs::Permissions::from_mode(m.permissions().mode() | 0o200)).with_context(at)
+    crate::fsx::copy_tree(src, dst, crate::fsx::How { follow: true, writable: true, ..Default::default() }).map(drop)
 }
 
 /// A directory merged into DST: links kept as links, files copied with copy2, directories user-writable
 pub fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let at = |s: &Path, d: &Path| format!("copying {} to {}", s.display(), d.display());
-    std::fs::create_dir_all(dst).with_context(|| at(src, dst))?;
-    for e in std::fs::read_dir(src).with_context(|| at(src, dst))?.flatten() {
-        let (s, d) = (e.path(), dst.join(e.file_name()));
-        let ft = e.file_type().with_context(|| at(&s, &d))?;
-        if ft.is_symlink() {
-            let _ = std::fs::remove_file(&d);
-            std::fs::read_link(&s).and_then(|l| std::os::unix::fs::symlink(l, &d)).with_context(|| at(&s, &d))?;
-        } else if ft.is_dir() {
-            copy_tree(&s, &d)?;
-        } else {
-            copy2(&s, &d)?;
-        }
-    }
-    let mode = std::fs::metadata(src).with_context(|| at(src, dst))?.permissions().mode() | 0o700;
-    std::fs::set_permissions(dst, std::fs::Permissions::from_mode(mode)).with_context(|| at(src, dst))
+    crate::fsx::copy_tree(src, dst, crate::fsx::How { writable: true, ..Default::default() }).map(drop)
 }
 
 /// The failure a step left next to its file, for the end of a failed build

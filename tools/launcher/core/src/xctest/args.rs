@@ -315,7 +315,7 @@ fn write_bundle(sums: &[Summary], rb: &str, products: Option<&Path>) -> Option<S
 
 /// x86sim test --start-error MESSAGE: nothing runs; the result bundle is Xcode's for a run it refused
 fn failed_start(a: &Args) -> Result<i32> {
-    let t0 = super::now();
+    let t0 = crate::now();
     let out = a.out.clone().map(PathBuf::from).unwrap_or_else(|| super::scratch(&format!("start-{}", super::strftime(t0, "%Y%m%d-%H%M%S", false))));
     std::fs::create_dir_all(&out)?;
     let x = &a.xcb;
@@ -347,8 +347,8 @@ fn failed_start(a: &Args) -> Result<i32> {
 fn build_failed(a: &Args, blog: &serde_json::Value, quiet: bool) -> Result<i32> {
     let dev = std::env::var("X86SIM_DEVICE").ok().filter(|d| !d.is_empty()).map(PathBuf::from).filter(|d| d.join("runtime").exists());
     let (plat, rt) = dev.as_ref().map(|d| super::device_platform(d)).map_or(("ios".into(), None), |(p, r)| (p, Some(r)));
-    let t0 = blog["log"]["startTime"].as_f64().unwrap_or_else(super::now);
-    let out = a.out.clone().map(PathBuf::from).unwrap_or_else(|| super::scratch(&format!("build-{}", super::strftime(super::now(), "%Y%m%d-%H%M%S", false))));
+    let t0 = blog["log"]["startTime"].as_f64().unwrap_or_else(crate::now);
+    let out = a.out.clone().map(PathBuf::from).unwrap_or_else(|| super::scratch(&format!("build-{}", super::strftime(crate::now(), "%Y%m%d-%H%M%S", false))));
     std::fs::create_dir_all(&out)?;
     let s = Summary {
         phone: dev.as_ref().map(|d| super::file_name(d).replacen("device-a64-", "", 1)).filter(|n| !n.is_empty()),
@@ -357,7 +357,7 @@ fn build_failed(a: &Args, blog: &serde_json::Value, quiet: bool) -> Result<i32> 
         platform: plat,
         started: super::strftime(t0, "%Y-%m-%dT%H:%M:%S", false),
         started_unix: super::round(t0, 3),
-        duration: super::round(super::now() - t0, 3),
+        duration: super::round(crate::now() - t0, 3),
         result: "failed".into(),
         out: out.display().to_string(),
         build: Some("failed".into()),

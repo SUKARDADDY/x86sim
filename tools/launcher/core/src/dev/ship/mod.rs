@@ -115,11 +115,6 @@ pub(crate) fn files(d: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// `cp -a`: modes, links and times kept
-pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<()> {
-    crate::dev::sh(Command::new("cp").arg("-a").arg(from).arg(to))
-}
-
 pub(crate) fn make_writable(d: &Path) -> Result<()> {
     crate::dev::sh(Command::new("chmod").arg("-R").arg("u+w").arg(d))
 }
@@ -311,7 +306,7 @@ fn accepted(answer: &str) -> bool {
 
 /// The default CFBundleVersion: UTC yyyymmddHHMM, always increasing
 pub(crate) fn utc_stamp() -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let now = crate::now_s();
     crate::xctest::strftime(now as f64, "%Y%m%d%H%M", true)
 }
 
@@ -384,7 +379,7 @@ fn ship(d: &Path, a: &Args) -> Result<i32> {
     let ipa = std::path::absolute(d.join(format!("xtool/{name}.ipa")))?;
     let stage = super::tempdir(&std::env::temp_dir(), &format!("x86sim-ship.{}", sign::uuid4()))?;
     std::fs::create_dir(stage.0.join("Payload"))?;
-    copy_tree(&app, &stage.0.join("Payload").join(app.file_name().unwrap()))?;
+    crate::fsx::copy_tree(&app, &stage.0.join("Payload").join(app.file_name().unwrap()), Default::default())?;
     zip_tree(&stage.0, "Payload", &ipa)?;
     println!("wrote {}", ipa.display());
     if let Some(x) = &a.xcarchive {

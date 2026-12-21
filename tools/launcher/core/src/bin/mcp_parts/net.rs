@@ -79,7 +79,7 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
                 let follow = a["follow_s"].as_f64().filter(|f| *f > 0.0).map(|f| Duration::from_secs_f64(f.min(120.0)));
                 if follow.is_some() && q.since_ts.is_none() {
                     // from now: only what comes
-                    q.since_ts = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0));
+                    q.since_ts = Some(x86sim_core::now());
                 }
                 drop(all);
                 let v = net::log(&inst, &q, follow);

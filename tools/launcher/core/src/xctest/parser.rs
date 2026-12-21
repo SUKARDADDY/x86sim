@@ -84,7 +84,7 @@ impl Parser {
     pub fn line(&mut self, l: &str) -> bool {
         if let Some(m) = R_CASE_START.captures(l) {
             let k = self.test(&m[1], &m[2]);
-            self.seen.entry((m[1].into(), m[2].into())).or_insert_with(super::now);
+            self.seen.entry((m[1].into(), m[2].into())).or_insert_with(crate::now);
             if let (Some(i), Some(n)) = (m.get(3), m.get(4)) {
                 self.iteration(k, i.as_str().parse().unwrap_or(1), n.as_str().parse().unwrap_or(1));
             }

@@ -292,7 +292,7 @@ fn userspace(d: &Dev, bid: &str, us: &[String], sym: &Path, cmds: &[String], pyh
 /// lives in $XDG_CACHE_HOME/omarchy-apple-dev/lldb-ios/<hash of the toolchain path>; a stamp written last records
 /// what it was built from, and any difference rebuilds it (one builder at a time; a lock).
 pub fn shadow() -> Result<(PathBuf, PathBuf)> {
-    let swift = super::which("swift").context("no swift on PATH")?;
+    let swift = crate::fsx::which("swift").context("no swift on PATH")?;
     let real = swift.canonicalize()?.parent().and_then(Path::parent).context("swift's toolchain")?.to_path_buf();
     let bundle = crate::dev::sdk_bundle();
     let rd = bundle.join("Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift");

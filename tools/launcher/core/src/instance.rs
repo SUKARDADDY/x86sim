@@ -282,10 +282,7 @@ pub fn orphans() -> Vec<PathBuf> {
         match p.comm().as_str() {
             crate::boot::COMM => names.extend(p.var("A64_DEVICE").and_then(|d| in_var(Path::new(&d)))),
             "launchd_sim" => {
-                let cl = p.argv().join(" ");
-                if let Some(d) = cl.split("/Volumes/SystemRoot").find_map(|s| s.split_once("/data/var/run/launchd_bootstrap.plist").map(|(d, _)| d.to_string())) {
-                    names.extend(in_var(Path::new(&d)));
-                }
+                names.extend(crate::devlife::launchd_dir(&p.argv().join(" ")).and_then(|d| in_var(Path::new(d))));
             }
             // the scratch (and its prefixes) is shared by every root: a phone of another root's devices is not ours (#446)
             "darlingserver" if p.var("X86SIM_DEVICE").is_some_and(|d| in_var(Path::new(&d)).is_none()) => {}
@@ -309,7 +306,7 @@ pub fn orphans() -> Vec<PathBuf> {
 /// still at work (it may be waiting for its GPU helper or pre-translating; it ends itself when its container fails).
 pub fn wait_launched(inst: &Instance, pid: u32, secs: u64) -> Result<()> {
     let t0 = std::time::Instant::now();
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) - 1.0;
+    let since = crate::now() - 1.0;
     loop {
         if crate::devlife::running(&inst.dir) {
             return Ok(());
@@ -851,10 +848,6 @@ pub fn first_boot_stalled(st: &Status) -> bool {
     st.fresh && st.phase == Phase::Starting && st.launchd_pid.is_some() && st.uptime_s.is_some_and(|u| u > 150.0) && st.cpu_pct < 30.0 && !crate::bootwatch::waiting(&st.state_dir)
 }
 
-fn read(p: &str) -> String {
-    std::fs::read_to_string(p).unwrap_or_default()
-}
-
 pub(crate) struct ProcRow {
     pub(crate) comm: String,
     pub(crate) ppid: u32,
@@ -938,19 +931,9 @@ fn scan() -> HashMap<u32, ProcRow> {
 fn scan_pids(pids: impl Iterator<Item = u32>) -> HashMap<u32, ProcRow> {
     let mut m = HashMap::new();
     for pid in pids {
-        let stat = read(&format!("/proc/{pid}/stat"));
-        let Some((_, rest)) = stat.rsplit_once(')') else { continue };
-        let f: Vec<&str> = rest.split_whitespace().collect();
         // a zombie has ended (only its exit status waits for its parent): not a process of any phone
-        if f.first() == Some(&"Z") {
-            continue;
-        }
-        let ppid = f.get(1).and_then(|x| x.parse().ok()).unwrap_or(0);
-        let pgid = f.get(2).and_then(|x| x.parse().ok()).unwrap_or(0);
-        let ticks = f.get(11).and_then(|x| x.parse::<u64>().ok()).unwrap_or(0) + f.get(12).and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
-        let start_ticks = f.get(19).and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
-        let comm = stat.split_once('(').and_then(|(_, r)| r.rsplit_once(')')).map(|(c, _)| c.to_string()).unwrap_or_default();
-        let cmd = if matches!(comm.as_str(), "launchd_sim" | "darlingserver" | "mtlvk" | crate::boot::COMM) { read(&format!("/proc/{pid}/cmdline")).replace('\0', " ") } else { String::new() };
+        let Some(crate::boot::proc::Stat { comm, ppid, pgid, ticks, start: start_ticks, .. }) = crate::boot::proc::Proc(pid).stat().filter(|s| !s.gone()) else { continue };
+        let cmd = if matches!(comm.as_str(), "launchd_sim" | "darlingserver" | "mtlvk" | crate::boot::COMM) { crate::fsx::read(&format!("/proc/{pid}/cmdline")).replace('\0', " ") } else { String::new() };
         m.insert(pid, ProcRow { comm, ppid, pgid, cmd, ticks, start_ticks });
     }
     m
@@ -1022,16 +1005,12 @@ fn may_run(inst: &Instance, forms: &[String], starting: &std::collections::HashS
 
 /// The default state dir (var/run-a64) names this phone: a boot by hand with the default dirs runs it
 fn in_default_dirs(forms: &[String]) -> bool {
-    let dev = read(&format!("{}/device", repo_root().join("var/run-a64").display()));
+    let dev = crate::fsx::read(&format!("{}/device", repo_root().join("var/run-a64").display()));
     forms.iter().any(|f| dev.trim() == f)
 }
 
-fn btime() -> f64 {
-    read("/proc/stat").lines().find_map(|l| l.strip_prefix("btime ")).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0)
-}
-
 fn pss_mb(pid: u32) -> f64 {
-    crate::procs::status_kb(&read(&format!("/proc/{pid}/smaps_rollup")), "Pss:") / 1024.0
+    crate::procs::status_kb(&crate::fsx::read(&format!("/proc/{pid}/smaps_rollup")), "Pss:") / 1024.0
 }
 
 const PSS_EVERY: std::time::Duration = std::time::Duration::from_secs(12);
@@ -1057,9 +1036,6 @@ struct SharedPss {
     every: f64,
 }
 
-fn unix_now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 impl SharedPss {
     fn parse(text: &str) -> HashMap<(u32, u64), (f64, f64)> {
@@ -1077,7 +1053,7 @@ impl SharedPss {
 
     fn load() -> SharedPss {
         let path = crate::rundir::run_dir().join("x86sim-pss.txt");
-        let text = read(&path.to_string_lossy());
+        let text = crate::fsx::read(&path);
         SharedPss { path, map: Self::parse(&text), fresh: vec![], every: Self::every_of(&text) }
     }
 
@@ -1092,7 +1068,7 @@ impl SharedPss {
         if self.fresh.is_empty() {
             return;
         }
-        let mut map = Self::parse(&read(&self.path.to_string_lossy()));
+        let mut map = Self::parse(&crate::fsx::read(&self.path));
         for (k, v) in self.fresh {
             if map.get(&k).is_none_or(|o| o.1 < v.1) {
                 map.insert(k, v);
@@ -1141,7 +1117,7 @@ impl Monitor {
         };
         self.last.insert(pid, (ticks, now, cpu));
         let Some(shared) = shared else { return (cpu, 0.0) };
-        let t = unix_now();
+        let t = crate::now();
         let young = t - (bt + r.start_ticks as f64 / hz) < PSS_MAX.as_secs_f64();
         let every = if young { PSS_EVERY.as_secs_f64() } else { every };
         let pss = match self.pss.get(&pid) {
@@ -1214,8 +1190,7 @@ impl Monitor {
         let procs = &*procs;
         let mut shared = measure.then(SharedPss::load);
         let every = self.pss_every();
-        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
-        let bt = btime();
+        let (hz, bt) = (crate::boot::proc::hz(), crate::boot::proc::boot_time());
         let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
         for (pid, r) in procs {
             children.entry(r.ppid).or_default().push(*pid);
@@ -1252,7 +1227,7 @@ impl Monitor {
             }
             // which state dir this boot uses: the one whose `device` file names this phone
             let mut state_dir = inst.state_dir.clone();
-            if !forms.iter().any(|f| read(&format!("{}/device", state_dir.display())).trim() == f) && in_default_dirs(&forms) {
+            if !forms.iter().any(|f| crate::fsx::read(&format!("{}/device", state_dir.display())).trim() == f) && in_default_dirs(&forms) {
                 state_dir = repo_root().join("var/run-a64");
             }
             // the GPU helper this boot renders through: the socket its darlingserver was given (its own state dir's, or a
@@ -1262,7 +1237,7 @@ impl Monitor {
                 let r = procs.get(&d)?;
                 // "-": its environment has none
                 let sock = self.fixed(d, r, || {
-                    let env = read(&format!("/proc/{d}/environ"));
+                    let env = crate::fsx::read(&format!("/proc/{d}/environ"));
                     if env.is_empty() {
                         return String::new();
                     }
@@ -1276,7 +1251,7 @@ impl Monitor {
             let booting = procs.iter().filter(|(_, r)| r.comm == crate::boot::COMM).any(|(pid, r)| {
                 // its exec-time environment's device ("-": none)
                 let dev = self.fixed(*pid, r, || {
-                    let env = read(&format!("/proc/{pid}/environ"));
+                    let env = crate::fsx::read(&format!("/proc/{pid}/environ"));
                     if env.is_empty() {
                         return String::new();
                     }
@@ -1301,7 +1276,7 @@ impl Monitor {
                 // the kernel keeps 15 characters of a name ("TVSystemUIServi"): the full one from the command line
                 let comm = if r.comm.len() >= 15 {
                     let full = self.fixed(*p, r, || {
-                        let cl = read(&format!("/proc/{p}/cmdline"));
+                        let cl = crate::fsx::read(&format!("/proc/{p}/cmdline"));
                         let a0 = cl.split('\0').next().unwrap_or("");
                         a0.rsplit('/').next().unwrap_or("").to_string()
                     });
@@ -1325,7 +1300,7 @@ impl Monitor {
                 Some(GpuHelper { pid: g, pss_mb: m, cpu_pct: c, users: 0, device: crate::gpu::helper_of_socket(&sock), buffers: crate::gpu::buffers_of_socket(&sock) })
             });
             let boot_time = launchd.and_then(|l| procs.get(&l)).map(|r| bt + r.start_ticks as f64 / hz);
-            let uptime_s = boot_time.map(|b| (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) - b).max(0.0));
+            let uptime_s = boot_time.map(|b| (crate::now() - b).max(0.0));
             let home = match launchd {
                 Some(l) if self.home_seen.get(&inst.id) == Some(&l) => true,
                 // another process saw this boot reach home (its marker names the boot's launchd): a home frame may
@@ -1402,7 +1377,7 @@ impl Monitor {
         }
         if let Some(readings) = shared {
             self.pss.retain(|p, _| seen_pids.contains(p));
-            readings.save(unix_now(), self.pss_every());
+            readings.save(crate::now(), self.pss_every());
         }
         self.fixed.retain(|(p, st), _| procs.get(p).is_some_and(|r| r.start_ticks == *st));
         out
@@ -1694,7 +1669,7 @@ pub fn delete(inst: &Instance, st: Option<&Status>) -> Result<()> {
     // the state dir's `device` file must name this phone (another boot may have borrowed it)
     for p in &plan {
         if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("run-a64")) {
-            let dev = read(&format!("{}/device", p.display()));
+            let dev = crate::fsx::read(&format!("{}/device", p.display()));
             anyhow::ensure!(dev.trim().is_empty() || inst.is_dir(dev.trim()), "{} belongs to {}", p.display(), dev.trim());
         }
     }
@@ -1737,7 +1712,7 @@ mod orphan_tests {
     fn a_zombie_is_no_process_of_a_phone() {
         let mut child = std::process::Command::new("true").spawn().unwrap();
         let pid = child.id();
-        let zombie = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(')').is_some_and(|(_, r)| r.trim_start().starts_with('Z')));
+        let zombie = || crate::boot::proc::Proc(pid).zombie();
         for _ in 0..500 {
             if zombie() {
                 break;
@@ -1961,9 +1936,9 @@ mod shared_pss_tests {
         let d = std::env::temp_dir().join(format!("x86sim-pss-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let path = d.join("x86sim-pss.txt");
-        let now = unix_now();
+        let now = crate::now();
         std::fs::write(&path, format!("10 500 120.5 {:.1}\n11 600 50.0 {:.1}\njunk\n", now - 3.0, now - 300.0)).unwrap();
-        let s = SharedPss { path: path.clone(), map: SharedPss::parse(&read(&path.to_string_lossy())), fresh: vec![], every: 0.0 };
+        let s = SharedPss { path: path.clone(), map: SharedPss::parse(&crate::fsx::read(&path)), fresh: vec![], every: 0.0 };
         let ttl = PSS_EVERY.as_secs_f64();
         assert!(s.get((10, 500), now, ttl).is_some_and(|(v, age)| v == 120.5 && (2.0..4.0).contains(&age)));
         // another process at that pid (a new start time), a stale reading: read again
@@ -1971,7 +1946,7 @@ mod shared_pss_tests {
         let mut s = s;
         s.fresh.push(((12, 700), (8.0, now)));
         s.save(now, PSS_EVERY.as_secs_f64());
-        let text = read(&path.to_string_lossy());
+        let text = crate::fsx::read(&path);
         let back = SharedPss::parse(&text);
         assert!(back.contains_key(&(10, 500)) && back.contains_key(&(12, 700)) && !back.contains_key(&(11, 600)), "{back:?}");
         // #308: the writer's re-read interval goes with its readings (another process takes them for that long)

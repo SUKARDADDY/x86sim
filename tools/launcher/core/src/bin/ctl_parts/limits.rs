@@ -114,7 +114,7 @@ pub fn main(a: Vec<String>) -> Result<i32> {
 }
 
 fn said(device: &str, h: queue::Hold) {
-    println!("{device}: {} ({})", h.state(lim::now()), h.who.holder);
+    println!("{device}: {} ({})", h.state(x86sim_core::now()), h.who.holder);
 }
 
 fn verdict(dev: &str, why: Vec<String>, json: bool) -> Result<i32> {

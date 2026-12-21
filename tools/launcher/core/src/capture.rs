@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// A frame keeper's state, as it answers it
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
@@ -134,9 +134,6 @@ pub const DEFAULT_FPS: f64 = 8.0;
 /// a keeper nobody stops ends after this (seconds)
 pub const DEFAULT_LIFE: f64 = 3600.0;
 
-fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 /// The keeper's socket: in the run dir (short: a socket path is at most 107 bytes)
 pub fn sock_path(inst: &Instance) -> PathBuf {
@@ -211,7 +208,7 @@ pub fn ring_start(inst: &Instance, secs: f64, fps: f64, owner: Option<u32>, max_
         if st.running {
             return Ok(RingState { started: true, ..st });
         }
-        if std::fs::read_to_string(format!("/proc/{pid}/stat")).map(|s| s.rsplit(')').next().is_some_and(|x| x.trim_start().starts_with('Z'))).unwrap_or(true) {
+        if !crate::boot::proc::Proc(pid).alive() {
             break;
         }
     }
@@ -271,7 +268,7 @@ pub fn serve(inst: &Instance, secs: f64, fps: f64, owner: Option<u32>, max_life:
     }
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock).with_context(|| format!("binding {}", sock.display()))?;
-    let k = Arc::new(Keep { frames: Mutex::new(VecDeque::new()), owners: Mutex::new(owners), stop: AtomicBool::new(false), inst: inst.clone(), secs, fps, started: now() });
+    let k = Arc::new(Keep { frames: Mutex::new(VecDeque::new()), owners: Mutex::new(owners), stop: AtomicBool::new(false), inst: inst.clone(), secs, fps, started: crate::now() });
     // scaled to about points (a 3x phone's frame at a third of its pixels is 30 MB a minute in JPEG; half is readable)
     let div = if inst.scale >= 2.0 { 2 } else { 1 };
     {
@@ -316,14 +313,14 @@ pub fn serve(inst: &Instance, secs: f64, fps: f64, owner: Option<u32>, max_life:
             }
             continue;
         }
-        let t = now();
+        let t = crate::now();
         if t - last_kept < gap {
             // too soon: sleep the rest of the gap, then keep the newest frame (no seq update: the next wait returns)
             std::thread::sleep(Duration::from_secs_f64(gap - (t - last_kept)));
         }
         let Ok((rgb, w, h, fseq)) = ax::upright_frame(inst, 0, div) else { continue };
         seq = fseq.max(s);
-        last_kept = now();
+        last_kept = crate::now();
         let mut jpeg = Vec::with_capacity(rgb.len() / 12);
         let e = jpeg_encoder::Encoder::new(&mut jpeg, 72);
         if e.encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).is_err() {
@@ -406,7 +403,7 @@ fn dump(snap: &[Kept], path: &Path, secs: f64, fps: f64, until: Option<f64>) -> 
     let Some(last) = snap.last() else { bail!("no frames kept yet (the screen has not been read)") };
     // one size: the newest frame's (a turn of the screen changes it; ffmpeg's stream has one)
     let snap: Vec<&Kept> = snap.iter().filter(|k| k.w == last.w && k.h == last.h).collect();
-    let t1 = until.unwrap_or_else(now).max(last.t);
+    let t1 = until.unwrap_or_else(crate::now).max(last.t);
     let t0 = (t1 - secs).max(snap[0].t);
     let n = (((t1 - t0) * fps).ceil() as usize).max(1);
     let mut ticks: Vec<&Kept> = Vec::with_capacity(n);
@@ -476,7 +473,7 @@ pub struct BundleOpts {
 pub fn bundle(inst: &Instance, dir: &Path, o: &BundleOpts) -> Result<Capture> {
     let dir = std::path::absolute(dir)?;
     std::fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
-    let t_start = now();
+    let t_start = crate::now();
     let mut files = std::collections::BTreeMap::new();
     let mut errors = std::collections::BTreeMap::new();
     let mut put = |key: &str, r: Result<Value>| match r {
@@ -563,7 +560,7 @@ pub fn bundle(inst: &Instance, dir: &Path, o: &BundleOpts) -> Result<Capture> {
         note: o.note.clone(),
         app,
         time: t_start,
-        took_ms: ((now() - t_start) * 1000.0) as u64,
+        took_ms: ((crate::now() - t_start) * 1000.0) as u64,
         files,
         errors,
         ..Default::default()

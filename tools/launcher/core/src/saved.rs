@@ -62,10 +62,6 @@ pub fn slug(name: &str) -> Result<String> {
     Some(devlife::slug(name)).filter(|s| !s.is_empty()).ok_or_else(|| fail(2, "give it a name (letters or digits)"))
 }
 
-fn read(p: &Path) -> String {
-    std::fs::read_to_string(p).map(|s| s.trim().to_string()).unwrap_or_default()
-}
-
 /// A device's folder (real path) by name, folder name, path or UDID
 pub fn device_dir(key: &str) -> Option<PathBuf> {
     crate::instance::pick(key).map(|i| realpath(&i.dir))
@@ -120,7 +116,7 @@ pub fn save(phone: &str, name: &str, replace: bool) -> Result<String> {
     let from = crate::instance::device_name(&src);
     let home = src.join(".home-reached").exists();
     let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let m = Meta { name: name.into(), from: from.clone(), from_path: src.display().to_string(), model: read(&src.join("model")), runtime: read(&src.join("runtime")), home_reached: home, created };
+    let m = Meta { name: name.into(), from: from.clone(), from_path: src.display().to_string(), model: crate::fsx::read(src.join("model")).trim().into(), runtime: crate::fsx::read(src.join("runtime")).trim().into(), home_reached: home, created };
     std::fs::write(dst.join("saved.json"), serde_json::to_string_pretty(&m)?).with_context(|| dst.display().to_string())?;
     let note = if home { "" } else { "; it never reached its home screen: its copies boot as new" };
     Ok(format!("saved {from} as {name} ({}, {:.1} s){note}", dst.display(), t0.elapsed().as_secs_f64()))

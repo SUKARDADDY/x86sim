@@ -1210,7 +1210,7 @@ pub fn install_app_data(dev: &Dev, pkg: &str) -> Result<()> {
         if p.is_dir() && !p.is_symlink() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }.map_err(io)?;
     }
     for e in std::fs::read_dir(&appdata).map_err(io)?.flatten() {
-        copy_tree(&e.path(), &dc.join(e.file_name())).map_err(io)?;
+        crate::fsx::copy_tree(&e.path(), &dc.join(e.file_name()), Default::default())?;
     }
     // the layout containermanagerd gives every app container, where the package leaves a folder out
     for sub in ["Documents", "Library", "Library/Caches", "Library/Preferences", "SystemData", "tmp"] {
@@ -1221,25 +1221,6 @@ pub fn install_app_data(dev: &Dev, pkg: &str) -> Result<()> {
         restart_cfprefsd(dev);
     }
     Ok(())
-}
-
-/// A file, symlink (as a link) or directory copied with its mode and times
-fn copy_tree(s: &Path, t: &Path) -> std::io::Result<()> {
-    let m = std::fs::symlink_metadata(s)?;
-    if m.file_type().is_symlink() {
-        return std::os::unix::fs::symlink(std::fs::read_link(s)?, t);
-    }
-    if m.is_dir() {
-        std::fs::create_dir(t)?;
-        for e in std::fs::read_dir(s)? {
-            let e = e?;
-            copy_tree(&e.path(), &t.join(e.file_name()))?;
-        }
-    } else {
-        std::fs::copy(s, t)?;
-    }
-    std::fs::set_permissions(t, m.permissions())?;
-    std::fs::File::open(t)?.set_times(std::fs::FileTimes::new().set_accessed(m.accessed()?).set_modified(m.modified()?))
 }
 
 /// Ends the device's cfprefsd processes (TERM, by pid; launchd starts them on demand, clients reconnect)

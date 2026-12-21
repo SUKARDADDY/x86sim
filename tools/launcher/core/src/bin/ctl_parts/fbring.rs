@@ -49,7 +49,7 @@ pub fn main(a: Vec<String>) -> Result<i32> {
         None => match r.latest() {
             None => println!("no ring at {}", path.display()),
             Some(f) => {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+                let now = x86sim_core::now();
                 println!("ring {}: frame {} {}x{} stride {}, {:.3} s old", path.display(), f.seq, f.w, f.h, f.stride, now - f.t_ns as f64 / 1e9);
             }
         },

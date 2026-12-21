@@ -15,7 +15,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// What a recording records
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,9 +63,6 @@ fn state_file(inst: &Instance, kind: Kind) -> PathBuf {
     scratch().join(format!("record-{}{}.json", kind.prefix(), inst.id))
 }
 
-fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 /// Is the recorder still the process started for it (same pid and start time)
 fn ours(r: &Rec) -> bool {
@@ -161,7 +158,7 @@ fn spawn(inst: &Instance, kind: Kind, path: &Path, max_secs: f64, args: &[&str])
     }
     let mut child = cmd.spawn().context("starting the recorder")?;
     let id = ProcId::of(child.id()).context("the recorder ended at once")?;
-    let r = Rec { pid: id.pid, start: id.start, path: path.clone(), started: now(), max_secs, log: log.clone(), out };
+    let r = Rec { pid: id.pid, start: id.start, path: path.clone(), started: crate::now(), max_secs, log: log.clone(), out };
     // it says "recording" once it is fed (ffmpeg, the tap); a phone without frames fails at once
     let t0 = Instant::now();
     loop {
@@ -187,7 +184,7 @@ pub fn status(inst: &Instance, kind: Kind) -> Result<Recording> {
         Some(r) => {
             let recording = ours(&r);
             let note = if recording { "" } else { "ended (max_secs reached, or stopped): stop answers the file" };
-            Recording { recording, duration_ms: ms((now() - r.started).min(r.max_secs)), max_ms: ms(r.max_secs), note: note.into(), ..file_info(inst, &r.path) }
+            Recording { recording, duration_ms: ms((crate::now() - r.started).min(r.max_secs)), max_ms: ms(r.max_secs), note: note.into(), ..file_info(inst, &r.path) }
         }
         None => Recording { phone: inst.name.clone(), ..Default::default() },
     })
@@ -221,7 +218,7 @@ pub fn stop(inst: &Instance) -> Result<Recording> {
     let secs = log.lines().filter_map(wrote_secs).next_back();
     let v = file_info(inst, &r.path);
     anyhow::ensure!(v.bytes.unwrap_or(0) > 0, "no video written: {}", log.trim());
-    Ok(Recording { stopped: true, duration_ms: ms(secs.unwrap_or((now() - r.started).min(r.max_secs))), ..v })
+    Ok(Recording { stopped: true, duration_ms: ms(secs.unwrap_or((crate::now() - r.started).min(r.max_secs))), ..v })
 }
 
 /// Stops the sound recording (the recorder writes the WAV with what it has) and answers what `x86sim audio record
@@ -256,7 +253,7 @@ mod tests {
         std::fs::create_dir_all(scratch()).unwrap();
         let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
         let id = ProcId::of(child.id()).unwrap();
-        let rec = |start| Rec { pid: id.pid, start, path: "/nonexistent.wav".into(), started: now(), max_secs: 30.0, log: "/nonexistent.log".into(), out: None };
+        let rec = |start| Rec { pid: id.pid, start, path: "/nonexistent.wav".into(), started: crate::now(), max_secs: 30.0, log: "/nonexistent.log".into(), out: None };
         assert!(ours(&rec(id.start)) && !ours(&rec(id.start + 1)) && !ours(&rec(0)));
         assert_ne!(state_file(&inst, Kind::Video), state_file(&inst, Kind::Audio));
         // another start time: left alone

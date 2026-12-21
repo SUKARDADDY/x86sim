@@ -314,33 +314,10 @@ fn platform_support_app(app: &Path, sdk: &Path) -> Result<usize> {
         }
         let support = e.path().join(PLATFORM_SUPPORT);
         if support.is_dir() {
-            n += copy_tree(&support, &sdk.join("Developer/Platforms").join(name).join(PLATFORM_SUPPORT))?;
+            n += crate::fsx::copy_tree(&support, &sdk.join("Developer/Platforms").join(name).join(PLATFORM_SUPPORT), Default::default())? as usize;
         }
     }
     Ok(n)
-}
-
-fn copy_tree(src: &Path, dst: &Path) -> Result<usize> {
-    let meta = std::fs::symlink_metadata(src)?;
-    let ft = meta.file_type();
-    if ft.is_dir() {
-        std::fs::create_dir_all(dst)?;
-        let mut n = 0;
-        for e in std::fs::read_dir(src)? {
-            let e = e?;
-            n += copy_tree(&e.path(), &dst.join(e.file_name()))?;
-        }
-        Ok(n)
-    } else if ft.is_symlink() {
-        std::fs::create_dir_all(dst.parent().unwrap_or(Path::new(".")))?;
-        let _ = std::fs::remove_file(dst);
-        std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)?;
-        Ok(0)
-    } else {
-        std::fs::create_dir_all(dst.parent().unwrap_or(Path::new(".")))?;
-        std::fs::copy(src, dst)?;
-        Ok(1)
-    }
 }
 
 /// The members under each PREFIX of an Xcode.xip (paths as in Xcode.app) into its DEST, in one read; the number of

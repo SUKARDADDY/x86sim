@@ -129,11 +129,6 @@ pub fn state_dir() -> PathBuf {
     d
 }
 
-/// Start time of pid (ProcId's, as the claims and the queue keep it), None when it is gone (or a zombie)
-pub fn proc_start(pid: i64) -> Option<i64> {
-    ProcId::of(pid.try_into().ok()?)?.start.try_into().ok()
-}
-
 /// A device folder (path) whose runtime is a watchOS one
 pub fn is_watch(device: &str) -> bool {
     std::fs::read_to_string(Path::new(device).join("runtime")).is_ok_and(|r| r.trim().starts_with("watchos-"))
@@ -239,7 +234,7 @@ type Claims = BTreeMap<String, Claim>;
 /// The devices (real paths) a boot was let through for that is still starting: their valid claims. Read without the
 /// lock (claims.json is replaced whole), for a status only, never for a decision.
 pub(crate) fn starting() -> std::collections::HashSet<String> {
-    let t = now();
+    let t = crate::now();
     read_claims(&state_dir()).into_iter().filter(|(_, c)| c.valid(t)).map(|(d, _)| d).collect()
 }
 
@@ -253,9 +248,6 @@ fn write_claims(d: &Path, c: &Claims) -> Result<()> {
     std::fs::write(&tmp, serde_json::to_string_pretty(c)?).and_then(|_| std::fs::rename(&tmp, &p)).with_context(|| p.display().to_string())
 }
 
-pub fn now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 /// The host-wide limits lock (flock, exclusive): held while a gate reads, decides and claims. Let go when dropped.
 pub(crate) struct Lock {
@@ -277,7 +269,7 @@ impl Lock {
 /// What counts now: the running devices, the live claims, and the counted devices (each once, sorted): those two and
 /// the devices a holder keeps a slot for while they are off (crate::queue)
 fn usage(lim: &Limits, claims: Claims, q: &Queue, run: &BTreeMap<String, u32>) -> (Claims, Vec<String>) {
-    let t = now();
+    let t = crate::now();
     let live: Claims = claims.into_iter().filter(|(_, c)| c.valid(t)).collect();
     let kept = q.holds.iter().filter(|(d, h)| h.slot(t) && Path::new(d).exists()).map(|(d, _)| d);
     let devs: BTreeSet<&String> = run.keys().chain(live.keys()).chain(kept).collect();
@@ -386,7 +378,7 @@ pub fn try_gate(a: &Ask) -> Result<Gate> {
     let was = serde_json::to_string(&q)?;
     let (run, helpers) = host_usage(None);
     let (mut live, counted) = usage(&lim, read_claims(&d), &q, &run);
-    let t = now();
+    let t = crate::now();
     // a device that runs or was let through already (the launcher's gate before its boot) holds its slot
     let new: Vec<&String> = a.devices.iter().filter(|x| !run.contains_key(*x) && !live.contains_key(*x) && !q.holds.get(*x).is_some_and(|h| h.slot(t))).collect();
     let me = Waiter { who: a.who.clone(), devices: a.devices.to_vec(), t, seen: t, ..Default::default() };
@@ -426,7 +418,7 @@ pub fn try_gate(a: &Ask) -> Result<Gate> {
         }
     }
     if a.claim {
-        if let (true, Some(start)) = (g.why.is_empty(), proc_start(a.owner)) {
+        if let (true, Some(start)) = (g.why.is_empty(), ProcId::start_of(a.owner)) {
             // (one let through already is taken over: the boot's own gate after the launcher's)
             for x in a.devices {
                 live.insert(x.clone(), Claim { pid: a.owner, start, t, ttl: a.ttl });
@@ -943,12 +935,12 @@ mod tests {
     #[test]
     fn claims() {
         let me = std::process::id() as i64;
-        let start = proc_start(me).unwrap();
+        let start = ProcId::start_of(me).unwrap();
         let c = |ttl: f64, t: f64| Claim { pid: me, start, t, ttl };
-        assert!(c(0.0, 0.0).valid(now()));
-        assert!(c(30.0, now() - 10.0).valid(now()));
-        assert!(!c(30.0, now() - 40.0).valid(now()));
-        assert!(!Claim { start: start + 1, ..c(0.0, 0.0) }.valid(now()), "a reused pid is not the owner");
+        assert!(c(0.0, 0.0).valid(crate::now()));
+        assert!(c(30.0, crate::now() - 10.0).valid(crate::now()));
+        assert!(!c(30.0, crate::now() - 40.0).valid(crate::now()));
+        assert!(!Claim { start: start + 1, ..c(0.0, 0.0) }.valid(crate::now()), "a reused pid is not the owner");
         // a claims file as older tools wrote it: ttl an integer or missing
         let old: Claims = serde_json::from_str(r#"{"/v/a": {"pid": 1, "start": 2, "t": 3.5, "ttl": 0}, "/v/b": {"pid": 1, "start": 2, "t": 3}}"#).unwrap();
         assert_eq!(old.len(), 2);

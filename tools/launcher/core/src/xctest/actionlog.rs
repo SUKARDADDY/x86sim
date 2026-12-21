@@ -833,7 +833,7 @@ impl Writer<'_> {
     pub fn session_name(name: &str, started: Option<f64>) -> String {
         use base64::Engine;
         use sha2::Digest;
-        let when = super::strftime(started.filter(|x| *x != 0.0).unwrap_or_else(super::now), "%Y-%m-%d_%H%M%S", false);
+        let when = super::strftime(started.filter(|x| *x != 0.0).unwrap_or_else(crate::now), "%Y-%m-%d_%H%M%S", false);
         let tag = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(format!("{name} {when}").as_bytes()));
         let tag: String = tag.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { 'x' }).take(6).collect();
         format!("Session-{name}-{when}-{tag}.log")

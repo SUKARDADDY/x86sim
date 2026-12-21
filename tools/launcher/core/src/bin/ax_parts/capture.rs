@@ -105,7 +105,7 @@ pub fn run(inst: impl FnOnce() -> Result<instance::Instance>, mut args: Vec<Stri
                 bail!("capture: unknown argument {x}");
             }
             let dir = out.map(PathBuf::from).unwrap_or_else(|| {
-                let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let t = x86sim_core::now_s();
                 x86sim_core::aot::scratch().join("captures").join(format!("{}-{t}", inst.name.replace(['/', ' '], "_")))
             });
             let v = capture::bundle(&inst, &dir, &o)?;

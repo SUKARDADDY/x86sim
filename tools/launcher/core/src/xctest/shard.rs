@@ -444,7 +444,7 @@ pub fn main(a: &Args, con: &Console) -> Result<i32> {
         return Err(fail(2, "x86sim test: --shards / --shard-on run tests: not with --enumerate-tests, --also-on or --build-only"));
     }
     let mut base = strip_args(&ta_argv, &DROP_WITH_VALUE, &DROP);
-    let out = std::path::absolute(a.out.clone().map(PathBuf::from).unwrap_or_else(|| super::scratch(&format!("shards-{}", super::strftime(super::now(), "%Y%m%d-%H%M%S", false)))))?;
+    let out = std::path::absolute(a.out.clone().map(PathBuf::from).unwrap_or_else(|| super::scratch(&format!("shards-{}", super::strftime(crate::now(), "%Y%m%d-%H%M%S", false)))))?;
     std::fs::create_dir_all(&out)?;
     let quiet = a.quiet || a.json.as_deref() == Some("-");
     let lines = std::sync::Mutex::new(vec![]);

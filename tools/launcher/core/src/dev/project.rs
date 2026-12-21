@@ -93,10 +93,6 @@ pub struct Project {
     pub app: Option<PathBuf>,
 }
 
-fn read(p: &Path) -> Option<String> {
-    std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
 /// A directory's entries, sorted
 pub(crate) fn entries(d: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
@@ -114,7 +110,7 @@ fn newest(v: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
 }
 
 pub(crate) fn package_json(d: &Path) -> Option<serde_json::Value> {
-    serde_json::from_str(&read(&d.join("package.json"))?).ok()
+    serde_json::from_str(&crate::fsx::text(&d.join("package.json"))?).ok()
 }
 
 pub(crate) fn has_dep(pj: &serde_json::Value, name: &str) -> bool {
@@ -174,15 +170,15 @@ pub struct RustApp {
 impl RustApp {
     pub fn find(d: &Path) -> Option<RustApp> {
         let crate_dir = [d.to_path_buf(), d.join("src-tauri")].into_iter().find(|c| c.join("Cargo.toml").is_file())?;
-        let manifest: toml::Table = read(&crate_dir.join("Cargo.toml"))?.parse().ok()?;
+        let manifest: toml::Table = crate::fsx::text(&crate_dir.join("Cargo.toml"))?.parse().ok()?;
         let mut name = tstr(&manifest, &["package", "name"])?.to_string();
         let mut bundle = None;
-        if let Some(j) = read(&crate_dir.join("tauri.conf.json")).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+        if let Some(j) = crate::fsx::text(&crate_dir.join("tauri.conf.json")).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
             bundle = j["identifier"].as_str().map(String::from);
             name = j["productName"].as_str().map(String::from).unwrap_or(name);
         }
         for dd in [&crate_dir, d] {
-            if let Some(dx) = read(&dd.join("Dioxus.toml")).and_then(|t| t.parse::<toml::Table>().ok()) {
+            if let Some(dx) = crate::fsx::text(&dd.join("Dioxus.toml")).and_then(|t| t.parse::<toml::Table>().ok()) {
                 name = tstr(&dx, &["application", "name"]).map(String::from).unwrap_or(name);
                 bundle = tstr(&dx, &["bundle", "identifier"]).map(String::from).or(bundle);
             }
@@ -206,13 +202,13 @@ impl RustApp {
 // --- generators, .NET ---------------------------------------------------------------------------------------------
 
 fn gen_kind(d: &Path) -> Option<Kind> {
-    if ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"].iter().any(|f| read(&d.join(f)).is_some_and(|t| t.contains("rules_apple"))) {
+    if ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"].iter().any(|f| crate::fsx::text(&d.join(f)).is_some_and(|t| t.contains("rules_apple"))) {
         return Some(Kind::Bazel);
     }
-    if read(&d.join("Project.swift")).is_some_and(|t| t.contains("import ProjectDescription")) {
+    if crate::fsx::text(&d.join("Project.swift")).is_some_and(|t| t.contains("import ProjectDescription")) {
         return Some(Kind::Tuist);
     }
-    if read(&d.join("project.yml")).is_some_and(|y| y.lines().any(|l| l.starts_with("targets:") || l.starts_with("include:"))) {
+    if crate::fsx::text(&d.join("project.yml")).is_some_and(|y| y.lines().any(|l| l.starts_with("targets:") || l.starts_with("include:"))) {
         return Some(Kind::Xcodegen);
     }
     (d.join("Cartfile").is_file() && has_xcode(d)).then_some(Kind::Carthage)
@@ -235,12 +231,12 @@ fn targets_ios(text: &str) -> bool {
 
 /// The .csproj of a .NET for iOS app in D (one whose target frameworks include net*-ios)
 pub fn csproj(d: &Path) -> Option<PathBuf> {
-    entries(d).into_iter().find(|p| ext_is(p, "csproj") && targets_ios(&read(p).unwrap_or_default()))
+    entries(d).into_iter().find(|p| ext_is(p, "csproj") && targets_ios(&crate::fsx::text(p).unwrap_or_default()))
 }
 
 /// A .NET app's (assembly name, bundle id)
 pub fn dotnet_names(d: &Path, csproj: &Path) -> (String, String) {
-    let text = read(csproj).unwrap_or_default();
+    let text = crate::fsx::text(csproj).unwrap_or_default();
     let name = msbuild_tag(&text, "AssemblyName").map(String::from).unwrap_or_else(|| csproj.file_stem().unwrap_or_default().to_string_lossy().into_owned());
     let bundle = msbuild_tag(&text, "ApplicationId")
         .map(String::from)
@@ -326,7 +322,7 @@ pub fn shell_native_dir(d: &Path, k: Kind) -> PathBuf {
         Kind::Cordova | Kind::Nativescript => d.join("platforms/ios"),
         // capacitor.config.json's ios.path moves ios/ (capacitor.config.ts: the default)
         _ => {
-            let cfg: Option<serde_json::Value> = read(&d.join("capacitor.config.json")).and_then(|t| serde_json::from_str(&t).ok());
+            let cfg: Option<serde_json::Value> = crate::fsx::text(&d.join("capacitor.config.json")).and_then(|t| serde_json::from_str(&t).ok());
             d.join(cfg.as_ref().and_then(|c| c["ios"]["path"].as_str()).unwrap_or("ios")).join("App")
         }
     }
@@ -360,7 +356,7 @@ fn yml_value(text: &str, key: &str) -> Option<String> {
 
 /// The assignments of an xtool.env (shell: KEY=value, quoted, comments, `export`), later ones winning
 pub fn env_file(d: &Path) -> std::collections::HashMap<String, String> {
-    let text = read(&d.join("xtool.env")).unwrap_or_default();
+    let text = crate::fsx::text(&d.join("xtool.env")).unwrap_or_default();
     shlex::split(&text)
         .unwrap_or_default()
         .into_iter()
@@ -386,7 +382,7 @@ pub fn describe(d: &Path) -> Result<Project> {
         Kind::Rust => RustApp::find(&d).map(|r| (r.name, r.bundle_id.unwrap_or_default())).unwrap_or_default(),
         Kind::Dotnet => dotnet_names(&d, &csproj(&d).unwrap_or_default()),
         _ => {
-            let y = read(&d.join("xtool.yml")).unwrap_or_default();
+            let y = crate::fsx::text(&d.join("xtool.yml")).unwrap_or_default();
             (yml_value(&y, "product").unwrap_or_else(|| d.file_name().unwrap_or_default().to_string_lossy().into_owned()), yml_value(&y, "bundleID").unwrap_or_default())
         }
     };

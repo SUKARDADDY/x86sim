@@ -130,7 +130,7 @@ impl Lines {
         let device = f.device.as_deref().or(self.device.as_deref());
         if self.json {
             let mut m = Map::new();
-            m.insert("ts".into(), ((crate::services::now() * 1000.0).round() / 1000.0).into());
+            m.insert("ts".into(), ((crate::now() * 1000.0).round() / 1000.0).into());
             m.insert("level".into(), level.as_str().to_ascii_lowercase().into());
             m.insert("component".into(), component.into());
             if let Some(d) = device {

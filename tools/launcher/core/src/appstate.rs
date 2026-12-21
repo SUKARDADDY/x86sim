@@ -85,10 +85,6 @@ pub fn installed(inst: &Instance) -> Result<HashMap<String, Value>> {
     Ok(apps.into_iter().collect())
 }
 
-pub(crate) fn read(p: &str) -> String {
-    std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
-}
-
 /// A path inside Darling as the Linux path
 pub(crate) fn linux_path(p: &str) -> String {
     for pre in ["/private/Volumes/SystemRoot", "/Volumes/SystemRoot"] {
@@ -112,19 +108,8 @@ pub(crate) struct Row {
 
 impl Row {
     fn read(pid: u32) -> Option<Self> {
-        let stat = read(&format!("/proc/{pid}/stat"));
-        let sampled = Instant::now();
-        let (head, rest) = stat.rsplit_once(')')?;
-        let f: Vec<&str> = rest.split_whitespace().collect();
-        let n = |i: usize| f.get(i)?.parse::<u64>().ok();
-        Some(Row {
-            ppid: n(1)? as u32,
-            comm: head.split_once('(').map(|x| x.1.to_string()).unwrap_or_default(),
-            ticks: n(11)? + n(12)?,
-            sampled,
-            start: n(19)?,
-            state: f.first()?.chars().next()?,
-        })
+        let s = crate::boot::proc::Proc(pid).stat()?;
+        Some(Row { ppid: s.ppid, comm: s.comm, ticks: s.ticks, sampled: Instant::now(), start: s.start, state: s.state })
     }
 
     // The PID is the map key. A new start time means it belongs to a different process.
@@ -178,7 +163,7 @@ pub(crate) fn ns_pid(p: u32) -> u32 {
 
 /// Read the phone's command lines once per query, even when matching every installed bundle.
 fn phone_cmdlines(inst: &Instance, procs: &HashMap<u32, Row>) -> Vec<(u32, String)> {
-    phone_pids(inst, procs).into_iter().map(|p| (p, read(&format!("/proc/{p}/cmdline")))).collect()
+    phone_pids(inst, procs).into_iter().map(|p| (p, crate::fsx::read(&format!("/proc/{p}/cmdline")))).collect()
 }
 
 /// The Linux pids of an app's process(es) on the phone: its executable (or arm64host loading it) by path
@@ -303,11 +288,11 @@ pub(crate) fn launchd_log(inst: &Instance) -> String {
 
 fn launchd_log_at(inst: &Instance, state: &std::path::Path, prefix: &std::path::Path) -> String {
     let own = prefix.join(format!("private/var/tmp/com.apple.CoreSimulator.SimDevice.{}/launchd.log", inst.udid));
-    let t = read(&own.to_string_lossy());
+    let t = crate::fsx::read(&own);
     if !t.is_empty() {
         return t;
     }
-    read(&state.join("launchd.log").to_string_lossy())
+    crate::fsx::read(&state.join("launchd.log"))
 }
 
 /// The newest abort line in a file: simshim's records ("<time> abort_with_reason namespace 1 code 0x2a: ...") or the
@@ -344,7 +329,7 @@ fn translator_dirs(prefix: &std::path::Path) -> [PathBuf; 2] {
 
 /// The translator's log of one process of this boot (`exe`: its executable's file name), empty when it has none
 pub fn translator_log(inst: &Instance, exe: &str, pid: i64) -> String {
-    read(&translator_dirs(&dirs(inst).1)[0].join(format!("{exe}.{pid}.log")).to_string_lossy())
+    crate::fsx::read(&translator_dirs(&dirs(inst).1)[0].join(format!("{exe}.{pid}.log")))
 }
 
 /// Why a process of `exe` aborted, newest first by file time: simshim's records in the device's log folder
@@ -374,7 +359,7 @@ pub fn abort_reason(inst: &Instance, exe: &str, pid: Option<u32>, max_age: Durat
         }
     }
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.into_iter().find_map(|(_, p)| abort_line(&read(&p.to_string_lossy())))
+    files.into_iter().find_map(|(_, p)| abort_line(&crate::fsx::read(&p)))
 }
 
 /// The pid of launchd's line ("... [1853]) <Notice>: exited ...")
@@ -468,10 +453,9 @@ pub fn states(inst: &Instance, bundle: Option<&str>) -> Result<AppStates> {
     // (the exits since the phone's last pool reset: mark_exits)
     let (state, prefix) = dirs(inst);
     let log = launchd_log_at(inst, &state, &prefix);
-    let log = since_mark(&log, &read(&exits_mark(&state).to_string_lossy()));
-    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
-    let btime: f64 = read("/proc/stat").lines().find_map(|l| l.strip_prefix("btime ")).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let log = since_mark(&log, &crate::fsx::read(&exits_mark(&state)));
+    let (hz, btime) = (crate::boot::proc::hz(), crate::boot::proc::boot_time());
+    let now = crate::now();
     let procs = scan();
     let cmdlines = phone_cmdlines(inst, &procs);
     let want: Vec<String> = match bundle {
@@ -497,7 +481,7 @@ pub fn states(inst: &Instance, bundle: Option<&str>) -> Result<AppStates> {
                     pid,
                     host_pid: p,
                     state: ui_state(inst, pid, row, &sb, &marks, start),
-                    memory_mb: mb(status_kb(&read(&format!("/proc/{p}/status")), "VmRSS:")),
+                    memory_mb: mb(status_kb(&crate::fsx::read(&format!("/proc/{p}/status")), "VmRSS:")),
                     cpu_pct: *cpu_pct,
                     uptime_ms: ((now - start).max(0.0) * 1000.0) as u64,
                 })
