@@ -3,7 +3,7 @@
 //! manifests are read with regular expressions, as a hint, never run.
 use super::{nz, relpath, repr_opt, repr_str, sw_sy, walk, Generator};
 use crate::dev::pbxproj;
-use crate::dev::xcbuild::path::{basename, join};
+use crate::dev::pypath::{basename, join};
 use indexmap::IndexMap;
 use plist::{Dictionary, Value};
 use std::collections::{BTreeMap, BTreeSet};

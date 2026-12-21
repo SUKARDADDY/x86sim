@@ -846,23 +846,19 @@ pub fn main(argv: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
-
-    fn fixtures() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/dev/fixtures/mapc")
-    }
+    use crate::dev::testutil::fixtures;
 
     /// Apple's mapc (Xcode 27.2) on make_mapping.py's mapping models, byte for byte
     #[test]
     fn goldens() {
-        let gold = fixtures().join("golden");
+        let gold = fixtures("mapc").join("golden");
         let mut n = 0;
         for e in std::fs::read_dir(&gold).unwrap() {
             let p = e.unwrap().path();
             let Some(stem) = p.file_stem().and_then(|s| s.to_str()).filter(|_| p.extension().is_some_and(|x| x == "cdm")) else {
                 continue;
             };
-            let src = fixtures().join(format!("src/{stem}.xcmappingmodel"));
+            let src = fixtures("mapc").join(format!("src/{stem}.xcmappingmodel"));
             let (cdm, warnings) = compile(&std::fs::read(src.join("xcmapping.xml")).unwrap(), &format!("{stem}.xcmappingmodel")).ok().expect(stem);
             if cdm != std::fs::read(&p).unwrap() {
                 let ours = std::env::temp_dir().join(format!("{stem}.cdm"));

@@ -423,7 +423,7 @@ pub fn plutil(argv: Vec<OsString>) -> Result<i32> {
             for f in files {
                 let dest = match (out, ext) {
                     (Some(o), _) => o.clone(),
-                    (None, Some(e)) => format!("{}.{e}", super::xcbuild::path::splitext(f).0),
+                    (None, Some(e)) => format!("{}.{e}", super::pypath::splitext(f).0),
                     (None, None) => f.clone(),
                 };
                 write(&dest, &dump(&load(f)?, fmt)?)?;
@@ -939,7 +939,7 @@ pub fn xcodebuild_flutter(args: Vec<OsString>) -> Result<i32> {
 
 /// "Xcode V\nBuild version B" from the SDK xtool built (Flutter and React Native ask it)
 pub(crate) fn xcode_version() {
-    let (x, b) = super::ship::stamp::xcode_version().unwrap_or(("27.0".into(), "27A266a".into()));
+    let (x, b) = super::ship::stamp::xcode_or_default();
     println!("Xcode {x}\nBuild version {b}");
 }
 

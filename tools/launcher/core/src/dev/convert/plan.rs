@@ -2,7 +2,7 @@
 //! sources the package scan reads
 use super::{exists, ids, is_dir, listdir, nz, relpath, repr_opt, repr_str, setting, walk_files, Generator, Line};
 use crate::dev::pbxproj;
-use crate::dev::xcbuild::path::{basename, dirname, join, normpath, splitext};
+use crate::dev::pypath::{basename, dirname, join, normpath, splitext};
 use anyhow::Result;
 use plist::Dictionary;
 use std::collections::BTreeSet;
@@ -422,7 +422,7 @@ impl Generator {
                 continue;
             }
             match crate::dev::intentbuilder::generate(std::path::Path::new(&self.proj(p)), &dir, false, &Default::default()) {
-                Ok(files) => out.extend(files.into_iter().map(|f| (format!("Sources/{target}/Generated/{}/{}", basename(p), basename(&f)), super::super::xcbuild::path::abspath(&f)))),
+                Ok(files) => out.extend(files.into_iter().map(|f| (format!("Sources/{target}/Generated/{}/{}", basename(p), basename(&f)), super::super::pypath::abspath(&f)))),
                 Err(e) => self.warn(format!("intentbuilderc failed for {p} (rc=1): error: {e:#}")),
             }
         }

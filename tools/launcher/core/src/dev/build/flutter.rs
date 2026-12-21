@@ -96,12 +96,6 @@ impl Env {
         ensure!(ok, fail(what()));
         Ok(())
     }
-
-    fn quiet(&self, c: &mut Command) -> Result<()> {
-        let ok = c.status().with_context(|| format!("{:?}", c.get_program()))?.success();
-        ensure!(ok, "{:?} failed", c.get_program());
-        Ok(())
-    }
 }
 
 fn cp(args: &[&OsStr]) -> Result<()> {
@@ -416,7 +410,7 @@ fn build_for(dir: &Path, defines: &[String], sim: bool, install: bool, kernel: O
     let fws = bundle.join("Frameworks");
     cp(&[products.join("Runner").as_os_str(), bundle.join("Runner").as_os_str()])?;
     if !sim {
-        e.quiet(e.cmd("strip").arg("-x").arg(bundle.join("Runner")))?;
+        crate::dev::sh(e.cmd("strip").arg("-x").arg(bundle.join("Runner")))?;
     }
     for b in glob_dir(&products, "", ".bundle").into_iter().filter(|b| b.is_dir()) {
         cp(&["-R".as_ref(), b.as_os_str(), bundle.as_os_str()])?;
@@ -465,7 +459,7 @@ fn build_for(dir: &Path, defines: &[String], sim: bool, install: bool, kernel: O
         std::fs::create_dir_all(&appex)?;
         cp(&[ext_products.join(&x.name).as_os_str(), appex.join(&x.name).as_os_str()])?;
         if !sim {
-            e.quiet(e.cmd("strip").arg("-x").arg(appex.join(&x.name)))?;
+            crate::dev::sh(e.cmd("strip").arg("-x").arg(appex.join(&x.name)))?;
         }
         cp(&[x.info_plist.as_os_str(), appex.join("Info.plist").as_os_str()])?;
         if sim {

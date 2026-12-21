@@ -20,7 +20,7 @@
 use super::super::stream;
 use super::Say;
 use crate::aot::repo_root;
-use crate::dev::xcbuild::path::relpath;
+use crate::dev::pypath::relpath;
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};

@@ -49,11 +49,6 @@ pub fn pick_manifest<'a>(versions: &'a [String], ios: &str) -> Option<&'a String
     versions.iter().rfind(|v| !v.contains('-') && v.rsplit_once('.').is_some_and(|(a, _)| a == ios))
 }
 
-/// Xcode's DTXcode for a version: its digits, padded to four (27.2 -> 2720)
-pub fn dt_xcode(v: &str) -> String {
-    format!("{:0<4}", v.replace('.', ""))
-}
-
 fn log(say: Say, s: &str) {
     say(&format!("[dotnet] {s}"));
 }
@@ -191,7 +186,7 @@ pub fn xcode_app(x: &Path, bundle: &Path, ios: &str) -> Result<()> {
     let dict = |kv: &[(&str, String)]| kv.iter().map(|(k, v)| (k.to_string(), plist::Value::String(v.clone()))).collect::<plist::Dictionary>();
     plist::to_file_xml(
         c.join("Info.plist"),
-        &dict(&[("CFBundleIdentifier", "com.apple.dt.Xcode".into()), ("CFBundleName", "Xcode".into()), ("CFBundleShortVersionString", ios.into()), ("DTXcode", dt_xcode(ios))]),
+        &dict(&[("CFBundleIdentifier", "com.apple.dt.Xcode".into()), ("CFBundleName", "Xcode".into()), ("CFBundleShortVersionString", ios.into()), ("DTXcode", crate::dev::ship::stamp::dt_xcode(ios).unwrap_or_default().into())]),
     )?;
     plist::to_file_xml(c.join("version.plist"), &dict(&[("CFBundleShortVersionString", ios.into()), ("ProductBuildVersion", "linux".into()), ("ProjectName", "IDEFrameworks".into())]))?;
     Ok(())
@@ -210,7 +205,7 @@ mod tests {
         let vs: Vec<String> = ["26.2.10233", "27.2.10001", "27.2.10002-preview.1", "27.2.10005", "27.20.1"].map(String::from).to_vec();
         assert_eq!(pick_manifest(&vs, "27.2").unwrap(), "27.2.10005");
         assert!(pick_manifest(&vs, "28.0").is_none());
-        assert_eq!(dt_xcode("27.2"), "2720");
-        assert_eq!(dt_xcode("26.0.1"), "2601");
+        assert_eq!(crate::dev::ship::stamp::dt_xcode("27.2").unwrap(), "2720");
+        assert_eq!(crate::dev::ship::stamp::dt_xcode("26.0.1").unwrap(), "2601");
     }
 }

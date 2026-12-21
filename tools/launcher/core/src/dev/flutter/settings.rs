@@ -7,7 +7,7 @@
 use crate::dev::convert::Generator;
 use crate::dev::pbxproj;
 use crate::exit::Exit;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use plist::{Dictionary, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -287,14 +287,10 @@ pub fn info_plist(ios: &Path, src: &Path, icon: &Path, out: &Path, k: &InfoKeys)
     if !k.simulator {
         info.insert("UIRequiredDeviceCapabilities".into(), Value::Array(vec![s("arm64")]));
     }
-    // DTXcode / DTXcodeBuild: the Xcode the SDK was built from (setup keeps its version.plist beside the SDK cache)
-    if let Some(p) = crate::dev::ship::glob_dir(&crate::dev::home().join(".cache/xtool"), "darwin-", ".xtoolsdk.version.plist").last() {
-        let v = crate::dev::ship::dict(p)?;
-        let get = |k: &str| v.get(k).and_then(Value::as_string).unwrap_or_default().to_string();
-        let mut parts: Vec<String> = get("CFBundleShortVersionString").split('.').map(String::from).collect();
-        parts.resize(3.max(parts.len()), "0".into());
-        info.insert("DTXcode".into(), s(&format!("{:02}{}{}", parts[0].parse::<u32>()?, parts[1], parts[2])));
-        info.insert("DTXcodeBuild".into(), s(&get("ProductBuildVersion")));
+    // DTXcode / DTXcodeBuild: the Xcode the SDK was built from
+    if let Ok((version, build)) = crate::dev::ship::stamp::xcode_version() {
+        info.insert("DTXcode".into(), s(&crate::dev::ship::stamp::dt_xcode(&version).context("Xcode version")?));
+        info.insert("DTXcodeBuild".into(), s(&build));
     }
     crate::dev::ship::write_binary(out, info)
 }

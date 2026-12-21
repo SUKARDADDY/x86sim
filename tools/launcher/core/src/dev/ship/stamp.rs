@@ -32,9 +32,11 @@ pub fn sdk_version() -> Result<(u32, serde_json::Value)> {
     Ok((n[0] << 16 | n[1] << 8 | n[2], s))
 }
 
-/// Xcode's version and build: the version.plist setup keeps beside the SDK cache, else XCODE_VERSION / XCODE_BUILD
+/// Xcode's version and build: the version.plist setup keeps beside the SDK cache (or the copy in the SDK bundle), else
+/// XCODE_VERSION / XCODE_BUILD
 pub fn xcode_version() -> Result<(String, String)> {
-    if let Some(p) = super::glob_dir(&crate::dev::home().join(".cache/xtool"), "darwin-", ".xtoolsdk.version.plist").pop() {
+    let cached = super::glob_dir(&crate::dev::home().join(".cache/xtool"), "darwin-", ".xtoolsdk.version.plist").pop();
+    if let Some(p) = cached.or_else(|| Some(crate::dev::darwin_bundle().join("version.plist")).filter(|p| p.is_file())) {
         let d = dict(&p)?;
         let s = |k: &str| d.get(k).and_then(Value::as_string).map(str::to_string).with_context(|| format!("{} has no {k}", p.display()));
         return Ok((s("CFBundleShortVersionString")?, s("ProductBuildVersion")?));
@@ -43,6 +45,18 @@ pub fn xcode_version() -> Result<(String, String)> {
         (Ok(v), Ok(b)) if !v.is_empty() && !b.is_empty() => Ok((v, b)),
         _ => bail!("no Xcode version recorded with the SDK; set XCODE_VERSION (27.0) and XCODE_BUILD (27A266a)"),
     }
+}
+
+/// Xcode's DTXcode for a version: the major in two digits, then minor and patch (27.2 -> 2720, 26.0.1 -> 2601)
+pub fn dt_xcode(v: &str) -> Option<String> {
+    let mut p: Vec<&str> = v.split('.').collect();
+    p.resize(3.max(p.len()), "0");
+    Some(format!("{:02}{}{}", p[0].parse::<u32>().ok()?, p[1], p[2]))
+}
+
+/// [`xcode_version`], else Xcode 27.0's
+pub fn xcode_or_default() -> (String, String) {
+    xcode_version().unwrap_or(("27.0".into(), "27A266a".into()))
 }
 
 /// The app and each PlugIns/*.appex, sorted
@@ -62,8 +76,6 @@ pub fn stamp(app: &Path, build_number: &str) -> Result<String> {
         .context("SystemVersion.plist has no ProductBuildVersion")?
         .to_string();
     let (xv, xb) = xcode_version()?;
-    let mut p: Vec<&str> = xv.split('.').collect();
-    p.resize(3, "0");
     let ver = settings["Version"].as_str().unwrap_or_default().to_string();
     let canonical = settings["CanonicalName"].as_str().context("SDKSettings.json has no CanonicalName")?.to_string();
     let keys: [(&str, String); 9] = [
@@ -74,7 +86,7 @@ pub fn stamp(app: &Path, build_number: &str) -> Result<String> {
         ("DTPlatformVersion", ver.clone()),
         ("DTSDKBuild", sdk_build.clone()),
         ("DTSDKName", canonical.clone()),
-        ("DTXcode", format!("{:02}{}{}", p[0].parse::<u32>().context("Xcode version")?, p[1], p[2])),
+        ("DTXcode", dt_xcode(&xv).context("Xcode version")?),
         ("DTXcodeBuild", xb.clone()),
     ];
     let mut app_info: Option<plist::Dictionary> = None;

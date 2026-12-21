@@ -1,7 +1,8 @@
 //! Python's text forms where the SDK tools' output carries them: float `repr` / `%g`, string `repr` in error lines, and
 //! `float()` / `int()` parsing of attribute values (ibtool, momc and xcstringstool write what the Python originals did)
 
-/// `repr(f64)`: the shortest correctly rounded digits, scientific below 1e-4 and from 1e16
+/// `repr(f64)`: the shortest correctly rounded digits, scientific below 1e-4 and from 1e16 (also how Xcode's typed
+/// values and the XCTest parity goldens write a float)
 pub fn repr_f64(v: f64) -> String {
     if v.is_nan() {
         return "nan".into();
@@ -32,6 +33,85 @@ pub fn repr_f64(v: f64) -> String {
         let m = if digits.len() > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits };
         format!("{sign}{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
     }
+}
+
+/// `json.dumps(v, indent=N)`, or with no indent on one line (", " / ": "): non-ASCII and DEL escaped, floats as
+/// `repr`. Keys come in the value's order (a serde_json::Value's are sorted, as `sort_keys=True` sorts them).
+pub fn json<T: serde::Serialize>(v: &T, indent: Option<usize>) -> String {
+    use std::io::{Result, Write};
+    struct Py {
+        indent: Option<usize>,
+        depth: usize,
+        filled: bool,
+    }
+    impl Py {
+        fn item<W: ?Sized + Write>(&mut self, w: &mut W, first: bool) -> Result<()> {
+            match self.indent {
+                Some(n) => write!(w, "{}\n{}", if first { "" } else { "," }, " ".repeat(n * self.depth)),
+                None if first => Ok(()),
+                None => w.write_all(b", "),
+            }
+        }
+        fn open<W: ?Sized + Write>(&mut self, w: &mut W, c: &[u8]) -> Result<()> {
+            (self.depth, self.filled) = (self.depth + 1, false);
+            w.write_all(c)
+        }
+        fn close<W: ?Sized + Write>(&mut self, w: &mut W, c: &[u8]) -> Result<()> {
+            self.depth -= 1;
+            if let (Some(n), true) = (self.indent, self.filled) {
+                write!(w, "\n{}", " ".repeat(n * self.depth))?;
+            }
+            self.filled = true;
+            w.write_all(c)
+        }
+    }
+    impl serde_json::ser::Formatter for Py {
+        fn begin_array<W: ?Sized + Write>(&mut self, w: &mut W) -> Result<()> {
+            self.open(w, b"[")
+        }
+        fn end_array<W: ?Sized + Write>(&mut self, w: &mut W) -> Result<()> {
+            self.close(w, b"]")
+        }
+        fn begin_array_value<W: ?Sized + Write>(&mut self, w: &mut W, first: bool) -> Result<()> {
+            self.item(w, first)
+        }
+        fn end_array_value<W: ?Sized + Write>(&mut self, _: &mut W) -> Result<()> {
+            self.filled = true;
+            Ok(())
+        }
+        fn begin_object<W: ?Sized + Write>(&mut self, w: &mut W) -> Result<()> {
+            self.open(w, b"{")
+        }
+        fn end_object<W: ?Sized + Write>(&mut self, w: &mut W) -> Result<()> {
+            self.close(w, b"}")
+        }
+        fn begin_object_key<W: ?Sized + Write>(&mut self, w: &mut W, first: bool) -> Result<()> {
+            self.item(w, first)
+        }
+        fn begin_object_value<W: ?Sized + Write>(&mut self, w: &mut W) -> Result<()> {
+            w.write_all(b": ")
+        }
+        fn end_object_value<W: ?Sized + Write>(&mut self, _: &mut W) -> Result<()> {
+            self.filled = true;
+            Ok(())
+        }
+        fn write_f64<W: ?Sized + Write>(&mut self, w: &mut W, v: f64) -> Result<()> {
+            w.write_all(repr_f64(v).as_bytes())
+        }
+        fn write_string_fragment<W: ?Sized + Write>(&mut self, w: &mut W, s: &str) -> Result<()> {
+            for c in s.chars() {
+                if (c as u32) < 0x7f {
+                    write!(w, "{c}")?;
+                } else {
+                    c.encode_utf16(&mut [0; 2]).iter().try_for_each(|u| write!(w, "\\u{u:04x}"))?;
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut buf = vec![];
+    let _ = v.serialize(&mut serde_json::Serializer::with_formatter(&mut buf, Py { indent, depth: 0, filled: false }));
+    String::from_utf8(buf).unwrap_or_default()
 }
 
 /// `f"{v:.{prec}g}"` (`prec` significant digits, trailing zeros dropped)
@@ -169,6 +249,9 @@ mod tests {
             (-0.0, "-0.0"),
             (123456789.0, "123456789.0"),
             (1.5e300, "1.5e+300"),
+            (1.5e16, "1.5e+16"),
+            (0.0001, "0.0001"),
+            (0.031000137329101562, "0.031000137329101562"),
         ] {
             assert_eq!(repr_f64(v), r);
         }
@@ -180,6 +263,15 @@ mod tests {
         assert_eq!(float("abc"), None);
         assert_eq!(int("+7"), Some(7));
         assert_eq!(int("1.5"), None);
+    }
+
+    /// json.dumps (Python 3.13), indented and on one line
+    #[test]
+    fn json_as_python_dumps_it() {
+        let v = serde_json::json!({"b": [1, true, null, "é\"\n\x7f", 1e20, 1.0], "a": {}, "c": [], "d": {"x": "\u{1F600}"}});
+        assert_eq!(json(&v, Some(1)), "{\n \"a\": {},\n \"b\": [\n  1,\n  true,\n  null,\n  \"\\u00e9\\\"\\n\\u007f\",\n  1e+20,\n  1.0\n ],\n \"c\": [],\n \"d\": {\n  \"x\": \"\\ud83d\\ude00\"\n }\n}");
+        assert_eq!(json(&serde_json::json!({"isa": "X", "files": ["a", "b"]}), None), r#"{"files": ["a", "b"], "isa": "X"}"#);
+        assert_eq!(json(&serde_json::json!({"a": ["é", {}], "b": []}), Some(2)), "{\n  \"a\": [\n    \"\\u00e9\",\n    {}\n  ],\n  \"b\": []\n}");
     }
 
     #[test]

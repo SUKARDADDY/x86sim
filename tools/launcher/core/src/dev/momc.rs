@@ -5,7 +5,7 @@
 //! sourceLanguage is Objective-C (--swift-version changes nothing).
 use super::py::{repr_f64, repr_str};
 use super::pyplist::V;
-use super::xcbuild::path::abspath;
+use super::pypath::abspath;
 use super::xmltree::El;
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -1353,10 +1353,7 @@ pub fn main(argv: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn fixtures() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/dev/fixtures/momc")
-    }
+    use crate::dev::testutil::fixtures;
 
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -1377,7 +1374,7 @@ mod tests {
     /// A destination named .momd is the bundle (CocoaPods' `momc X.xcdatamodeld App.app/X.momd`), its folder must
     /// exist; another destination is a folder that must exist (Xcode 27.2's momc, checked on the Mac)
     fn bundle_destination() {
-        let (src, golden) = (fixtures().join("Model.xcdatamodeld"), fixtures().join("golden"));
+        let (src, golden) = (fixtures("momc").join("Model.xcdatamodeld"), fixtures("momc").join("golden"));
         let out = std::env::temp_dir().join(format!("x86sim-momc-dest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&out);
         std::fs::create_dir_all(out.join("App.app")).unwrap();
@@ -1393,7 +1390,7 @@ mod tests {
 
     #[test]
     fn golden_model() {
-        let (src, golden) = (fixtures().join("Model.xcdatamodeld"), fixtures().join("golden"));
+        let (src, golden) = (fixtures("momc").join("Model.xcdatamodeld"), fixtures("momc").join("golden"));
         let out = std::env::temp_dir().join(format!("x86sim-momc-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&out);
         std::fs::create_dir_all(&out).unwrap();
@@ -1409,7 +1406,7 @@ mod tests {
             assert_eq!(undated(std::fs::read_to_string(gen.join(f)).unwrap()), undated(std::fs::read_to_string(golden.join("gen").join(f)).unwrap()), "{f}");
         }
         let (_, models, _) = load_input(src.to_str().unwrap()).ok().unwrap();
-        let notes = std::fs::read_to_string(fixtures().join("compile.stderr")).unwrap();
+        let notes = std::fs::read_to_string(fixtures("momc").join("compile.stderr")).unwrap();
         for m in &models {
             assert!(notes.contains(&format!("Model {} version checksum: {}\n", m.name, checksum(m).ok().unwrap())), "{}", m.name);
         }
@@ -1423,7 +1420,7 @@ mod tests {
     /// .xcdatamodel); and the --dry-run listing
     #[test]
     fn golden_codegen() {
-        let dir = fixtures().join("codegen");
+        let dir = fixtures("momc").join("codegen");
         let undated = |t: String| t.lines().filter(|l| !l.starts_with("//  Created by")).collect::<Vec<_>>().join("\n");
         for (lang, src) in [("ObjC", "ObjC.xcdatamodeld"), ("Swift", "Swift.xcdatamodeld"), ("Imports", "Imports.xcdatamodel"), ("ImportsObjC", "ImportsObjC.xcdatamodel")] {
             let src = dir.join(src);

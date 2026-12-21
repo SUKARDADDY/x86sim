@@ -256,7 +256,7 @@ fn xtool() -> PathBuf {
 
 /// Whether SwiftPM lists the darwin SDK (an exact line: a broken bundle's warning also contains "darwin")
 pub fn registered() -> bool {
-    tc_command("swift").args(["sdk", "list"]).stderr(Stdio::null()).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l == "darwin"))
+    crate::dev::stdout(tc_command("swift").args(["sdk", "list"])).is_some_and(|o| o.lines().any(|l| l == "darwin"))
 }
 
 /// Registers the SDK bundle at DIR into the toolchain first on PATH (swift sdk install refuses to overwrite: cleared first)
@@ -723,6 +723,7 @@ pub fn survive_status(from: &str, say: Say) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dev::testutil::tmp;
 
     /// a swift on PATH outside its toolchain (swiftly's proxy) is resolved through the compiler's own answer, asked
     /// as `swift` (argv[0]) from / (no .swift-version of the current folder); a proxy that fails says why
@@ -803,13 +804,6 @@ mod tests {
 
     const EXP: &str = "epoch=6,darwinTools=1.2.0-x86sim.1,oam=1.4.1";
     const STALE: &str = "epoch=3,darwinTools=1.0.0,oam=1.3.0";
-
-    fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("x86sim-sdkstate-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
 
     fn sdk(dir: &Path, stamp: Option<&str>) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();

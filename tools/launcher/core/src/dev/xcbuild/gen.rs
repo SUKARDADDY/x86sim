@@ -98,74 +98,6 @@ pub(super) fn write_if_changed(p: &str, data: &[u8]) -> Result<()> {
     std::fs::write(p, data).with_context(|| p.to_string())
 }
 
-/// JSON as Python's json.dumps writes it (keys sorted, ASCII only; `indent`: one item a line): step files and the
-/// script phases' ids keep the bytes they had
-pub(crate) fn py_json(v: &serde_json::Value, indent: Option<usize>, depth: usize, out: &mut String) {
-    use serde_json::Value as J;
-    let nl = |out: &mut String, d: usize| {
-        if let Some(n) = indent {
-            out.push('\n');
-            out.push_str(&" ".repeat(n * d));
-        }
-    };
-    let sep = if indent.is_some() { "," } else { ", " };
-    match v {
-        J::Null => out.push_str("null"),
-        J::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        J::Number(n) => out.push_str(&n.to_string()),
-        J::String(s) => {
-            out.push('"');
-            for c in s.chars() {
-                match c {
-                    '"' => out.push_str("\\\""),
-                    '\\' => out.push_str("\\\\"),
-                    '\n' => out.push_str("\\n"),
-                    '\r' => out.push_str("\\r"),
-                    '\t' => out.push_str("\\t"),
-                    '\u{8}' => out.push_str("\\b"),
-                    '\u{c}' => out.push_str("\\f"),
-                    c if (c as u32) < 0x20 || (c as u32) > 0x7e && c != '\u{7f}' => {
-                        let mut b = [0u16; 2];
-                        c.encode_utf16(&mut b).iter().for_each(|u| out.push_str(&format!("\\u{u:04x}")));
-                    }
-                    c => out.push(c),
-                }
-            }
-            out.push('"');
-        }
-        J::Array(a) if a.is_empty() => out.push_str("[]"),
-        J::Array(a) => {
-            out.push('[');
-            for (i, x) in a.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(sep);
-                }
-                nl(out, depth + 1);
-                py_json(x, indent, depth + 1, out);
-            }
-            nl(out, depth);
-            out.push(']');
-        }
-        J::Object(o) if o.is_empty() => out.push_str("{}"),
-        J::Object(o) => {
-            let mut keys: Vec<&String> = o.keys().collect();
-            keys.sort();
-            out.push('{');
-            for (i, k) in keys.into_iter().enumerate() {
-                if i > 0 {
-                    out.push_str(sep);
-                }
-                nl(out, depth + 1);
-                py_json(&J::String(k.clone()), indent, depth + 1, out);
-                out.push_str(": ");
-                py_json(&o[k], indent, depth + 1, out);
-            }
-            nl(out, depth);
-            out.push('}');
-        }
-    }
-}
-
 fn to_json(v: &plist::Value) -> serde_json::Value {
     match v {
         plist::Value::Dictionary(d) => serde_json::Value::Object(d.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()),
@@ -176,8 +108,7 @@ fn to_json(v: &plist::Value) -> serde_json::Value {
 
 /// A script phase's id: 12 hex digits of the SHA-1 of the phase as JSON
 fn phase_id(ph: &plist::Dictionary) -> String {
-    let mut j = String::new();
-    py_json(&serde_json::Value::Object(ph.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()), None, 0, &mut j);
+    let j = crate::dev::py::json(&serde_json::Value::Object(ph.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()), None);
     crate::hex(&<sha1::Sha1 as sha1::Digest>::digest(j.as_bytes()))[..12].to_string()
 }
 
@@ -263,9 +194,7 @@ impl Gen {
         let kind = v["kind"].as_str().unwrap_or("").to_string();
         v["target"] = target.into();
         let p = path::join(&self.out, &format!("steps/{:04}-{kind}-{}.json", self.steps, c99ext(target)));
-        let mut text = String::new();
-        py_json(&v, Some(1), 0, &mut text);
-        write_if_changed(&p, text.as_bytes())?;
+        write_if_changed(&p, crate::dev::py::json(&v, Some(1)).as_bytes())?;
         Ok(p)
     }
 
@@ -827,17 +756,6 @@ fn s_isa(o: &plist::Dictionary) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn python_json() {
-        let v = serde_json::json!({"b": [1, true, null, "é\"\n"], "a": {}, "c": [], "d": {"x": "\u{1F600}"}});
-        let mut one = String::new();
-        py_json(&v, Some(1), 0, &mut one);
-        assert_eq!(one, "{\n \"a\": {},\n \"b\": [\n  1,\n  true,\n  null,\n  \"\\u00e9\\\"\\n\"\n ],\n \"c\": [],\n \"d\": {\n  \"x\": \"\\ud83d\\ude00\"\n }\n}");
-        let mut flat = String::new();
-        py_json(&serde_json::json!({"isa": "X", "files": ["a", "b"]}), None, 0, &mut flat);
-        assert_eq!(flat, r#"{"files": ["a", "b"], "isa": "X"}"#);
-    }
 
     #[test]
     fn header_map() {

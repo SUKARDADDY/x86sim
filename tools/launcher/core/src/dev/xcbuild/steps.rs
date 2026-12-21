@@ -1,5 +1,5 @@
 //! The actions of the ninja file, one step file each (gen.rs writes them, `x86sim tool xcbuild step FILE` runs one)
-use super::path;
+use crate::dev::pypath as path;
 use super::settings::modifier;
 use anyhow::{bail, Context, Result};
 use regex_lite::Regex;

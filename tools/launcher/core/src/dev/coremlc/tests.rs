@@ -1,14 +1,11 @@
 //! Apple's coremlc (Xcode 27.2) output for the fixture models (tests/dev/fixtures/coremlc: models/ from
 //! make_models.py, golden/<model>/<variant>/ from the Mac) against ours.
 use super::*;
+use crate::dev::testutil::fixtures;
 use std::path::Path;
 
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/dev/fixtures/coremlc")
-}
-
 fn models() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(fixtures().join("models")).unwrap().flatten().map(|e| e.path()).collect();
+    let mut v: Vec<PathBuf> = std::fs::read_dir(fixtures("coremlc").join("models")).unwrap().flatten().map(|e| e.path()).collect();
     v.sort();
     assert!(v.len() >= 8, "fixture models missing");
     v
@@ -32,7 +29,7 @@ fn swift_matches_apple() {
         let m = spec::load(&p).unwrap();
         let name = stem(&p);
         for (v, swift6, public, global) in variants {
-            let g = fixtures().join("golden").join(&name).join(v).join("gen").join(format!("{name}.swift"));
+            let g = fixtures("coremlc").join("golden").join(&name).join(v).join("gen").join(format!("{name}.swift"));
             let apple = std::fs::read_to_string(&g).unwrap_or_else(|_| panic!("{}", g.display()));
             let ours = swift::generate(&m, &names::ident(&name), &name, &swift::Opts { swift6, public, global });
             if ours != apple {
@@ -52,7 +49,7 @@ fn objc_matches_apple() {
         let class = names::ident(&name);
         let (h, mm) = objc::generate(&m, &class);
         for (ext, ours) in [("h", h), ("m", mm)] {
-            let g = fixtures().join("golden").join(&name).join("objc/gen").join(format!("{class}.{ext}"));
+            let g = fixtures("coremlc").join("golden").join(&name).join("objc/gen").join(format!("{class}.{ext}"));
             let apple = std::fs::read_to_string(&g).unwrap_or_else(|_| panic!("{}", g.display()));
             if ours != apple {
                 bad.push(format!("{name}.{ext}: {}", first_diff(&ours, &apple)));
@@ -68,7 +65,7 @@ fn metadata_matches_apple() {
     let mut bad = vec![];
     for p in models() {
         let name = stem(&p);
-        let g = fixtures().join("golden").join(&name).join("compile/metadata.json");
+        let g = fixtures("coremlc").join("golden").join(&name).join("compile/metadata.json");
         let Ok(apple) = std::fs::read_to_string(&g) else { continue };
         let ours = metadata::json(&spec::load(&p).unwrap(), &name);
         let (a, b): (serde_json::Value, serde_json::Value) = (serde_json::from_str(&ours).unwrap(), serde_json::from_str(&apple).unwrap());
@@ -98,7 +95,7 @@ fn metadata_matches_apple() {
 
 #[test]
 fn partial_plist_is_apples() {
-    assert_eq!(PARTIAL_PLIST, std::fs::read_to_string(fixtures().join("golden/Tiny/compile/partial.plist")).unwrap());
+    assert_eq!(PARTIAL_PLIST, std::fs::read_to_string(fixtures("coremlc").join("golden/Tiny/compile/partial.plist")).unwrap());
 }
 
 /// --dry-run's paths: Swift <name>.swift, Objective-C <class>.h and .m
@@ -108,7 +105,7 @@ fn dry_run_paths() {
         let name = stem(&p);
         let class = names::ident(&name);
         for (v, files) in [("swiftdry", vec![format!("{name}.swift")]), ("objcdry", vec![format!("{class}.h"), format!("{class}.m")])] {
-            let apple = std::fs::read_to_string(fixtures().join("golden").join(&name).join(v).join("stdout")).unwrap();
+            let apple = std::fs::read_to_string(fixtures("coremlc").join("golden").join(&name).join(v).join("stdout")).unwrap();
             let ours: String = files.iter().map(|f| format!("$OUT/gen/{f}\n")).collect();
             assert_eq!(ours, apple, "{name} {v}");
         }
@@ -117,10 +114,10 @@ fn dry_run_paths() {
 
 #[test]
 fn deployment_target_warning() {
-    let m = spec::load(&fixtures().join("models/Features.mlmodel")).unwrap();
+    let m = spec::load(&fixtures("coremlc").join("models/Features.mlmodel")).unwrap();
     for (cmd, v) in [("compile", "compile12"), ("generate", "gen12")] {
         let o = Opts { command: cmd.into(), platform: Some("ios".into()), deployment_target: Some("12.0".into()), ..Default::default() };
-        let apple = std::fs::read_to_string(fixtures().join("golden/Features").join(v).join("stderr")).unwrap();
+        let apple = std::fs::read_to_string(fixtures("coremlc").join("golden/Features").join(v).join("stderr")).unwrap();
         assert_eq!(target_warnings(&o, Some(&m)).join("\n") + "\n", apple);
     }
     let o = Opts { command: "compile".into(), platform: Some("ios".into()), deployment_target: Some("17.0".into()), ..Default::default() };
@@ -134,18 +131,18 @@ fn command_line() {
     assert!(o.dry_run && o.public && !o.global);
     assert_eq!((o.language.as_deref(), o.swift_version.as_deref(), o.platform.as_deref()), (Some("Swift"), Some("5.0"), Some("ios")));
     assert_eq!(o.output, PathBuf::from("/o"));
-    let bad = std::fs::read_to_string(fixtures().join("golden/cli/badcmd/stderr")).unwrap();
+    let bad = std::fs::read_to_string(fixtures("coremlc").join("golden/cli/badcmd/stderr")).unwrap();
     assert_eq!(format!("{}{USAGE}\n", parse(&a("frobnicate /a /b")).unwrap_err()), bad);
-    let usage = std::fs::read_to_string(fixtures().join("golden/cli/usage/stderr")).unwrap();
+    let usage = std::fs::read_to_string(fixtures("coremlc").join("golden/cli/usage/stderr")).unwrap();
     assert_eq!(format!("{}{USAGE}\n", parse(&[]).unwrap_err()), usage);
-    assert_eq!(std::fs::read_to_string(fixtures().join("golden/cli/version/stdout")).unwrap(), format!("{VERSION}\n"));
+    assert_eq!(std::fs::read_to_string(fixtures("coremlc").join("golden/cli/version/stdout")).unwrap(), format!("{VERSION}\n"));
     assert_eq!(file_url(Path::new("/a b/m.mlmodel")), "file:///a%20b/m.mlmodel");
 }
 
 /// A package's specification is the file its Manifest.json names
 #[test]
 fn package_spec() {
-    let p = fixtures().join("models/TinyPackage.mlpackage");
+    let p = fixtures("coremlc").join("models/TinyPackage.mlpackage");
     assert!(spec::spec_path(&p).unwrap().ends_with("Data/com.apple.CoreML/model.mlmodel"));
     assert_eq!(stem(&p), "TinyPackage");
 }

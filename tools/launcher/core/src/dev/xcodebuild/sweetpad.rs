@@ -2,7 +2,7 @@
 //! build stream (Xcode's lines held back for the log, diagnostics kept), the retries the stand-in makes, `settings
 //! show`, `scheme list`.
 use super::args::Args;
-use super::{die, helpers, py_json, say, Ctx};
+use super::{die, helpers, say, Ctx};
 use anyhow::{Context, Result};
 use indexmap::IndexMap;
 use regex_lite::Regex;
@@ -711,7 +711,7 @@ pub fn show_build_settings(x: &Ctx) -> Result<i32> {
             build_settings: &'a IndexMap<String, J>,
         }
         let rows: Vec<Row> = out.iter().map(|(t, st)| Row { action, target: t, build_settings: st }).collect();
-        super::out(&py_json(&rows, 2));
+        super::out(&crate::dev::py::json(&rows, Some(2)));
     } else {
         for (t, st) in &out {
             super::out(&format!("Build settings for action {action} and target {t}:"));
@@ -756,7 +756,7 @@ pub fn list_project(x: &Ctx) -> Result<i32> {
             body.extend([("targets", json!(targets)), ("configurations", json!(configs))]);
         }
         let top: IndexMap<&str, IndexMap<&str, J>> = IndexMap::from([(kind.word(), body)]);
-        super::out(&py_json(&top, 2));
+        super::out(&crate::dev::py::json(&top, Some(2)));
         return Ok(0);
     }
     if kind == super::args::Kind::Project {

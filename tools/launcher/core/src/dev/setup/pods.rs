@@ -73,7 +73,7 @@ pub fn install(say: &mut dyn FnMut(&str)) -> Result<i32> {
         say(&format!("CocoaPods {} (Ruby {}) already installed in {}", pinned(), rv.version, h.display()));
     } else {
         std::fs::create_dir_all(&h)?;
-        let have = Command::new(&ruby).args(["-e", "print RUBY_VERSION"]).stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let have = crate::dev::stdout(Command::new(&ruby).args(["-e", "print RUBY_VERSION"])).unwrap_or_default();
         if have != rv.version {
             say(&format!("== Ruby {} (Homebrew portable Ruby)", rv.version));
             let tmp = tempdir(&h, ".dl")?;

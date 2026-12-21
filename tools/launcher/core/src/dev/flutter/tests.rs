@@ -1,23 +1,10 @@
 //! The fork's Flutter tool tests (test_xcode_settings, test_gen_info_plist, gen-extensions --self-test,
 //! test_shell_package, test_weaklink, test_strip_frameworks) as Rust tests, on the fixtures in
 //! tests/dev/fixtures/flutter (Flutter 3.47.6's template, and the same with flavors).
+use crate::dev::testutil::{fixtures, tmp};
 use super::{extensions, macho, package, scripts, settings};
 use plist::Value;
 use std::path::{Path, PathBuf};
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/dev/fixtures/flutter")
-}
-
-/// A fresh temp dir (unique: tests run in parallel)
-fn tmp(name: &str) -> PathBuf {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!("x86sim-flutter-{name}-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 
 fn copy(from: &Path, to: &Path) {
     assert!(std::process::Command::new("cp").arg("-a").arg(from).arg(to).status().unwrap().success());
@@ -33,7 +20,7 @@ const DEBUG_XCCONFIG: &str = "9740EEB21CF90195004384FC";
 /// The stock ios/ dir at DEST, SETTINGS' lines added to configurations' buildSettings ("baseConfigurationReference =
 /// ID;" before them), XCCONFIG files written under Flutter/
 fn stock_ios(dest: &Path, settings: &[(&str, &[&str])], xcconfig: &[(&str, &[u8])]) -> PathBuf {
-    copy(&fixtures().join("stock"), dest);
+    copy(&fixtures("flutter").join("stock"), dest);
     let pbx = dest.join("Runner.xcodeproj/project.pbxproj");
     let mut text = std::fs::read_to_string(&pbx).unwrap();
     for (cfg, lines) in settings {
@@ -64,7 +51,7 @@ fn err<T>(r: anyhow::Result<T>) -> String {
 
 #[test]
 fn settings_levels_inherited_configurations() {
-    let stock = fixtures().join("stock");
+    let stock = fixtures("flutter").join("stock");
     assert_eq!(values(&stock, "Release", &["PRODUCT_BUNDLE_IDENTIFIER", "IPHONEOS_DEPLOYMENT_TARGET", "TARGETED_DEVICE_FAMILY"]), ["ly.example.stockApp", "15.0", "1,2"]);
     let t1 = tmp("levels");
     let t = t1.clone();
@@ -96,7 +83,7 @@ fn settings_levels_inherited_configurations() {
 
 #[test]
 fn flavors_pick_scheme_and_configuration() {
-    let (fl, stock) = (fixtures().join("flavors"), fixtures().join("stock"));
+    let (fl, stock) = (fixtures("flutter").join("flavors"), fixtures("flutter").join("stock"));
     let pick = |ios: &Path, f: &str| settings::flavor_configuration(ios, f, "Release");
     assert_eq!(pick(&fl, "dev").unwrap(), ("Release-dev".into(), "dev".into()));
     assert_eq!(
@@ -247,7 +234,7 @@ fn info_plist_expands_settings_and_xcconfigs() {
 fn extensions_plan() {
     let t = tmp("ext");
     let ios = t.join("App/ios");
-    let pbx = std::fs::read_to_string(fixtures().join("extensions/project.pbxproj")).unwrap();
+    let pbx = std::fs::read_to_string(fixtures("flutter").join("extensions/project.pbxproj")).unwrap();
     let widget = ios.join("Widget");
     for d in [ios.join("Runner.xcodeproj"), ios.join("Runner"), widget.join("Assets.xcassets/Color.colorset"), ios.join("Bare")] {
         std::fs::create_dir_all(d).unwrap();

@@ -1,24 +1,11 @@
 //! archive, -exportArchive, -create-xcframework, and what the Darwin SDK bundle answers (-version, -showsdks).
 use super::args::{glob, sim_platform};
-use super::{die, out, py_json, say, sweetpad, Ctx};
+use super::{die, out, say, sweetpad, Ctx};
 use anyhow::{Context, Result};
 use plist::{Dictionary, Value};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// (Xcode version, build) of the SDK bundle's version.plist, else xtool's cache's
-pub fn xcode_version() -> (String, String) {
-    let mut cands: Vec<PathBuf> = sweetpad::sdk_bundle().map(|b| vec![b.join("version.plist")]).unwrap_or_default();
-    cands.extend(glob(crate::dev::home().join(".cache/xtool/darwin-*.xtoolsdk.version.plist")));
-    for v in cands {
-        if let Ok(d) = plist::from_file::<_, Dictionary>(&v) {
-            let g = |k: &str, dflt: &str| d.get(k).and_then(Value::as_string).unwrap_or(dflt).to_string();
-            return (g("CFBundleShortVersionString", "27.0"), g("ProductBuildVersion", "27A0"));
-        }
-    }
-    ("27.0".into(), "27A266a".into())
-}
 
 /// The SDK's version as Xcode names .xctestrun files (iPhoneSimulator27.2.sdk -> 27.2)
 pub fn sdk_version(sdk: &str) -> String {
@@ -38,7 +25,7 @@ pub fn sdk_version(sdk: &str) -> String {
             )
         })
         .unwrap_or_default();
-    vs.into_iter().max_by_key(|v| crate::devices::vkey(v)).unwrap_or_else(|| xcode_version().0)
+    vs.into_iter().max_by_key(|v| crate::devices::vkey(v)).unwrap_or_else(|| crate::dev::ship::stamp::xcode_or_default().0)
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -94,7 +81,7 @@ pub fn sdks() -> Vec<Sdk> {
 pub fn show_sdks(json: bool) -> Result<()> {
     sweetpad::sdk_bundle()?;
     if json {
-        out(&py_json(&sdks(), 2));
+        out(&crate::dev::py::json(&sdks(), Some(2)));
     } else {
         print!("{}", sdks_text());
     }
@@ -172,7 +159,7 @@ pub fn version_and_sdks() -> String {
     if sweetpad::sdk_bundle().is_err() {
         return "\n".into();
     }
-    let (v, b) = xcode_version();
+    let (v, b) = crate::dev::ship::stamp::xcode_or_default();
     format!("Xcode {v}\nBuild version {b}\n\n{}", sdks_text())
 }
 

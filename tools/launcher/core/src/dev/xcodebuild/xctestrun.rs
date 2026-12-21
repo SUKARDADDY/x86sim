@@ -483,7 +483,7 @@ impl PlanForSweetpad {
         for t in d.get_mut("testTargets").and_then(J::as_array_mut).into_iter().flatten() {
             strip(Some(t), &PLAN_TARGET_TAGS.map(|p| p.0));
         }
-        replace(&path, super::py_json(&d, 2).as_bytes())?;
+        replace(&path, crate::dev::py::json(&d, Some(2)).as_bytes())?;
         Ok(PlanForSweetpad { path: Some((path, orig)) })
     }
 }
@@ -951,7 +951,7 @@ mod tests {
         let plan = json!({"configurations": [{"id": "1", "name": "Configuration 1", "options": {}}, {"id": "2", "name": "French", "options": {"language": "fr", "storeKitConfigurationFileReference": sk}}],
             "defaultOptions": {"storeKitConfigurationFileReference": sk}, "testTargets": [{"target": {"containerPath": "container:App.xcodeproj", "identifier": "T1", "name": "AppTests"}}], "version": 1});
         let path = d.join("P.xctestplan");
-        let orig = super::super::py_json(&plan, 2);
+        let orig = crate::dev::py::json(&plan, Some(2));
         std::fs::write(&path, &orig).unwrap();
         let x = Ctx::new(super::super::args::parse(&["-project".to_string(), d.join("App.xcodeproj").display().to_string(), "-testPlan".into(), "P".into()]).unwrap());
         assert!(!x.plan().any_extra());
