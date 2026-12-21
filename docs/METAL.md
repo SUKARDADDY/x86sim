@@ -160,8 +160,10 @@ running for other phones on that GPU keeps the environment it started with.
 In the guest (libsimshim): every render or compute pipeline `MTLSimDevice` refuses is logged with its functions and the
 compiler's message (the first 30 per process, on the app's stderr: `x86sim launch --console`, `x86sim logs`;
 `X86SIM_METAL_ERRLOG=0` off); `X86SIM_METAL_RETARGET=0|log` and `X86SIM_METAL_FBFETCH=0` switch the device-build
-workarounds (WORKAROUNDS.md). These three are read at boot (the environment or x86sim.env) and reach every process of
-the phone through sim.env, MTLCompilerService included.
+workarounds (WORKAROUNDS.md); `X86SIM_METAL_LIMITS=gpu` and `X86SIM_METAL_MAX_BUFFER_MB`, `_WORKING_SET_MB`,
+`_MAX_THREADS`, `_THREADS_XYZ`, `_TG_MEMORY_KB` (all unset by default) give apps other device limits than MTLSimDriver's
+fixed ones (see "Device limits" below). These are read at boot (the environment or x86sim.env) and reach every process
+of the phone through sim.env, MTLCompilerService included.
 Metal's shader cache hides a change of `X86SIM_METAL_RETARGET`: a function MTLCompilerService compiled once (with the
 retarget) is read from the cache (`com.apple.metal` in the process's `Library/Caches`, under the device's `data/`), so
 with `=0` the same metallib still works and only shaders not compiled before are refused. To see what `=0` does,
@@ -364,6 +366,43 @@ SUMMARY 23 passed 0 failed
 The device name, families and limits the app sees are the client's own (MTLSimDriver's `MTLSimDevice` hard-codes
 `featureProfile` 1 -> Common1, maxBufferLength 256 MB, "Apple iOS simulator GPU"), as on a Mac; the server's
 `registryID` (the Vulkan device's) and `hostFeatureProfile` come from us.
+
+### Device limits (`X86SIM_METAL_LIMITS`, `X86SIM_METAL_MAX_BUFFER_MB`, ...)
+
+MTLSimDriver's limits are its own, whatever the host can do, on a Mac as here. Each has a switch of its own, unset by
+default (MTLSimDriver's value, as Apple's simulator); `X86SIM_METAL_LIMITS=gpu` sets them all to what mtlvk and
+metal2vulkan back, and a switch of its own still wins over it:
+
+| Limit | MTLSimDriver | Where it comes from | Switch (its maximum) | `X86SIM_METAL_LIMITS=gpu` |
+|---|---|---|---|---|
+| `maxBufferLength` | 256 MB | `mov w0, #0x10000000` | `X86SIM_METAL_MAX_BUFFER_MB` (2048: metal2vulkan-runtime's `MAX_BUFFER_LENGTH`, which mtlvk's HELLO also reports) | 2048 MB |
+| `recommendedMaxWorkingSetSize` | 0 | not forwarded to the client (vkmtl gets mtlvk's 4 GiB in the HELLO) | `X86SIM_METAL_WORKING_SET_MB` (the phone's memory, `hw.memsize`: the host's; the value is advice to the app) | 4096 MB, mtlvk's HELLO value |
+| `maxTotalComputeThreadsPerThreadgroup` (every compute pipeline's `maxTotalThreadsPerThreadgroup` is at most this) | 512 | `_MTLDevice`'s limits table for `featureProfile` 1 | `X86SIM_METAL_MAX_THREADS` (1024, a pipeline's maximum in metal2vulkan) | 1024 |
+| `maxThreadsPerThreadgroup` | 512 x 512 x 64 | the smaller of its own 512 x 512 x 512 and the host's (vkmtl: 1024 x 1024 x 64) | `X86SIM_METAL_THREADS_XYZ` as `WxHxD` (1024x1024x64, Vulkan's `maxComputeWorkGroupSize` on the lab's GPUs) | 1024 x 1024 x 64 |
+| `maxThreadgroupMemoryLength`, `maxComputeThreadgroupMemory` | 16 KB | the smaller of its own and the host's (vkmtl: 32 KB) | `X86SIM_METAL_TG_MEMORY_KB` (32) | 32 KB |
+
+- A value that is not a whole number from 1 to the switch's maximum (or `WxHxD` within it) is refused: libsimshim logs
+  it and the limit keeps its default (the preset's, else MTLSimDriver's). `X86SIM_METAL_LIMITS` takes only `gpu`.
+- `X86SIM_METAL_MAX_THREADS` past 512 also raises the width and height of `maxThreadsPerThreadgroup` to it (depth 64),
+  so a group that size fits in one dimension, unless `X86SIM_METAL_THREADS_XYZ` sets them.
+- The values in effect are logged once per process that makes a Metal device, in its translator log (`x86sim logs
+  BUNDLEID`): `simshim: Metal limits: maxBufferLength 2048 MB (gpu), recommendedMaxWorkingSetSize 2048 MB
+  (X86SIM_METAL_WORKING_SET_MB), ...`, each with where it came from (`MTLSimDriver's` when no switch set it).
+- Where to set them: x86sim.env or the environment of the boot (`X86SIM_METAL_LIMITS=gpu x86sim start PHONE`), for
+  every process of the phone (sim.env); or one app's launch environment (`x86sim launch --env
+  X86SIM_METAL_MAX_BUFFER_MB=1024 BUNDLEID`, MCP `app_launch` `env`). As with the other libsimshim switches there is no
+  per-device setting: they change what an app sees, which is a test's choice, not the phone's.
+
+The `gpu` values are an iPhone GPU's (1024 threads, 32 KB) and what mtlvk backs: buffers are imported whole into
+Vulkan (no 256 MB split anywhere below the client), and a pipeline's own `maxTotalThreadsPerThreadgroup` still comes
+from metal2vulkan for that kernel (the smaller of it and the device's). libsimshim answers only the limits set, on
+`MTLSimDevice` (simshim.c, `shim_mtllim_*`, `shim_lim_*`). Apps that need them: MLX (it refuses a buffer past
+`maxBufferLength`, e.g. a 4B model's 303 MB embedding, and its copy kernels throw "Must use 1024 sized block" on a
+512-thread pipeline). MLX also sizes its buffer cache and memory limit from `recommendedMaxWorkingSetSize`: at 0 it
+counts itself over the limit at every step, so it frees its cache on every allocation and waits for all queued GPU
+work before each new one (`Scheduler::wait_for_capacity`). mtlprobe checks that the device answers the limits its
+switches set ("device limits as set", and a pipeline's maximum), and uses them when offered ("320 MB buffer",
+"1024-thread threadgroup"). Off by default, as Apple's simulator; PARITY.md.
 
 ## Files
 

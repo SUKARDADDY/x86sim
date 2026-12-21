@@ -26,6 +26,19 @@ const STALE_ACTIVITIES: [(&str, &[&str]); 1] = [("com.apple.searchd", &["com.app
 
 /// dyld_sim finds the simulator root by this part of its path (every runtime's shape on a Mac)
 const SIMRUNTIME_ROOT: &str = "simruntime/Contents/Resources/RuntimeRoot";
+/// libsimshim's Metal switches (docs/METAL.md): sim.env carries them to every process of the phone, launchd jobs and
+/// XPC services such as MTLCompilerService included
+const SIMSHIM_METAL_KEYS: [&str; 9] = [
+    "X86SIM_METAL_RETARGET",
+    "X86SIM_METAL_FBFETCH",
+    "X86SIM_METAL_ERRLOG",
+    "X86SIM_METAL_LIMITS",
+    "X86SIM_METAL_MAX_BUFFER_MB",
+    "X86SIM_METAL_WORKING_SET_MB",
+    "X86SIM_METAL_MAX_THREADS",
+    "X86SIM_METAL_THREADS_XYZ",
+    "X86SIM_METAL_TG_MEMORY_KB",
+];
 
 /// The environment the options are read from (X86SIM_* variables), in order: also the shape of sim.env
 #[derive(Clone, Default)]
@@ -984,7 +997,7 @@ pub fn make(dev: &Path, jobs: &[String], env: &Env) -> Result<String> {
     // switches (MTLCompilerService is an XPC service, it sees no other environment)
     for (k, v) in &env.0 {
         if (k.starts_with("X86SIM_A64_") && k != "X86SIM_A64_EXE" && k != "X86SIM_A64_LOG")
-            || ["X86SIM_METAL_RETARGET", "X86SIM_METAL_FBFETCH", "X86SIM_METAL_ERRLOG"].contains(&k.as_str())
+            || SIMSHIM_METAL_KEYS.contains(&k.as_str())
             || ["SIMFB_HZ", "SIMFB_MAX_INFLIGHT", "SIMFB_BEGIN_WAIT_MS", "DARLING_RPC_SPIN", "X86SIM_SCRATCH", "X86SIM_OSLOG", "X86SIM_OSLOG_DIR"].contains(&k.as_str())
         {
             sim.put(k, v.clone());

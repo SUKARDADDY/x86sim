@@ -8,10 +8,12 @@
 #import <IOSurface/IOSurfaceRef.h>
 #import <spawn.h>
 #import <sys/wait.h>
+#import <sys/sysctl.h>
 #include "shaders/probe_metallib.h"
 #include "shaders/probe_source.h"
 
 static int fails, passes;
+static unsigned long long limitsTotal;   // the threads a group the device should allow (main)
 #define CHECK(cond, ...) do { if (cond) { passes++; printf("PASS "); } else { fails++; printf("FAIL "); } printf(__VA_ARGS__); printf("\n"); fflush(stdout); } while (0)
 
 static double now(void) { return [NSDate timeIntervalSinceReferenceDate]; }
@@ -44,6 +46,9 @@ static void compute_tests(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 	id<MTLComputePipelineState> pv = pipeline(dev, lib, @"vadd", nil);
 	CHECK(pv && pv.threadExecutionWidth > 0 && pv.maxTotalThreadsPerThreadgroup >= 256, "compute pipeline vadd (width %lu, max %lu)",
 		(unsigned long)pv.threadExecutionWidth, (unsigned long)pv.maxTotalThreadsPerThreadgroup);
+	// x86Sim: a pipeline's maximum is the smaller of the device's (its switches, main) and the kernel's own (1024)
+	CHECK(pv && pv.maxTotalThreadsPerThreadgroup == limitsTotal, "vadd's maxTotalThreadsPerThreadgroup %lu is the device's limit %llu",
+		(unsigned long)pv.maxTotalThreadsPerThreadgroup, limitsTotal);
 	id<MTLBuffer> a = [dev newBufferWithLength:N * 4 options:MTLResourceStorageModeShared];
 	id<MTLBuffer> b = [dev newBufferWithLength:N * 4 options:MTLResourceStorageModeShared];
 	id<MTLBuffer> c = [dev newBufferWithLength:N * 4 options:MTLResourceStorageModeShared];
@@ -66,6 +71,36 @@ static void compute_tests(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 		CHECK(cb.status == MTLCommandBufferStatusCompleted && bad == 0, "vadd float x%d: %d wrong, c[3]=%g (status %lu, %.1f ms)", N, bad, fc[3],
 			(unsigned long)cb.status, (now() - t0) * 1000);
 	}
+
+	// x86Sim: the limits of X86SIM_METAL_LIMITS=gpu (METAL.md, Device limits), checked when the device offers them:
+	// a buffer past MTLSimDriver's 256 MB that a kernel writes all through (MLX's 303 MB embedding of a 4B model), and
+	// a 1024-thread threadgroup (MLX's copy kernels need a 1024-thread pipeline)
+	const NSUInteger bigLen = 320ul << 20;
+	if (pv && dev.maxBufferLength >= bigLen) {
+		id<MTLBuffer> big = [dev newBufferWithLength:bigLen options:MTLResourceStorageModeShared];
+		if (big && big.contents) {
+			float* fbig = big.contents;
+			const NSUInteger n = bigLen / 4;
+			for (NSUInteger i = 0; i < n; i++) fbig[i] = (float)(i & 0xffff);
+			id<MTLCommandBuffer> cb = [q commandBuffer];
+			id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+			[ce setComputePipelineState:pv];
+			[ce setBuffer:big offset:0 atIndex:0];
+			[ce setBuffer:big offset:0 atIndex:1];
+			[ce setBuffer:big offset:0 atIndex:2];
+			[ce dispatchThreads:MTLSizeMake(n, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+			[ce endEncoding];
+			t0 = now();
+			[cb commit];
+			[cb waitUntilCompleted];
+			NSUInteger bad = 0, badPast = 0;
+			for (NSUInteger i = 0; i < n; i++)
+				if (fbig[i] != 2.0f * (float)(i & 0xffff)) { bad++; if (i >= (256ul << 20) / 4) badPast++; }
+			CHECK(cb.status == MTLCommandBufferStatusCompleted && bad == 0, "320 MB buffer (maxBufferLength %lu): a kernel doubled every float, "
+				"%lu wrong (%lu past 256 MB), last=%g (status %lu, %.1f ms)", (unsigned long)dev.maxBufferLength, (unsigned long)bad,
+				(unsigned long)badPast, fbig[n - 1], (unsigned long)cb.status, (now() - t0) * 1000);
+		} else CHECK(0, "newBufferWithLength 320 MB (maxBufferLength %lu): %p", (unsigned long)dev.maxBufferLength, big);
+	} else printf("INFO 320 MB buffer: skipped, maxBufferLength %lu\n", (unsigned long)dev.maxBufferLength);
 
 	// setBytes
 	id<MTLComputePipelineState> ps = pipeline(dev, lib, @"saxpy_bytes", nil);
@@ -141,6 +176,37 @@ static void compute_tests(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 		CHECK(cb.status == MTLCommandBufferStatusCompleted && bad == 0, "threadgroup-memory reduction (16 groups x 256): %d of %d sums wrong, sum[0]=%u", bad,
 			N / 256, pp[0]);
 	} else CHECK(0, "reduce_sum pipeline");
+
+	// x86Sim: a 1024-thread threadgroup (X86SIM_METAL_LIMITS=gpu; MTLSimDriver's own limit is 512): the same reduction
+	// with 1024 threads a group, whose barriers need every thread of the group in one workgroup on the GPU
+	if (pr && pr.maxTotalThreadsPerThreadgroup >= 1024) {
+		const int TG = 1024, G = 8, M = TG * G;
+		id<MTLBuffer> in = [dev newBufferWithLength:M * 4 options:MTLResourceStorageModeShared];
+		id<MTLBuffer> part = [dev newBufferWithLength:G * 4 options:MTLResourceStorageModeShared];
+		uint32_t* iv = in.contents;
+		for (int i = 0; i < M; i++) iv[i] = (uint32_t)(i * 13 + 5);
+		memset(part.contents, 0xff, G * 4);
+		id<MTLCommandBuffer> cb = [q commandBuffer];
+		id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+		[ce setComputePipelineState:pr];
+		[ce setBuffer:in offset:0 atIndex:0];
+		[ce setBuffer:part offset:0 atIndex:1];
+		[ce setThreadgroupMemoryLength:TG * 4 atIndex:0];
+		[ce dispatchThreadgroups:MTLSizeMake(G, 1, 1) threadsPerThreadgroup:MTLSizeMake(TG, 1, 1)];
+		[ce endEncoding];
+		[cb commit];
+		[cb waitUntilCompleted];
+		int bad = 0;
+		uint32_t* pp = part.contents;
+		for (int g = 0; g < G; g++) {
+			uint32_t want = 0;
+			for (int i = 0; i < TG; i++) want += iv[g * TG + i];
+			if (pp[g] != want) bad++;
+		}
+		CHECK(cb.status == MTLCommandBufferStatusCompleted && bad == 0, "1024-thread threadgroup reduction (%d groups x %d, pipeline max %lu, device %lu): "
+			"%d of %d sums wrong, sum[0]=%u", G, TG, (unsigned long)pr.maxTotalThreadsPerThreadgroup,
+			(unsigned long)dev.maxThreadsPerThreadgroup.width, bad, G, pp[0]);
+	} else printf("INFO 1024-thread threadgroup: skipped, reduce_sum's maxTotalThreadsPerThreadgroup %lu\n", (unsigned long)(pr ? pr.maxTotalThreadsPerThreadgroup : 0));
 
 	// function constants
 	MTLFunctionConstantValues* cv = [[MTLFunctionConstantValues alloc] init];
@@ -600,6 +666,16 @@ static int read_surface(const char* ids) {
 	return bad > 254 ? 254 : bad;
 }
 
+// x86Sim: one of libsimshim's device-limit switches (METAL.md, Device limits) as it takes it: a whole number from 1 to
+// max, else 0 (refused: the limit keeps its default)
+static unsigned long long limit_env(const char* k, unsigned long long max)
+{
+	const char* e = getenv(k);
+	char* end = NULL;
+	unsigned long long v = e && e[0] >= '0' && e[0] <= '9' ? strtoull(e, &end, 10) : 0;
+	return end && !*end && v <= max ? v : 0;
+}
+
 int main(int argc, char** argv) {
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (argc > 2 && !strcmp(argv[1], "readsurface")) return read_surface(argv[2]);
@@ -621,6 +697,36 @@ int main(int argc, char** argv) {
 		for (size_t i = 0; i < sizeof(fams) / sizeof(*fams); i++) printf(" %s=%d", fams[i].n, [dev supportsFamily:fams[i].f]);
 		printf("\n");
 		CHECK(dev.name.length > 0, "device name non-empty");
+		// x86Sim: the limits the app sees are the ones its switches set (X86SIM_METAL_LIMITS=gpu, X86SIM_METAL_*;
+		// unset: MTLSimDriver's), a refused value keeping its default
+		{
+			const char* preset = getenv("X86SIM_METAL_LIMITS");
+			bool gpu = preset && !strcmp(preset, "gpu");
+			unsigned long long mem = 0;
+			size_t len = sizeof mem;
+			if (sysctlbyname("hw.memsize", &mem, &len, NULL, 0) != 0 || mem < (1ull << 30)) mem = 4ull << 30;
+			unsigned long long buf = limit_env("X86SIM_METAL_MAX_BUFFER_MB", 2048), ws = limit_env("X86SIM_METAL_WORKING_SET_MB", mem >> 20),
+				total = limit_env("X86SIM_METAL_MAX_THREADS", 1024), tgk = limit_env("X86SIM_METAL_TG_MEMORY_KB", 32);
+			unsigned long long wBuf = buf ? buf << 20 : gpu ? 2ull << 30 : 256ull << 20, wWs = ws ? ws << 20 : gpu ? 4ull << 30 : 0,
+				wTotal = total ? total : gpu ? 1024 : 512, wTg = tgk ? tgk << 10 : gpu ? 32768 : 16384;
+			MTLSize wXyz = gpu ? MTLSizeMake(1024, 1024, 64) : MTLSizeMake(512, 512, 64);
+			if (total > 512 && wXyz.width < total) wXyz = MTLSizeMake(total, total, 64);
+			const char* xyz = getenv("X86SIM_METAL_THREADS_XYZ");
+			unsigned long w = 0, h = 0, d = 0;
+			int n = -1;
+			if (xyz && xyz[0] >= '0' && xyz[0] <= '9' && sscanf(xyz, "%lux%lux%lu%n", &w, &h, &d, &n) == 3 && n == (int)strlen(xyz) && w && h && d
+				&& w <= 1024 && h <= 1024 && d <= 64)
+				wXyz = MTLSizeMake(w, h, d);
+			MTLSize t = dev.maxThreadsPerThreadgroup;
+			CHECK(dev.maxBufferLength == wBuf && dev.recommendedMaxWorkingSetSize == wWs && t.width == wXyz.width && t.height == wXyz.height
+				&& t.depth == wXyz.depth && dev.maxThreadgroupMemoryLength == wTg,
+				"device limits as set (X86SIM_METAL_LIMITS=%s): maxBufferLength %lu (want %llu), recommendedMaxWorkingSetSize %llu (want %llu), "
+				"maxThreadsPerThreadgroup %lux%lux%lu (want %lux%lux%lu), maxThreadgroupMemoryLength %lu (want %llu)",
+				preset ? preset : "", (unsigned long)dev.maxBufferLength, wBuf, dev.recommendedMaxWorkingSetSize, wWs, (unsigned long)t.width,
+				(unsigned long)t.height, (unsigned long)t.depth, (unsigned long)wXyz.width, (unsigned long)wXyz.height, (unsigned long)wXyz.depth,
+				(unsigned long)dev.maxThreadgroupMemoryLength, wTg);
+			limitsTotal = wTotal;
+		}
 
 		// --- stage 2: buffers
 		id<MTLBuffer> b1 = [dev newBufferWithLength:65536 options:MTLResourceStorageModeShared];

@@ -36,6 +36,7 @@
 #include <libkern/OSCacheControl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <stdarg.h>
@@ -1140,6 +1141,142 @@ __attribute__((constructor)) static void shim_mtlerr_setup(void)
 	_dyld_register_func_for_add_image(shim_mtlerr_added);
 }
 
+// The device's limits (docs/METAL.md, "Device limits"; off by default). MTLSimDriver's MTLSimDevice answers fixed
+// limits whatever the host can do: maxBufferLength 256 MB (`mov w0, #0x10000000`), recommendedMaxWorkingSetSize 0 (not
+// forwarded from the host), featureProfile 1, whose limits table gives maxTotalComputeThreadsPerThreadgroup 512, and
+// maxThreadsPerThreadgroup / threadgroup memory as the smaller of its own (512 x 512 x 512, 16 KB) and the host's.
+// Every compute pipeline then gets the smaller of the device's total and the host's own per-pipeline value. Apps
+// written for iPhone GPUs (1024 threads, 32 KB of threadgroup memory, buffers of GBs) stop there: MLX refuses a buffer
+// past maxBufferLength, its copy kernels need a 1024-thread pipeline, and at a working set of 0 it counts itself over
+// its memory limit at every step (it empties its buffer cache on each allocation and waits for all queued GPU work
+// before each new one). Each limit has its own switch, unset = MTLSimDriver's value; X86SIM_METAL_LIMITS=gpu sets them
+// all to what mtlvk and metal2vulkan back (a switch of its own still wins). A value past that, or not a whole number,
+// is refused (logged; the limit keeps its default).
+#define SHIM_LIM_MAX_BUFFER (2ull << 30)   // metal2vulkan-runtime's MAX_BUFFER_LENGTH (also mtlvk's HELLO)
+#define SHIM_LIM_WORKING_SET (4ull << 30)  // the working set mtlvk's HELLO reports (linux/mtlvk conn.rs)
+#define SHIM_LIM_MAX_THREADS 1024ull       // a pipeline's maximum in metal2vulkan; vkmtl's VKMTLDevice
+#define SHIM_LIM_THREADS_W 1024ull         // vkmtl's maxThreadsPerThreadgroup (Vulkan's maxComputeWorkGroupSize)
+#define SHIM_LIM_THREADS_H 1024ull
+#define SHIM_LIM_THREADS_D 64ull
+#define SHIM_LIM_TG_MEMORY 32768ull        // vkmtl's threadgroup memory
+typedef struct { unsigned long width, height, depth; } shim_mtlsize;
+// the values in effect; 0: MTLSimDriver's own (not hooked)
+static unsigned long long shim_lim_buf, shim_lim_ws, shim_lim_total, shim_lim_tgmem;
+static shim_mtlsize shim_lim_xyz;
+static unsigned long shim_lim_buffer(id self, SEL sel) { (void) self; (void) sel; return (unsigned long) shim_lim_buf; }
+static unsigned long long shim_lim_workset(id self, SEL sel) { (void) self; (void) sel; return shim_lim_ws; }
+static unsigned long shim_lim_tot(id self, SEL sel) { (void) self; (void) sel; return (unsigned long) shim_lim_total; }
+static unsigned long shim_lim_tgm(id self, SEL sel) { (void) self; (void) sel; return (unsigned long) shim_lim_tgmem; }
+static shim_mtlsize shim_lim_threads(id self, SEL sel) { (void) self; (void) sel; return shim_lim_xyz; }
+static const char* const shim_lim_keys[] = {"X86SIM_METAL_LIMITS", "X86SIM_METAL_MAX_BUFFER_MB", "X86SIM_METAL_WORKING_SET_MB",
+	"X86SIM_METAL_MAX_THREADS", "X86SIM_METAL_THREADS_XYZ", "X86SIM_METAL_TG_MEMORY_KB"};
+// One whole number from 1 to max, in `unit`s; false (and a log line) when it is something else
+static bool shim_lim_parse(const char* key, const char* s, unsigned long long max, const char* unit, unsigned long long* out)
+{
+	char* end = NULL;
+	errno = 0;
+	unsigned long long v = (s[0] >= '0' && s[0] <= '9') ? strtoull(s, &end, 10) : 0;
+	if (errno || !end || *end || v == 0 || v > max) {
+		shim_logf("simshim: %s=%s refused: not a whole number from 1 to %llu%s (what mtlvk backs); keeping the default\n",
+			key, s, max, unit);
+		return false;
+	}
+	*out = v;
+	return true;
+}
+static const char* shim_lim_env(const char* key)
+{
+	const char* e = getenv(key);
+	return e && *e ? e : NULL;
+}
+// The values in effect from the environment (logs what it refuses); false when none differs from MTLSimDriver's
+static bool shim_lim_read(const char* src[5])
+{
+	const char* preset = shim_lim_env("X86SIM_METAL_LIMITS");
+	bool gpu = preset && strcmp(preset, "gpu") == 0;
+	if (preset && !gpu)
+		shim_logf("simshim: X86SIM_METAL_LIMITS=%s refused: the only preset is gpu; keeping MTLSimDriver's limits\n", preset);
+	if (gpu) {
+		shim_lim_buf = SHIM_LIM_MAX_BUFFER, shim_lim_ws = SHIM_LIM_WORKING_SET, shim_lim_total = SHIM_LIM_MAX_THREADS;
+		shim_lim_xyz = (shim_mtlsize) {SHIM_LIM_THREADS_W, SHIM_LIM_THREADS_H, SHIM_LIM_THREADS_D};
+		shim_lim_tgmem = SHIM_LIM_TG_MEMORY;
+		for (int i = 0; i < 5; i++)
+			src[i] = "gpu";
+	}
+	const char* e;
+	unsigned long long v;
+	if ((e = shim_lim_env("X86SIM_METAL_MAX_BUFFER_MB")) && shim_lim_parse("X86SIM_METAL_MAX_BUFFER_MB", e, SHIM_LIM_MAX_BUFFER >> 20, " MB", &v))
+		shim_lim_buf = v << 20, src[0] = "X86SIM_METAL_MAX_BUFFER_MB";
+	// the working set is advice (MTLDevice: how much memory the GPU can use without hurting performance): up to the
+	// memory the phone has, which is the host's
+	unsigned long long mem = 0;
+	size_t len = sizeof mem;
+	if (sysctlbyname("hw.memsize", &mem, &len, NULL, 0) != 0 || mem < (1ull << 30))
+		mem = SHIM_LIM_WORKING_SET;
+	if ((e = shim_lim_env("X86SIM_METAL_WORKING_SET_MB")) && shim_lim_parse("X86SIM_METAL_WORKING_SET_MB", e, mem >> 20, " MB", &v))
+		shim_lim_ws = v << 20, src[1] = "X86SIM_METAL_WORKING_SET_MB";
+	if ((e = shim_lim_env("X86SIM_METAL_MAX_THREADS")) && shim_lim_parse("X86SIM_METAL_MAX_THREADS", e, SHIM_LIM_MAX_THREADS, "", &v)) {
+		shim_lim_total = v, src[2] = "X86SIM_METAL_MAX_THREADS";
+		// a group of that many threads must also fit in one dimension: past MTLSimDriver's 512 x 512 the width and
+		// height follow it (X86SIM_METAL_THREADS_XYZ sets them itself)
+		if (v > 512 && shim_lim_xyz.width < v)
+			shim_lim_xyz = (shim_mtlsize) {v, v, SHIM_LIM_THREADS_D}, src[3] = "X86SIM_METAL_MAX_THREADS";
+	}
+	if ((e = shim_lim_env("X86SIM_METAL_THREADS_XYZ"))) {
+		unsigned long long w = 0, h = 0, d = 0;
+		int n = -1;
+		if (sscanf(e, "%llux%llux%llu%n", &w, &h, &d, &n) == 3 && n == (int) strlen(e) && w && h && d && w <= SHIM_LIM_THREADS_W
+			&& h <= SHIM_LIM_THREADS_H && d <= SHIM_LIM_THREADS_D && (e[0] >= '0' && e[0] <= '9'))
+			shim_lim_xyz = (shim_mtlsize) {w, h, d}, src[3] = "X86SIM_METAL_THREADS_XYZ";
+		else
+			shim_logf("simshim: X86SIM_METAL_THREADS_XYZ=%s refused: not WxHxD with each from 1 to %llux%llux%llu (what mtlvk "
+				"backs); keeping the default\n", e, SHIM_LIM_THREADS_W, SHIM_LIM_THREADS_H, SHIM_LIM_THREADS_D);
+	}
+	if ((e = shim_lim_env("X86SIM_METAL_TG_MEMORY_KB")) && shim_lim_parse("X86SIM_METAL_TG_MEMORY_KB", e, SHIM_LIM_TG_MEMORY >> 10, " KB", &v))
+		shim_lim_tgmem = v << 10, src[4] = "X86SIM_METAL_TG_MEMORY_KB";
+	return shim_lim_buf || shim_lim_ws || shim_lim_total || shim_lim_xyz.width || shim_lim_tgmem;
+}
+static bool shim_mtllim_on, shim_mtllim_done;
+static void shim_mtllim_added(const struct mach_header* mh, intptr_t slide)
+{
+	(void) mh; (void) slide;
+	Class d = __atomic_load_n(&shim_mtllim_done, __ATOMIC_ACQUIRE) ? Nil : objc_getClass("MTLSimDevice");
+	if (!d || __atomic_exchange_n(&shim_mtllim_done, true, __ATOMIC_ACQ_REL))
+		return;
+	const char* src[5] = {0};
+	if (!shim_lim_read(src))
+		return;
+	// Q: unsigned long; {?=QQQ}: MTLSize. class_replaceMethod adds the method to MTLSimDevice when only its superclass
+	// (_MTLDevice) has it, so other devices keep theirs. Only the limits set are replaced.
+	struct { const char* sel; IMP mine; const char* types; bool set; } h[] = {
+		{"maxBufferLength", (IMP) shim_lim_buffer, "Q16@0:8", shim_lim_buf != 0},
+		{"recommendedMaxWorkingSetSize", (IMP) shim_lim_workset, "Q16@0:8", shim_lim_ws != 0},
+		{"maxTotalComputeThreadsPerThreadgroup", (IMP) shim_lim_tot, "Q16@0:8", shim_lim_total != 0},
+		{"maxThreadsPerThreadgroup", (IMP) shim_lim_threads, "{?=QQQ}16@0:8", shim_lim_xyz.width != 0},
+		{"maxThreadgroupMemoryLength", (IMP) shim_lim_tgm, "Q16@0:8", shim_lim_tgmem != 0},
+		{"maxComputeThreadgroupMemory", (IMP) shim_lim_tgm, "Q16@0:8", shim_lim_tgmem != 0},
+	};
+	for (size_t i = 0; i < sizeof h / sizeof h[0]; i++)
+		if (h[i].set)
+			class_replaceMethod(d, sel_registerName(h[i].sel), h[i].mine, h[i].types);
+	const char* own = "MTLSimDriver's";
+	shim_logf("simshim: Metal limits: maxBufferLength %llu MB (%s), recommendedMaxWorkingSetSize %llu MB (%s), "
+		"maxTotalComputeThreadsPerThreadgroup %llu (%s), maxThreadsPerThreadgroup %lux%lux%lu (%s), threadgroup memory %llu KB (%s)\n",
+		shim_lim_buf ? shim_lim_buf >> 20 : 256, src[0] ? src[0] : own, shim_lim_ws >> 20, src[1] ? src[1] : own,
+		shim_lim_total ? shim_lim_total : 512, src[2] ? src[2] : own, shim_lim_xyz.width ? shim_lim_xyz.width : 512,
+		shim_lim_xyz.width ? shim_lim_xyz.height : 512, shim_lim_xyz.width ? shim_lim_xyz.depth : 64, src[3] ? src[3] : own,
+		shim_lim_tgmem ? shim_lim_tgmem >> 10 : 16, src[4] ? src[4] : own);
+}
+__attribute__((constructor)) static void shim_mtllim_setup(void)
+{
+	for (size_t i = 0; i < sizeof shim_lim_keys / sizeof shim_lim_keys[0]; i++)
+		if (shim_lim_env(shim_lim_keys[i])) {
+			shim_mtllim_on = true;
+			_dyld_register_func_for_add_image(shim_mtllim_added);
+			return;
+		}
+}
+
 // dyld calls the add-image callbacks of a dlopen before the image's classes are registered: Metal loads its
 // simulator driver (MTLSimDriver, MTLSimDevice) with dlopen when the first device is made, so a process that loaded
 // nothing after it never got the pipeline hook (and one that dlopens Metal itself, the library hook). After the real
@@ -1159,6 +1296,8 @@ static void* shim_metal_dlopen(const char* path, int mode)
 		shim_mtllib_added(NULL, 0);
 	if (h && shim_mtlerr_on && !__atomic_load_n(&shim_mtlerr_done, __ATOMIC_ACQUIRE))
 		shim_mtlerr_added(NULL, 0);
+	if (h && shim_mtllim_on && !__atomic_load_n(&shim_mtllim_done, __ATOMIC_ACQUIRE))
+		shim_mtllim_added(NULL, 0);
 	if (h && !__atomic_load_n(&shim_fp_home_done, __ATOMIC_ACQUIRE))
 		shim_fp_home_added(NULL, 0);
 	if (h) {
