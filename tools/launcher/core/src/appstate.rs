@@ -575,11 +575,6 @@ fn launched_process(inst: &Instance, pid: u32) -> Option<ProcId> {
     })
 }
 
-/// Is a process with this pid (inside the phone) alive on it
-pub fn alive(inst: &Instance, pid: u32) -> bool {
-    launched_process(inst, pid).is_some_and(ProcId::alive)
-}
-
 /// Why a launch failed, from what launchd logged since (`n0` exit lines before it): "; exit(3) at ..."
 fn why(inst: &Instance, bundle: &str, n0: usize) -> String {
     let exe = installed(inst).ok().and_then(|a| a.get(bundle).and_then(|x| x["CFBundleExecutable"].as_str().map(String::from))).unwrap_or_default();

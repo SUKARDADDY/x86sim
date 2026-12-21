@@ -110,11 +110,6 @@ fn engine() -> Result<&'static Engine> {
     e.as_ref().map_err(|s| anyhow!("{s}"))
 }
 
-/// Loads the models now (a download the first time), so the first snapshot that needs OCR is not the slow one
-pub fn warm() -> Result<()> {
-    engine().map(|_| ())
-}
-
 fn crop(rgb: &[u8], w: usize, x0: usize, y0: usize, cw: usize, ch: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(cw * ch * 3);
     for y in y0..y0 + ch {
@@ -263,8 +258,6 @@ pub fn phrases(ws: &[(String, [f64; 4])]) -> Vec<Phrase> {
 pub struct Region {
     pub frame: [f64; 4],
     pub layer: String,
-    /// metal, opengl, spritekit, scenekit, canvas
-    pub kind: String,
     pub class: String,
     pub app: String,
     pub pid: u32,
@@ -495,7 +488,7 @@ pub fn augment(inst: &crate::instance::Instance, snap: &mut crate::ax::Snapshot,
             return true;
         }
         let take = std::mem::take;
-        regions.push(Region { frame: e.frame, layer: take(&mut e.layer), kind: "canvas".into(), class: "canvas".into(), app: take(&mut e.app), pid: e.pid, window: take(&mut e.window), rot: e.rot });
+        regions.push(Region { frame: e.frame, layer: take(&mut e.layer), class: "canvas".into(), app: take(&mut e.app), pid: e.pid, window: take(&mut e.window), rot: e.rot });
         false
     });
     if !enabled(inst) || snap.screen.0 <= 0.0 {
@@ -667,7 +660,6 @@ mod tests {
         let wall = Region {
             frame: [0.0, 0.0, 402.0, 874.0],
             layer: "app".into(),
-            kind: "metal".into(),
             class: "MercuryPosterExtension.WallpaperMetalView".into(),
             app: "com.apple.MercuryPoster".into(),
             pid: 300,
