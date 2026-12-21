@@ -390,15 +390,24 @@ class Run(Checks):
     # -- status bar override
     def status(self):
         self.home()
+
+        def bar(done, secs=20):
+            """the snapshot's status bar line once done(line), else the last one after SECS: SpringBoard redraws when
+            SystemStatus delivers the override or its clear, a moment after sim_status_bar answers (as with simctl
+            status_bar on Apple's simulator); 2 s was too short on a busy host"""
+            end = time.monotonic() + secs
+            while True:
+                text, _, _, _ = self.m.call("snapshot")
+                line = next((l for l in text.split("\n") if l.startswith("status bar:")), "")
+                if done(line) or time.monotonic() > end:
+                    return line
+                time.sleep(1)
+
         self.m.call("sim_status_bar", action="override", time="9:41")
-        time.sleep(2)
-        text, _, _, _ = self.m.call("snapshot")
-        line = next((l for l in text.split("\n") if l.startswith("status bar:")), "")
+        line = bar(lambda l: l.startswith("status bar: 9:41"))
         self.check("status: the overridden time is read", line.startswith("status bar: 9:41"), line)
         self.m.call("sim_status_bar", action="clear")
-        time.sleep(2)
-        text, _, _, _ = self.m.call("snapshot")
-        line = next((l for l in text.split("\n") if l.startswith("status bar:")), "")
+        line = bar(lambda l: not l.startswith("status bar: 9:41"))
         now = time.strftime("%-I:%M")
         self.check("status: cleared, the clock again", now in line or not line.startswith("status bar: 9:41"), line)
 
