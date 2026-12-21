@@ -491,12 +491,6 @@ pub fn waiting_for_room(pid: i64) -> usize {
     with(|q| q.waiters.values().filter(|w| w.who.pid != Some(pid) && !w.cancelled).count()).unwrap_or(0)
 }
 
-/// The devices `pid` holds (real path, parked)
-pub fn held_by(pid: i64) -> Vec<(String, bool)> {
-    let t = now();
-    with(|q| q.holds.iter().filter(|(_, h)| h.who.pid == Some(pid)).map(|(d, h)| (d.clone(), h.lapsed(t))).collect()).unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -419,29 +419,6 @@ pub fn load(dir: &Path) -> Instance {
     }
 }
 
-/// Puts phones in a hub sort order ("name" | "newest" | "oldest" | "model": newest model first | "ios": newest iOS
-/// first); ties by name.
-pub fn sort(v: &mut [Instance], by: &str) {
-    let models = crate::sim::model_list();
-    let model_rank = |i: &Instance| models.iter().position(|m| m.1 == i.model_id && m.0 == i.model).or_else(|| models.iter().position(|m| m.1 == i.model_id)).unwrap_or(usize::MAX);
-    // version numbers, whatever the platform ("tvOS 27.2"); a platform's devices together (iOS, tvOS, watchOS)
-    let ios = |i: &Instance| -> (std::cmp::Reverse<usize>, Vec<u32>) {
-        let rank = crate::sim::PLATFORMS.iter().position(|p| *p == i.platform).unwrap_or(0);
-        (std::cmp::Reverse(rank), i.ios.rsplit(' ').next().unwrap_or("").split('.').map(|n| n.parse().unwrap_or(0)).collect())
-    };
-    let name = |a: &Instance, b: &Instance| a.name.to_lowercase().cmp(&b.name.to_lowercase());
-    v.sort_by(|a, b| {
-        match by {
-            "newest" => b.created.cmp(&a.created),
-            "oldest" => a.created.cmp(&b.created),
-            "model" => model_rank(a).cmp(&model_rank(b)),
-            "ios" => ios(b).cmp(&ios(a)),
-            _ => std::cmp::Ordering::Equal,
-        }
-        .then_with(|| name(a, b))
-    });
-}
-
 pub fn list() -> Vec<Instance> {
     let mut v: Vec<Instance> = crate::sim::devices().into_iter().map(|d| load(&d.1)).collect();
     v.sort_by(|a, b| b.is_default.cmp(&a.is_default).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -613,13 +590,6 @@ pub struct Summary {
 /// the list or the state use [`summaries_unprobed`].
 pub fn summaries(sample_ms: u64) -> Vec<Summary> {
     summaries_with(sample_ms, true, &|_| true)
-}
-
-/// [`summaries`] of the phones `keep` takes only: their processes' memory is read and their SpringBoard probed, no
-/// other phone's (#294: `x86sim pool status` read every process of all 27 phones on the host, seconds of kernel time,
-/// to report one pool)
-pub fn summaries_where(sample_ms: u64, keep: &dyn Fn(&Instance) -> bool) -> Vec<Summary> {
-    summaries_with(sample_ms, true, keep)
 }
 
 /// [`summaries`] without the SpringBoard probe (`responsive` None, `hung` false): picking a phone, waiting for a

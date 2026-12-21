@@ -278,7 +278,8 @@ impl Ring {
         (0..n).map(|i| 64 + 32 * i).map(|o| (u64_at(mm, o), u64_at(mm, o + 8), u32_at(mm, o + 28))).filter(|s| s.0 != 0).collect()
     }
 
-    /// simfb's present statistics (header offset 192, u64 each, in STATS order), None without a ring
+    /// simfb's present statistics (header offset 192, u64 each: submits, superseded,
+    /// watchdog, copied, ready_at_submit, wait_ns, wait_max_ns, copy_ns, copy_max_ns, pid), None without a ring
     pub fn stats(&mut self) -> Option<[u64; 10]> {
         let mm = self.header()?;
         Some(std::array::from_fn(|i| u64_at(mm, 192 + 8 * i)))
@@ -447,9 +448,6 @@ impl Ring {
         dark_f < 0.98 && (sat_sum / n > 25.0 || bright as f64 / n > 0.05)
     }
 }
-
-/// The names of [`Ring::stats`]'s values
-pub const STATS: [&str; 10] = ["submits", "superseded", "watchdog", "copied", "ready_at_submit", "wait_ns", "wait_max_ns", "copy_ns", "copy_max_ns", "pid"];
 
 /// The ring a tool reads when not given one: $SIMFB_RING_LINUX, which cli/lib/config.sh
 /// and `x86sim --phone` set to the device's ring, else the main phone's old fixed path

@@ -241,11 +241,6 @@ impl std::fmt::Display for TermsNotAccepted {
 
 impl std::error::Error for TermsNotAccepted {}
 
-/// The sign-in or the download is waiting for the terms
-pub fn needs_terms(e: &anyhow::Error) -> bool {
-    e.is::<TermsNotAccepted>()
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // the renewal an earlier x86Sim had (a password kept in the keyring): gone
 
