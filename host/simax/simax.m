@@ -48,22 +48,12 @@
 #include <stdatomic.h>
 #include <mach/mach_time.h>
 #include <mach-o/dyld.h>
+#include "simax.h"
 
 static const char kSystemRoot[] = "/Volumes/SystemRoot";
 static char g_path[256];
 static atomic_bool g_ax_loaded;
 
-static void alog(const char* fmt, ...) {
-	if (!getenv("X86SIM_AX_LOG")) return;
-	va_list ap;
-	va_start(ap, fmt);
-	char b[1024];
-	vsnprintf(b, sizeof(b), fmt, ap);
-	va_end(ap);
-	fprintf(stderr, "simax[%d]: %s\n", getpid(), b);
-}
-
-// the engine readers (simax_engines.m, simax_unity.m)
 void simax_log(const char* fmt, ...) {
 	if (!getenv("X86SIM_AX_LOG")) return;
 	va_list ap;
@@ -73,11 +63,6 @@ void simax_log(const char* fmt, ...) {
 	va_end(ap);
 	fprintf(stderr, "simax[%d]: %s\n", getpid(), b);
 }
-void simax_engines_screen_reader(void);
-int simax_engine_view(UIView* v);
-NSArray* simax_engine_elements(UIView* v);
-NSDictionary* simax_unity_type(NSDictionary* req);
-NSDictionary* simax_unity_activate(NSString* oid);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Accessibility bundles. Without them UIKit answers only for its own controls: SpringBoard's icons, SwiftUI views and
@@ -122,7 +107,7 @@ static bool load_ax(void) {
 	// UIKit's own initializer re-reads the settings and loads the bundles for UIKit and this process's frameworks
 	void (*init)(void) = dlsym(RTLD_DEFAULT, "_UIAccessibilityInitialize");
 	if (init) init();
-	alog("ax: automation %p app %p init %p, bundles before: %s", set_auto, set_app, init, had ? "yes" : "no");
+	simax_log("ax: automation %p app %p init %p, bundles before: %s", set_auto, set_app, init, had ? "yes" : "no");
 	return !had;
 }
 
@@ -219,8 +204,6 @@ typedef struct {
 	int hits;                    // hit tests left in this walk
 } Walk;
 
-NSString* simax_pixel_kind(UIView* v);
-void simax_pixels_note(NSMutableArray* out, UIView* v, CGRect f, int win, CGRect screen);
 
 static void more_of(Walk* w, id e, uint64_t t, NSMutableDictionary* d);
 
@@ -560,7 +543,6 @@ static void emit_engine(Walk* w, UIView* v, NSUInteger n0, int depth, NSString* 
 }
 
 // A table / collection view on screen with no cell (simax_lists.m): the list itself, marked empty
-BOOL simax_list_without_cells(UIView* v);
 static void emit_empty_list(Walk* w, UIView* v, int depth, NSString* container) {
 	CGRect f = place(w, to_screen(v, v.bounds));
 	if (!CGRectIntersectsRect(f, w->clip)) return;
@@ -794,7 +776,7 @@ static NSArray* web_compose(WKWebView* v, NSArray* nodes, NSArray* results, BOOL
 				if (![used[p] containsIndex:k]) hit = k;
 			if (hit == NSNotFound || ![fr[hit][@"shown"] boolValue]) {
 				if (hit != NSNotFound) [used[p] addIndex:hit];
-				alog("web: frame %lu (%s) not placed", (unsigned long)i, u1.UTF8String);
+				simax_log("web: frame %lu (%s) not placed", (unsigned long)i, u1.UTF8String);
 				continue;
 			}
 			[used[p] addIndex:hit];
@@ -877,7 +859,7 @@ static void walk_web(NSDictionary* wv, BOOL all, double deadline, void (^done)(N
 				id page = [NSJSONSerialization JSONObjectWithData:[res dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
 				if ([page isKindOfClass:[NSDictionary class]]) results[i] = page;
 			} else {
-				alog("web frame %lu: %s", (unsigned long)i, err.description.UTF8String ?: "no result");
+				simax_log("web frame %lu: %s", (unsigned long)i, err.description.UTF8String ?: "no result");
 			}
 			if (--waiting == 0) finish();
 		};
@@ -1521,7 +1503,7 @@ static void tree_when_ax_loaded(NSDictionary* req, void (^reply)(NSDictionary*),
 	if (n != images) images = n, since = now;
 	bool done = ax_initial_load_finished() == 1 || (now - since >= 400 * NSEC_PER_MSEC && uikit_ax_loaded());
 	if (done || now >= until) {
-		alog("ax: bundles %s", done ? "loaded" : "still loading: answering without them");
+		simax_log("ax: bundles %s", done ? "loaded" : "still loading: answering without them");
 		tree(req, done ? reply : ^(NSDictionary* r) {
 			NSMutableDictionary* m = [r mutableCopy];
 			m[@"ax_fresh"] = @YES;
@@ -1674,7 +1656,6 @@ static id find_oid(NSString* oid) {
 id simax_find_oid(NSString* oid) { return find_oid(oid); }
 UIResponder* simax_first_responder(void) { return first_responder(); }
 NSString* simax_hex(id o) { return hex(o); }
-BOOL simax_actions_handle(NSString* op, NSDictionary* req, void (^reply)(NSDictionary*));
 
 static NSDictionary* type_text(NSDictionary* req) {
 	// a Unity input field with the focus: through the component (insertText: does not reach it)
@@ -1770,10 +1751,10 @@ static BOOL synth_tap(UIWindow* win, CGPoint p) {
 		if (!send_touch(t, UITouchPhaseBegan, p)) return NO;
 		// the lift comes a moment later on the main queue, as a finger's would (recognizers see a press, then an end)
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-			@try { send_touch(t, UITouchPhaseEnded, p); } @catch (id ex) { alog("touch end: %s", [[ex description] UTF8String]); }
+			@try { send_touch(t, UITouchPhaseEnded, p); } @catch (id ex) { simax_log("touch end: %s", [[ex description] UTF8String]); }
 		});
 	} @catch (id ex) {
-		alog("synth tap: %s", [[ex description] UTF8String]);
+		simax_log("synth tap: %s", [[ex description] UTF8String]);
 		return NO;
 	}
 	return YES;
@@ -2179,11 +2160,11 @@ static void* listen_thread(void* arg) {
 	strlcpy(a.sun_path, g_path, sizeof(a.sun_path));
 	unlink(g_path);
 	if (bind(s, (struct sockaddr*)&a, sizeof(a)) != 0 || listen(s, 4) != 0) {
-		alog("cannot listen on %s: errno %d", g_path, errno);
+		simax_log("cannot listen on %s: errno %d", g_path, errno);
 		close(s);
 		return NULL;
 	}
-	alog("listening on %s", g_path);
+	simax_log("listening on %s", g_path);
 	for (;;) {
 		// Darling's accept() needs an address buffer (simhid listen_thread)
 		struct sockaddr_un peer;

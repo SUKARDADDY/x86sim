@@ -34,7 +34,7 @@
 #include <mach-o/dyld.h>
 #include <string.h>
 
-void simax_log(const char* fmt, ...);
+#include "simax.h"
 
 typedef void Obj;      // Il2CppObject
 typedef void Klass;    // Il2CppClass
