@@ -41,7 +41,6 @@ use xctestrun::Plan;
 
 pub use crate::services::now;
 pub use archive::sdks;
-pub use xctestrun::plist_xml;
 
 /// A line on stdout, flushed (xcodebuild's lines and the test run's interleave)
 pub fn out(s: &str) {

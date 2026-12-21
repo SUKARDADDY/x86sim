@@ -1267,7 +1267,6 @@ fn snapshot_once(inst: &Instance, opt: SnapOpts) -> Result<Snapshot> {
             pixels.push(crate::ocr::Region {
                 frame: rect4(&p["frame"]),
                 layer: layer_of(&bundle, &window, &class, "").to_string(),
-                kind: p["kind"].as_str().unwrap_or("").to_string(),
                 class,
                 app: bundle.clone(),
                 pid,
@@ -3105,13 +3104,8 @@ pub fn screenshot(inst: &Instance, div: u32) -> Result<(Vec<u8>, u32, u32)> {
     Ok((png_rgb(&rgb, ow, oh)?, ow as u32, oh as u32))
 }
 
-/// The newest frame upright as RGB, scaled down by `div`, of a part of the screen when `r` = [x, y, width, height] in
-/// points (clipped to the screen): (pixels, width, height)
-pub fn screenshot_rgb(inst: &Instance, div: u32, r: Option<[f64; 4]>) -> Result<(Vec<u8>, usize, usize)> {
-    screenshot_rgb_of(inst, &newest_frame(inst, None)?, div, r)
-}
-
-/// [`screenshot_rgb`] of the frame `f` (from [`newest_frame`])
+/// The frame `f` (from [`newest_frame`]) upright as RGB, scaled down by `div`, of a part of the screen when `r` = [x,
+/// y, width, height] in points (clipped to the screen): (pixels, width, height)
 pub fn screenshot_rgb_of(inst: &Instance, f: &crate::ring::Frame, div: u32, r: Option<[f64; 4]>) -> Result<(Vec<u8>, usize, usize)> {
     let sp = front_space(inst);
     let (rgb, ow, oh, _) = upright_of(inst, f, sp.rot, div)?;

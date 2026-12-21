@@ -28,7 +28,8 @@ target_link_libraries(arm64jit PRIVATE dynarmic fmt::fmt pthread)  # fmt: jit.cp
 # Speed 31: ARM's astc-encoder (third_party/astcenc, Apache-2.0) for the native libate ASTC decode (astc.cpp)
 file(GLOB ASTCENC_SRC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/astcenc/astcenc_*.cpp)
 add_library(astcenc_x86sim STATIC ${ASTCENC_SRC})
-# decode only (astc.cpp makes its contexts with ASTCENC_FLG_DECOMPRESS_ONLY): the encoder is not compiled
+# decode only (astc.cpp makes its contexts with ASTCENC_FLG_DECOMPRESS_ONLY), SSE4.1 only: the encoder and the other SIMD
+# back ends aren't vendored (third_party/astcenc/README.x86sim)
 target_compile_definitions(astcenc_x86sim PUBLIC ASTCENC_DECOMPRESS_ONLY PRIVATE ASTCENC_SSE=41 ASTCENC_AVX=0 ASTCENC_POPCNT=1 ASTCENC_F16C=0 ASTCENC_NEON=0 ASTCENC_SVE=0)
 target_compile_options(astcenc_x86sim PRIVATE -O2 -msse4.1 -mpopcnt -fvisibility=hidden -w)
 target_link_libraries(arm64jit PRIVATE astcenc_x86sim)

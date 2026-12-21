@@ -16,9 +16,9 @@ publish = false
 dioxus = { version = "=0.7.10", default-features = false, features = ["web", "macro", "html", "signals", "hooks", "launch", "mounted", "router", "document"] }
 x86sim-hubapi = { path = "hubapi" }
 # DioxusLabs' headless components (MIT OR Apache-2.0; not on crates.io), vendored at one commit (vendor/dioxus-components,
-# README.x86sim.md has the changes). Only the ones that run no JavaScript strings through document::eval and set no
-# inline style are used (toggle group, collapsible): the page's CSP allows neither.
-dioxus-primitives = { path = "vendor/dioxus-components/primitives", default-features = false, features = ["web"] }
+# README.x86sim.md has the changes): only the two the page uses, the radio group and the collapsible. The others run
+# JavaScript strings through document::eval or set an inline style, which the page's CSP refuses.
+dioxus-primitives = { path = "vendor/dioxus-components/primitives" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 wasm-bindgen = "=0.2.130"

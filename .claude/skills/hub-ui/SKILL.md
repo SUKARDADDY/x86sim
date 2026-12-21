@@ -105,8 +105,9 @@ Semantics first, ARIA only to fill gaps.
   DeviceState, Busy (status), Bar (`label`, value), Seg (DioxusLabs radio group), Pick (`id`, `autofocus`), Switch
   (`id`), Range (`valuetext`), Fold (heading + disclosure), Empty (`action`), ErrorLine (`id`, alert), Skeleton,
   SrOnly (`live`), `use_id(prefix)` for ids, `.muted` for secondary text.
-- **DioxusLabs primitives** (vendored, `vendor/dioxus-components`): radio group, collapsible, toolbar work under
-  the CSP; anything calling `document::eval` or setting a `style:` string doesn't. Their ARIA is the model for ours.
+- **DioxusLabs primitives** (vendored, `vendor/dioxus-components`): only the radio group and the collapsible are kept;
+  the others call `document::eval` or set a `style:` string, which the CSP refuses. Take one back from the upstream
+  commit in its README.x86sim.md only if it does neither. Their ARIA is the model for ours.
 - rsx props that are conditionals need parentheses: `prop: (if … { rsx!{…} } else { rsx!{} })`.
 
 ## Verify (every change)

@@ -129,6 +129,7 @@ this repo the commits it pins.
 - `321c2cabfc0` dzn: image robustness and VK_EXT_robustness2's nullDescriptor
 - `158034132ee` dzn: VK_EXT_extended_dynamic_state and VK_EXT_extended_dynamic_state2
 - `0f25e274ec5` dzn: keep the driver's compiled pipeline states on disk
+- `64f3f9ddd02` dzn: dualSrcBlend, one dual-source attachment
 
 ### Others (one commit each)
 - darling-iokitd `6484b92` IOKit: IOProviderClass matching, IOServiceGetMatchingService, EGL default display for IOSurface
@@ -316,6 +317,26 @@ results page). Points to know:
   a pixel's own reads with a by-region barrier inside the rendering; our split of fetching list draws rides it. A
   layered or multisampled pass's fetching draw through the loop is now unordered within the draw (METAL.md).
   `SEMANTICS_VERSION` 2470. mtlvk's `fetch_form` follows the new capabilities.
+
+### metal2vulkan iDroid series and upstream sync 2026-12-21
+
+x86sim/metal2vulkan's `x86sim` took two merges (pin 247155721 -> e863e8072):
+- #9: iDroid's metal2vulkan series (98 patches from tiann/iDroid, applied with `git am`), merged with our fork, with
+  two Dozen fixes (dual-source blending, the Vulkan 1.2 floor on Dozen). It came from the retail iPhone work
+  (x86sim `t3/retail-iphone`, parked).
+- #10: steelbrain's `master` at 67f9d89f3 (113 commits). Upstream had taken several of the same iDroid fixes in its own
+  form, so where both sides fixed one thing a single implementation was kept, upstream's when it covers our case.
+  #10 lists each choice. Ours stayed for the R32/RG32/RGBA32Float shader blend, the RGB10A8_2P_XR10 alpha through an
+  input attachment and the swizzled render targets' null-descriptor fallback. Our broader clean-area tracking for
+  shadow reuse gave way to upstream's narrower port.
+- `SEMANTICS_VERSION` 2491, `ARTIFACT_FORMAT_VERSION` 639, `RUNTIME_VERSION` 2635 (above both sides).
+- Checked by the workspace's fmt, clippy, docs and tests (failures only pre-existing or order-dependent) and an
+  iPhone 17 Pro on WSL 2 / Dozen against the previous pin: Home, Settings and Safari render the same, at the same
+  Settings-scroll frame rate.
+
+dynarmic's `x86sim` took #15 at the same time (pin 8c809afd0 -> 7943ef156): `A64::Jit::DropLiveTranslations` and
+`ResetSharedLockInChild`, used by iDroid's ikernel; additions only, nothing the simulator calls changes. Mesa's
+`x86sim` took #5, Dozen's `dualSrcBlend` (above).
 
 ### metal2vulkan fetch order 2026-12-14
 

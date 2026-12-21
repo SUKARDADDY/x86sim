@@ -66,8 +66,8 @@ pub mod xcstrings;
 pub mod xmltree;
 
 pub use project::{Kind, Project};
-pub use setup::job::{cancel_job, job, start_job, tail_bytes, Job};
-pub use setup::{install_swift, run_installer, setup_lldb, swift_url, verify};
+pub use setup::job::{cancel_job, job, start_job, tail_bytes};
+pub use setup::{install_swift, run_installer, setup_lldb, verify};
 pub use status::{status, Piece, Status};
 
 /// The Swift x86Sim installs when there is none: 6.4 matches Xcode 27's SDK. x86Sim's swift-frontend (pins.toml

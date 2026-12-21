@@ -16,8 +16,6 @@ pub struct Hot {
     pub total: usize,
     /// Speed 31: descriptors from `.live` files (sorted): blocks programs on the image ran lately (see `rank`).
     pub live: Vec<u64>,
-    /// Speed 33: distinct sampled PCs (.cnt files) that weighed into the counts
-    pub sampled: usize,
 }
 
 /// RAM 2 (JIT): a block's rank packs, from high to low bits: the number of distinct executables that ran it (bits
@@ -480,7 +478,7 @@ pub fn load(dirs: &[PathBuf], uuid: &str, texts: &[(String, u64, u64)], cache_fi
         }
     }
     let live = blocks.iter().filter_map(|&(d, r)| is_live(r).then_some(d)).collect();
-    Ok(Hot { total: blocks.len(), blocks, files: bins.len(), sampled: cnt.len(), live })
+    Ok(Hot { total: blocks.len(), blocks, files: bins.len(), live })
 }
 
 impl Hot {

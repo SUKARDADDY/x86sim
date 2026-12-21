@@ -64,3 +64,21 @@ jobs:
           clang++ --version
           tests/arm64/fastdispatch/run.sh
           tests/arm64/liveprofile/run.sh
+  core-tests:
+    # cargo test -p x86sim-core: the dev tools' byte-for-byte goldens (tests/dev/fixtures), the json:: schema checks
+    # (docs/schema) and the core's unit tests. No submodules, SDKs or phone: tests that need them skip.
+    if: github.event.action != 'labeled' || github.event.label.name == 'appimage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust (as the release build)
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tools/launcher/target
+          key: core-tests-${{ runner.os }}-${{ hashFiles('tools/launcher/Cargo.lock') }}
+      - run: cd tools/launcher && cargo test -p x86sim-core --locked

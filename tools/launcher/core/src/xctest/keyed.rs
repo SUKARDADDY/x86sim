@@ -17,7 +17,6 @@ pub enum Ns {
     /// NSMutableData
     Data(Vec<u8>),
     Url(String),
-    Uuid(String),
     Array(Vec<Ns>),
     MutArray(Vec<Ns>),
     Set(Vec<Ns>),
@@ -97,13 +96,6 @@ impl Archiver {
                 d.insert("NS.base".into(), Value::Uid(Uid::new(0)));
                 d.insert("NS.relative".into(), self.field(&Ns::Str(u)));
                 d.insert("$class".into(), self.class(&["NSURL", "NSObject"]));
-                Value::Dictionary(d)
-            }
-            Ns::Uuid(u) => {
-                let hex: String = u.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-                let bytes: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or(0)).collect();
-                d.insert("NS.uuidbytes".into(), Value::Data(bytes));
-                d.insert("$class".into(), self.class(&["NSUUID", "NSObject"]));
                 Value::Dictionary(d)
             }
             Ns::Data(b) => {

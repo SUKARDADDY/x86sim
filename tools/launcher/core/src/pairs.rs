@@ -265,11 +265,6 @@ pub fn can_pair(inst: &Instance) -> bool {
     inst.platform == "watchos" || (inst.platform == "ios" && inst.model_id.starts_with("iPhone"))
 }
 
-/// iPhones (any can take another pair), pool templates left out
-pub fn phones(all: &[Instance]) -> Vec<&Instance> {
-    all.iter().filter(|i| i.platform == "ios" && i.model_id.starts_with("iPhone") && !i.udid.is_empty() && !crate::pool::is_template(&i.id)).collect()
-}
-
 /// The watchOS runtime that goes with an iPhone's iOS (the same version, as Xcode's: iOS 27.2 with watchOS 27.2), else
 /// the newest installed
 pub fn watch_runtime_for(phone: &Instance) -> Result<PathBuf> {

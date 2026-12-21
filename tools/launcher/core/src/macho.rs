@@ -152,7 +152,6 @@ pub struct Section {
     pub name: String,
     pub addr: u64,
     pub size: u64,
-    pub offset: u32,
     pub flags: u32,
 }
 
@@ -249,7 +248,6 @@ impl Header {
                             segname: cstr(&b[s + 16..s + 32]),
                             addr: u64le(b, s + 32),
                             size: u64le(b, s + 40),
-                            offset: u32le(b, s + 48),
                             flags: u32le(b, s + 64),
                         });
                     }
