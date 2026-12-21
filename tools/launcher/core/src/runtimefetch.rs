@@ -502,7 +502,8 @@ pub fn fetch(build: &str) -> Result<PathBuf> {
     // Apple's measurement of the download (SHA-1): not yet checked which bytes Apple measures, so only a warning
     if a["_MeasurementAlgorithm"] == "SHA-1" {
         if let Some(want) = a["_Measurement"].as_str().and_then(|m| base64::engine::general_purpose::STANDARD.decode(m).ok()) {
-            let mut h = sha1_smol::Sha1::new();
+            use sha1::Digest;
+            let mut h = sha1::Sha1::new();
             let mut f = std::fs::File::open(&aar)?;
             let mut buf = vec![0u8; 1 << 24];
             loop {
@@ -512,7 +513,7 @@ pub fn fetch(build: &str) -> Result<PathBuf> {
                 }
                 h.update(&buf[..n]);
             }
-            if h.digest().bytes()[..] != want[..] {
+            if h.finalize()[..] != want[..] {
                 eprintln!("runtime-fetch: WARNING: SHA-1 of the download differs from Apple's _Measurement");
             }
         }

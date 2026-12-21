@@ -496,7 +496,7 @@ fn hashcash(bits: u32, challenge: &str) -> String {
     };
     for counter in 0u64.. {
         let s = format!("1:{bits}:{date}:{challenge}::{counter}");
-        let d = sha1_smol::Sha1::from(s.as_bytes()).digest().bytes();
+        let d = sha1::Sha1::digest(s.as_bytes());
         let zero = d.iter().map(|b| b.leading_zeros()).scan(true, |go, z| {
             if !*go {
                 return None;
@@ -1374,7 +1374,7 @@ pub fn verify_xip(p: &Path, say: &mut dyn FnMut(&str)) -> Result<()> {
     let stored = read_heap(&mut f, off, len)?;
     // the digest and its DigestInfo prefix (RFC 8017 9.2, note 1): what Apple's RSA PKCS#1 v1.5 signature signs
     let (digest, prefix): (Vec<u8>, &[u8]) = match alg {
-        1 => (sha1_smol::Sha1::from(&tocz).digest().bytes().to_vec(), &[0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14]),
+        1 => (sha1::Sha1::digest(&tocz).to_vec(), &[0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14]),
         2 => (sha256(&[&tocz]).to_vec(), &[0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20]),
         _ => {
             let mut hh = sha2::Sha512::new();
@@ -1439,7 +1439,7 @@ pub fn verify_xip(p: &Path, say: &mut dyn FnMut(&str)) -> Result<()> {
         f.seek(SeekFrom::Start(heap + off))?;
         let mut left = len;
         let mut buf = vec![0u8; 4 << 20];
-        let mut s1 = sha1_smol::Sha1::new();
+        let mut s1 = sha1::Sha1::new();
         let mut s2 = Sha256::new();
         while left > 0 {
             let n = left.min(buf.len() as u64) as usize;
@@ -1451,7 +1451,7 @@ pub fn verify_xip(p: &Path, say: &mut dyn FnMut(&str)) -> Result<()> {
             }
             left -= n as u64;
         }
-        let got = if style == "sha256" { hex(&s2.finalize_reset()) } else { s1.digest().to_string() };
+        let got = if style == "sha256" { hex(&s2.finalize_reset()) } else { hex(&s1.finalize_reset()) };
         anyhow::ensure!(got.eq_ignore_ascii_case(ack.trim()), "{}: {name} doesn't match its checksum (damaged download: delete it and download again)", p.display());
         say(&format!("{name}: checksum ok"));
     }
