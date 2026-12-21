@@ -502,7 +502,6 @@ fn build_for(dir: &Path, defines: &[String], sim: bool, install: bool, kernel: O
         }
         std::fs::write(appex.join("PkgInfo"), "BNDL????")?;
     }
-    std::fs::copy(ios.join("Flutter/AppFrameworkInfo.plist"), bundle.join("AppFrameworkInfo.plist"))?;
     std::fs::write(bundle.join("PkgInfo"), "APPL????")?;
     // STRIP_FRAMEWORKS: frameworks left out, as a Mac build strips the archive and exports it again
     let strip = split_list(&env("STRIP_FRAMEWORKS").unwrap_or_default());
@@ -623,7 +622,9 @@ fn build_for(dir: &Path, defines: &[String], sim: bool, install: bool, kernel: O
 
 /// Copies the Runner target's non-storyboard, non-xcassets Copy Bundle Resources to the bundle root, keeping only an
 /// immediate `*.lproj` parent directory (as Xcode does). Keeping project paths like `Runner/GoogleService-Info.plist`
-/// would create a `Runner/` directory inside `Runner.app` and block copying the `Runner` executable.
+/// would create a `Runner/` directory inside `Runner.app` and block copying the `Runner` executable. A `.plist` is
+/// written as a binary plist, as Xcode's CopyPlistFile does (`builtin-copyPlist --convert binary1`: the iOS
+/// platforms' PLIST_FILE_OUTPUT_FORMAT=binary).
 fn copy_bundle_resources(ios: &Path, bundle: &Path, resources: &[String]) -> Result<()> {
     for rel in resources.iter().filter(|r| {
         let low = r.to_ascii_lowercase();
@@ -643,7 +644,11 @@ fn copy_bundle_resources(ios: &Path, bundle: &Path, resources: &[String]) -> Res
         if let Some(p) = dst.parent() {
             std::fs::create_dir_all(p)?;
         }
-        std::fs::copy(&src, &dst)?;
+        if dst.extension().is_some_and(|e| e.eq_ignore_ascii_case("plist")) {
+            write_binary(&dst, plist::Value::from_file(&src).with_context(|| src.display().to_string())?)?;
+        } else {
+            std::fs::copy(&src, &dst)?;
+        }
     }
     Ok(())
 }
@@ -659,8 +664,9 @@ mod tests {
         std::fs::create_dir_all(ios.join("Runner/Base.lproj")).unwrap();
         std::fs::create_dir_all(ios.join("Flutter")).unwrap();
         std::fs::create_dir_all(&bundle).unwrap();
-        std::fs::write(ios.join("Runner/GoogleService-Info.plist"), "plist").unwrap();
-        std::fs::write(ios.join("Flutter/AppFrameworkInfo.plist"), "info").unwrap();
+        let xml = |k: &str| format!("<plist version=\"1.0\"><dict><key>{k}</key><string>v</string></dict></plist>");
+        std::fs::write(ios.join("Runner/GoogleService-Info.plist"), xml("plist")).unwrap();
+        std::fs::write(ios.join("Flutter/AppFrameworkInfo.plist"), xml("info")).unwrap();
         std::fs::write(ios.join("Runner/ru.lproj/InfoPlist.strings"), "strings").unwrap();
         std::fs::write(ios.join("Runner/Base.lproj/Main.storyboard"), "board").unwrap();
         let res: Vec<String> = [
@@ -675,9 +681,15 @@ mod tests {
         .map(String::from)
         .collect();
         super::copy_bundle_resources(&ios, &bundle, &res).unwrap();
-        assert_eq!(std::fs::read_to_string(bundle.join("GoogleService-Info.plist")).unwrap(), "plist");
+        // plists as Xcode writes them: binary, the same values
+        let bin = |n: &str| {
+            let b = std::fs::read(bundle.join(n)).unwrap();
+            assert!(b.starts_with(b"bplist00"), "{n}");
+            plist::Value::from_reader(std::io::Cursor::new(b)).unwrap().into_dictionary().unwrap().keys().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(bin("GoogleService-Info.plist"), ["plist"]);
         assert!(!bundle.join("Runner").exists());
-        assert_eq!(std::fs::read_to_string(bundle.join("AppFrameworkInfo.plist")).unwrap(), "info");
+        assert_eq!(bin("AppFrameworkInfo.plist"), ["info"]);
         assert!(!bundle.join("Flutter").exists());
         assert_eq!(std::fs::read_to_string(bundle.join("ru.lproj/InfoPlist.strings")).unwrap(), "strings");
         assert!(!bundle.join("Base.lproj").exists());
