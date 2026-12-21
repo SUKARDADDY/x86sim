@@ -31,7 +31,10 @@ lavapipe             MIT and others (Mesa); LLVM linked in:      https://archive
 x86sim-dsc-builder   APSL-2.0 (Apple dyld, XNU, cctools);        https://github.com/apple-oss-distributions/dyld (dyld-1378;
 (and -1323)          GPL-3.0-or-later (linux/dsc-builder);       -1323: dyld-1323.3)
                      Apache-2.0 WITH LLVM-exception (LLVM);      (built by build/dsc-builder.sh;
-                     Apache-2.0 (BlocksRuntime)                  licenses/dscbuilder-LICENSE)
+                     Apache-2.0 (BlocksRuntime);                 licenses/dscbuilder-LICENSE)
+                     BSD-3-Clause (RFC 6234 SHA / HMAC code)
+RFC 6234 SHA and     BSD-3-Clause (IETF Trust)                 https://www.rfc-editor.org/rfc/rfc6234 (section 8;
+HMAC code                                                      linux/dsc-builder/third_party/rfc6234)
 libdrm, Vulkan       MIT; Apache-2.0                           beside lavapipe: Ubuntu 24.04's libdrm2 and libvulkan1
 loader
 omarchy-apple-dev    MIT                                       https://github.com/joshuaswarren/omarchy-apple-dev

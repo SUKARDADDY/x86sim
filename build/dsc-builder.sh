@@ -106,10 +106,16 @@ cp "$DLD/arm64_reloc.h"  "$INC/mach-o/arm64/reloc.h"
 cp "$DLD/x86_64_reloc.h" "$INC/mach-o/x86_64/reloc.h"
 cp "$DLD/Block.h" "$DLD/Block_private.h" "$DLD/runtime.c" "$DLD/data.c" "$BLKDIR/"
 
-# Compile BlocksRuntime (2 tiny C files from swift-corelibs-libdispatch) and our self-contained SHA-1/256/384
+# Compile BlocksRuntime (2 tiny C files from swift-corelibs-libdispatch) and RFC 6234's SHA / HMAC reference code (under
+# the CommonCrypto / corecrypto shims), and check the shims against known answers before anything is built with them
 "$CC" -O2 -ffunction-sections -fdata-sections -w -I"$BLKDIR" -c "$BLKDIR/runtime.c" -o "$OBJ/blocks_runtime.o"
 "$CC" -O2 -ffunction-sections -fdata-sections -w -I"$BLKDIR" -c "$BLKDIR/data.c"    -o "$OBJ/blocks_data.o"
-"$CC" -O2 -ffunction-sections -fdata-sections -Wall -Wextra -c "$X/linux/dsc-builder/sha.c" -o "$OBJ/x86sim_sha.o"
+RFC=$X/linux/dsc-builder/third_party/rfc6234
+for f in sha1 sha224-256 sha384-512 usha hmac; do
+	"$CC" -O2 -ffunction-sections -fdata-sections -w -c "$RFC/$f.c" -o "$OBJ/rfc6234_$f.o"
+done
+"$CC" -O2 -Wall -Wextra -I"$INC" -I"$RFC" -o "$WORK/sha_test" "$X/linux/dsc-builder/sha_test.c" "$OBJ"/rfc6234_*.o
+"$WORK/sha_test"
 
 # Exact list of dyld-1378 translation units needed for update_dyld_sim_shared_cache + mrm_shared_cache_builder
 SRCS="
@@ -218,7 +224,7 @@ build_dyld() {
 	-DBUILDING_CACHE_BUILDER=1 -DBUILDING_SIM_CACHE_BUILDER=1 -DBUILDING_MACHO_WRITER=1 \
 	-DTARGET_OS_MAC=1 -DTARGET_OS_OSX=1 \
 	-include $INC/linux_compat.h \
-	-I$INC -I$BLKDIR \
+	-I$INC -I$BLKDIR -I$RFC \
 	-I$S/include -I$S/include/mach-o \
 	-I$S/common -I$S/dyld -I$S/lsl \
 	-I$S/mach_o -I$S/mach_o_writer -I$S/other-tools \
@@ -250,7 +256,8 @@ strip --strip-unneeded -o "$T/x86sim-dsc-builder-1323" "$WORK/x86sim-dsc-builder
 	echo "  - Apple dyld ($DYLD_TAG and $DYLD1323_TAG), Apple XNU ($XNU_TAG) and cctools ($CCTOOLS_TAG) headers: APSL-2.0"
 	echo "  - LLVM libunwind compact_unwind_encoding.h ($LLVM_TAG): Apache-2.0 WITH LLVM-exception"
 	echo "  - swift-corelibs-libdispatch BlocksRuntime ($DISPATCH_TAG): Apache-2.0"
-	echo "  - Linux compatibility shims, SHA-1/256/384 and host-dylib placeholders (linux/dsc-builder/): GPL-3.0-or-later,"
+	echo "  - RFC 6234's SHA and HMAC reference code (linux/dsc-builder/third_party/rfc6234): BSD-3-Clause (IETF Trust)"
+	echo "  - Linux compatibility shims and host-dylib placeholders (linux/dsc-builder/): GPL-3.0-or-later,"
 	echo "    except hostdylib.cpp's export lists, from Apple's dyld-1378: APSL-2.0"
 	echo
 	echo "==== dyld ($DYLD_TAG): APPLE_LICENSE"
@@ -258,6 +265,9 @@ strip --strip-unneeded -o "$T/x86sim-dsc-builder-1323" "$WORK/x86sim-dsc-builder
 	echo
 	echo "==== swift-corelibs-libdispatch ($DISPATCH_TAG): LICENSE"
 	cat "$DLD/dispatch-LICENSE"
+	echo
+	echo "==== RFC 6234 reference code: LICENSE"
+	cat "$RFC/LICENSE"
 } > "$T/LICENSE"
 
 echo "$WANT" > "$T/VERSION"
