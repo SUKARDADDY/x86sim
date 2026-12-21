@@ -6,11 +6,12 @@ const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_MESSAGE: usize = 1 << 20;
 
 pub fn accept_key(client_key: &str) -> String {
-    let mut h = sha1_smol::Sha1::new();
+    use sha1::Digest;
+    let mut h = sha1::Sha1::new();
     h.update(client_key.trim().as_bytes());
     h.update(GUID.as_bytes());
     use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(h.digest().bytes())
+    base64::engine::general_purpose::STANDARD.encode(h.finalize())
 }
 
 pub enum Msg {

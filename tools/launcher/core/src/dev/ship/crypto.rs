@@ -206,7 +206,7 @@ pub fn profile_payload(prov: &[u8]) -> Result<plist::Dictionary> {
 }
 
 pub fn sha1_hex(b: &[u8]) -> String {
-    sha1_smol::Sha1::from(b).digest().to_string().to_uppercase()
+    crate::hex(&sha1::Sha1::digest(b)).to_uppercase()
 }
 
 #[cfg(test)]

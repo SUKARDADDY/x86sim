@@ -178,7 +178,7 @@ fn to_json(v: &plist::Value) -> serde_json::Value {
 fn phase_id(ph: &plist::Dictionary) -> String {
     let mut j = String::new();
     py_json(&serde_json::Value::Object(ph.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()), None, 0, &mut j);
-    sha1_smol::Sha1::from(j).digest().to_string()[..12].to_string()
+    crate::hex(&<sha1::Sha1 as sha1::Digest>::digest(j.as_bytes()))[..12].to_string()
 }
 
 /// A clang header map: name -> (prefix, suffix), the layout of clang/lib/Lex/HeaderMap.cpp

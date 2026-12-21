@@ -87,9 +87,9 @@ pub fn check_payload(path: &Path) -> Result<()> {
     };
     let got = match c.style.as_str() {
         "sha1" => {
-            let mut h = sha1_smol::Sha1::new();
+            let mut h = sha1::Sha1::new();
             feed(&mut |b| h.update(b))?;
-            h.digest().to_string()
+            crate::hex(&h.finalize())
         }
         "sha256" => {
             let mut h = sha2::Sha256::new();
@@ -447,7 +447,7 @@ pub(crate) mod tests {
                 data.len(),
                 heap.len(),
                 data.len(),
-                sha1_smol::Sha1::from(data).digest()
+                crate::hex(&<sha1::Sha1 as sha1::Digest>::digest(data))
             );
             heap.extend_from_slice(data);
         }

@@ -506,10 +506,11 @@ pub fn udid(dev: &Path) -> String {
 /// uuid5(NAMESPACE_URL, name), upper case
 pub fn uuid5_url(name: &[u8]) -> String {
     const URL_NS: [u8; 16] = [0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8];
-    let mut h = sha1_smol::Sha1::new();
+    use sha1::Digest;
+    let mut h = sha1::Sha1::new();
     h.update(&URL_NS);
     h.update(name);
-    let mut b: [u8; 16] = h.digest().bytes()[..16].try_into().unwrap_or_default();
+    let mut b: [u8; 16] = h.finalize()[..16].try_into().unwrap_or_default();
     b[6] = (b[6] & 0x0f) | 0x50;
     b[8] = (b[8] & 0x3f) | 0x80;
     let x: String = b.iter().map(|v| format!("{v:02X}")).collect();
