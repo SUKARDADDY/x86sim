@@ -9,8 +9,8 @@
 //! Its materials are UsdPreviewSurface's inputs (colours, factors, textures and the uv set each reads), its skeleton a
 //! chain of links along the hinge. The animation has three clips of 1.5 degrees a frame from flat (bend 0) to closed
 //! (bend 180): frames 0..120 the right half folds (the left one holds still, as the 3D phone draws it), 130..250 the
-//! left one, 260..380 both; `pose` blends the first clip's frames for a hinge angle. Apple's model puts the outer
-//! screen on the left half's back and the cameras on the right half's.
+//! left one, 260..380 both; the hub page (web/js/duo3d.js) blends the first clip's frames for a hinge angle. Apple's
+//! model puts the outer screen on the left half's back and the cameras on the right half's.
 use anyhow::{Context, Result};
 use openusd::{sdf, usd, vt};
 use std::collections::HashMap;
@@ -769,51 +769,6 @@ pub fn load(path: &Path) -> Result<Model> {
 }
 
 impl Model {
-    /// The joint matrices at hinge angle `deg` (0 closed .. 180 flat): the first clip's frames blended
-    pub fn pose(&self, deg: f64) -> Vec<[f32; 16]> {
-        let f = ((180.0 - deg.clamp(0.0, 180.0)) / DEG_PER_FRAME).clamp(0.0, CLIP_END as f64);
-        let (a, t) = (f.floor() as usize, (f - f.floor()) as f32);
-        let b = (a + 1).min(CLIP_END);
-        self.frames[a].iter().zip(&self.frames[b]).map(|(x, y)| std::array::from_fn(|k| x[k] + (y[k] - x[k]) * t)).collect()
-    }
-
-    /// Vertex `vi`'s position under the joint matrices `bones`
-    pub fn skin(&self, vi: usize, bones: &[[f32; 16]]) -> [f32; 3] {
-        let v = &self.v[vi];
-        let mut o = [0f32; 3];
-        for s in 0..4 {
-            let w = v.w[s] as f32 / 255.0;
-            if w == 0.0 {
-                continue;
-            }
-            let m = &bones[v.j[s] as usize];
-            for c in 0..3 {
-                o[c] += w * (v.p[0] * m[c] + v.p[1] * m[4 + c] + v.p[2] * m[8 + c] + m[12 + c]);
-            }
-        }
-        o
-    }
-
-    /// Every vertex posed (for touches and framing)
-    pub fn posed(&self, bones: &[[f32; 16]]) -> Vec<[f32; 3]> {
-        (0..self.v.len()).map(|i| self.skin(i, bones)).collect()
-    }
-
-    /// The touch surfaces: triangles that hide what is behind them, tagged 0 (body) or the screen (1 inner, 2 outer)
-    pub fn hit_mesh(&self, posed: Vec<[f32; 3]>) -> HitMesh {
-        let mut tris = vec![];
-        for g in &self.groups {
-            let m = &self.mats[g.mat];
-            if !m.occludes() {
-                continue;
-            }
-            for t in self.i[g.start..g.start + g.count].chunks(3) {
-                tris.push(([t[0], t[1], t[2]], m.screen));
-            }
-        }
-        HitMesh { p: posed, uv: self.v.iter().map(|v| v.uv).collect(), tris }
-    }
-
     /// The web page's copy (`/devicemodel/<name>`): "X86M", a u32 header length, the JSON header, then the vertex
     /// bytes, the u32 indices, the joint matrices (f32, frames x joints x 16) and the images, each at a 4-byte aligned
     /// offset the header gives
@@ -887,69 +842,6 @@ impl Model {
     }
 }
 
-/// Posed triangles for tracing a pointer onto the screens
-pub struct HitMesh {
-    pub p: Vec<[f32; 3]>,
-    pub uv: Vec<[f32; 2]>,
-    pub tris: Vec<([u32; 3], u8)>,
-}
-
-/// Where a ray met a screen: the screen (1 inner, 2 outer), the ray's t and the picture point (0..1, y down)
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ScreenHit {
-    pub screen: u8,
-    pub t: f32,
-    pub x: f32,
-    pub y: f32,
-}
-
-impl HitMesh {
-    /// The nearest triangle the ray (origin, direction) meets in front of it; with `only`, just that screen's (no
-    /// occlusion). None when the nearest is the body.
-    pub fn trace(&self, o: [f32; 3], d: [f32; 3], only: Option<u8>) -> Option<ScreenHit> {
-        let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-        let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let mut best: Option<(f32, usize, f32, f32)> = None;
-        for (ti, (t, kind)) in self.tris.iter().enumerate() {
-            if only.is_some_and(|s| s != *kind) {
-                continue;
-            }
-            let (a, b, c) = (self.p[t[0] as usize], self.p[t[1] as usize], self.p[t[2] as usize]);
-            let (e1, e2) = (sub(b, a), sub(c, a));
-            let h = cross(d, e2);
-            let det = dot(e1, h);
-            if det.abs() < 1e-12 {
-                continue;
-            }
-            let f = 1.0 / det;
-            let s = sub(o, a);
-            let u = f * dot(s, h);
-            if !(-1e-4..=1.0001).contains(&u) {
-                continue;
-            }
-            let q = cross(s, e1);
-            let w = f * dot(d, q);
-            if w < -1e-4 || u + w > 1.0001 {
-                continue;
-            }
-            let tt = f * dot(e2, q);
-            if tt > 0.0 && best.is_none_or(|b| tt < b.0) {
-                best = Some((tt, ti, u, w));
-            }
-        }
-        let (t, ti, u, w) = best?;
-        let (tri, kind) = self.tris[ti];
-        if kind == 0 {
-            return None;
-        }
-        let (a, b, c) = (self.uv[tri[0] as usize], self.uv[tri[1] as usize], self.uv[tri[2] as usize]);
-        let s = a[0] + (b[0] - a[0]) * u + (c[0] - a[0]) * w;
-        let tv = a[1] + (b[1] - a[1]) * u + (c[1] - a[1]) * w;
-        Some(ScreenHit { screen: kind, t, x: s, y: 1.0 - tv })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -965,23 +857,7 @@ mod tests {
         assert!(q[0].abs() < 1e-9 && (q[1] - 1.0).abs() < 1e-9, "{q:?}");
     }
 
-    #[test]
-    fn trace_finds_screen_points() {
-        // one inner-screen quad at z = 0 over [-1, 1]^2, a body triangle in front of its left part
-        let hm = HitMesh {
-            p: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0], [-1.0, -1.0, 1.0], [-0.5, -1.0, 1.0], [-1.0, 1.0, 1.0]],
-            uv: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0; 2], [0.0; 2], [0.0; 2]],
-            tris: vec![([0, 1, 2], 1), ([0, 2, 3], 1), ([4, 5, 6], 0)],
-        };
-        let h = hm.trace([0.5, 0.5, 5.0], [0.0, 0.0, -1.0], None).unwrap();
-        assert_eq!(h.screen, 1);
-        assert!((h.x - 0.75).abs() < 1e-5 && (h.y - 0.25).abs() < 1e-5, "{h:?}");
-        assert!(hm.trace([-0.9, 0.0, 5.0], [0.0, 0.0, -1.0], None).is_none());
-        assert!(hm.trace([-0.9, 0.0, 5.0], [0.0, 0.0, -1.0], Some(1)).is_some());
-    }
-
-    /// The real model when this machine has it (extracted from Xcode.xip): screens found, the inner screen on z = 0
-    /// when flat, the right half folded onto the left when closed, the outer screen on the left half's back
+    /// The real model when this machine has it (extracted from Xcode.xip): both screens found, the web page's copy
     #[test]
     fn duo_model_when_present() {
         let p = dir().join(DUO);
@@ -991,25 +867,6 @@ mod tests {
         }
         let m = load(&p).unwrap();
         assert!(m.mats.iter().any(|x| x.screen == 1) && m.mats.iter().any(|x| x.screen == 2));
-        let flat = m.posed(&m.pose(180.0));
-        let closed = m.posed(&m.pose(0.0));
-        let inner: Vec<usize> = (0..m.v.len()).filter(|&i| m.mats[m.v[i].m as usize].screen == 1).collect();
-        for &i in &inner {
-            assert!(flat[i][2].abs() < 3.0, "inner screen off z = 0 when flat: {:?}", flat[i]);
-        }
-        // closed: the right half's inner-screen points lie over the left half (x < 0), above the screen plane
-        let right: Vec<usize> = inner.iter().copied().filter(|&i| m.v[i].p[0] > 400.0).collect();
-        assert!(!right.is_empty());
-        for &i in &right {
-            assert!(closed[i][0] < 0.0 && closed[i][2] > 0.0, "{:?} -> {:?}", m.v[i].p, closed[i]);
-        }
-        let outer: Vec<usize> = (0..m.v.len()).filter(|&i| m.mats[m.v[i].m as usize].screen == 2).collect();
-        assert!(outer.iter().all(|&i| flat[i][0] < 0.0 && flat[i][2] < -50.0));
-        // a ray straight at the flat inner screen's middle of the right half lands at x = 0.75
-        let hm = m.hit_mesh(flat);
-        let h = hm.trace([2853.0 / 4.0, 0.0, 5000.0], [0.0, 0.0, -1.0], None).unwrap();
-        assert_eq!(h.screen, 1);
-        assert!((h.x - 0.75).abs() < 0.01 && (h.y - 0.5).abs() < 0.01, "{h:?}");
         let web = m.web();
         assert_eq!(&web[..4], b"X86M");
         eprintln!(

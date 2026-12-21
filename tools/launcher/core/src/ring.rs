@@ -81,8 +81,8 @@ impl Frame {
     }
 }
 
-/// A sparse sample of a frame for telling movement from noise ([`Sample::moved`]): the pixel at every
-/// [`Sample::STEP`]th column of every STEP-th row, RGB. 1206x2622: 151 x 328 = ~50k samples, read in about a
+/// A sparse sample of a frame for telling movement from noise ([`Sample::change`] over [`Sample::SHARE`]): the pixel
+/// at every [`Sample::STEP`]th column of every STEP-th row, RGB. 1206x2622: 151 x 328 = ~50k samples, read in about a
 /// millisecond.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
@@ -129,7 +129,9 @@ impl Sample {
         n as f64 / self.px.len() as f64
     }
 
-    /// Whether the screen moved from `self` to `b`: more than SHARE of the samples changed by more than DIFF
+    /// Whether the screen moved from `self` to `b`: more than SHARE of the samples changed by more than DIFF (as ax's
+    /// wait decides it; the tests pin the threshold with it)
+    #[cfg(test)]
     pub fn moved(&self, b: &Sample) -> bool {
         self.change(b) > Self::SHARE
     }
