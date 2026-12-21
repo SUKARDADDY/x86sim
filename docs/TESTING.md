@@ -655,6 +655,8 @@ Offline (no phone is booted):
   Apple ID that must fail, `verify-xip`); without `--offline` it needs the network.
 - `tests/metal/test_fb2png_stride.py`: `x86sim ctl fb2png` decodes a frame by its IOSurface stride, not width × 4
   (needs Pillow and numpy).
+- `tests/dev/actool_e2e.py`: x86Sim's actool against Xcode's answers on probe asset catalogs.
+- `tests/ax/tools_e2e.py`: what every MCP tool shares (schemas, errors); only its `shot` check needs a phone.
 
 On a phone of your own:
 
@@ -663,6 +665,13 @@ On a phone of your own:
 - `tests/ax/testkit_e2e.py --phone NAME`: the test setup tools (`sim_env`, `screen_compare`, `sim_saved`) on a
   running phone.
 - `tests/ax/bootwatch_e2e.py --phone NAME`: the boot watchdog, on a phone that is off (stopped at the end).
+- The agent tools, each through MCP with a test app from `tests/apps` (its README says which):
+  `tests/ax/mcp_e2e.py` (snapshot, tap, scroll, refs), `actions_e2e.py`, `devices_e2e.py`, `everyday_e2e.py`,
+  `games_e2e.py` (game engines), `net_e2e.py` (network capture), `perm_e2e.py` (permission prompts),
+  `pixels_e2e.py` (OCR), `capture_e2e.py`, `axfirst_e2e.py` (first-snapshot timing, on a phone that is off).
+  They, tests/dev and tests/corpus drive `x86sim mcp` with `tests/mcpclient.py`.
+- Apps of other build setups built on Linux and run on a phone (BUILDING-APPS.md): `tests/dev/deps_e2e.py`,
+  `dotnet_e2e.py`, `kmp_e2e.py`, `rn_e2e.py`, `rust_e2e.py`, `shells_e2e.py`.
 - `tests/launch/insert.sh PHONE [BUNDLE_ID]`: an app's own `DYLD_INSERT_LIBRARIES` loads after the device's, as on
   Apple's simulator (needs the SDKs).
 - `tests/pool/queue_e2e.py POOL`: holders and the queue on a pool of 3 with 2 booted, made under a 2-device limit (its
