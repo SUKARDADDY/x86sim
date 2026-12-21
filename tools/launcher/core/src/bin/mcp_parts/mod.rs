@@ -56,6 +56,9 @@ mod mcp_targets;
 mod mcp_capture;
 #[path = "hold.rs"]
 mod mcp_hold;
+// ---- flows: flow_run, flow_shrink, flow_record (x86sim flow) ----
+#[path = "flow.rs"]
+pub(crate) mod mcp_flow;
 
 #[cfg(test)]
 mod tests {
@@ -199,6 +202,7 @@ fn tools() -> Value {
         v.extend(mcp_capture::tools(&phone));
         v.extend(mcp_documents::tools(&phone));
         v.extend(mcp_hostcheck::tools());
+        v.extend(mcp_flow::tools(&phone));
         v.iter_mut().for_each(mcp_targets::extend_role);
     }
     t
@@ -397,6 +401,13 @@ fn call(name: &str, a: &Value) -> anyhow::Result<Answer> {
     }
     let r = call_json(name, a);
     note_use(name, a);
+    // x86sim flow record: a step-like call that succeeded goes into its phone's recording, if one is going on
+    if r.is_ok() && x86sim_core::flow::recordable(name) {
+        let cfg = aot::Paths::new(&aot::Paths::default_jc()).load_config();
+        if let Ok(i) = phone_of(a, &cfg) {
+            x86sim_core::flow::record_step(&i.dir, name, a);
+        }
+    }
     if !READ_ONLY.contains(&name) && has_phone(name) {
         let cfg = aot::Paths::new(&aot::Paths::default_jc()).load_config();
         if let Ok(i) = phone_of(a, &cfg) {
@@ -511,6 +522,9 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
         return r.map(Answer::Json);
     }
     if let Some(r) = mcp_hostcheck::call(name, a) {
+        return r.map(Answer::Json);
+    }
+    if let Some(r) = mcp_flow::call(name, a, &phone) {
         return r.map(Answer::Json);
     }
     if name == "batch" {

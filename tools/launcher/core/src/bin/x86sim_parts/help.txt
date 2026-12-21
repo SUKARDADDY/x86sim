@@ -137,6 +137,16 @@ Agents (read the screen as text, act on elements; same core as the MCP server's 
                        Apple's I/O > Keyboard: Toggle Software Keyboard (Cmd-K: the on-screen keyboard while a hardware
                        keyboard is connected), Connect Hardware Keyboard (Shift-Cmd-K; disconnected, the software
                        keyboard shows on every focus as on a device; kept across boots). type works either way
+  flow run FILE [--junit F] [--json] | flow shrink FILE [-o OUT] [--check CMD] [--max-tries N] [--json]
+                       a test as a file of steps (TOML or JSON: [setup] from_saved / reset / env / app, then [[steps]]
+                       tap = "General", expect = { target = "About", timeout = 5 }, ...), run through the same core as
+                       these commands: each step's result and time, the failed one's error, kind and screen (exit 1;
+                       --junit: JUnit XML). shrink: the fewest steps that still fail the same way (ddmin, every try
+                       from the setup's state; --check CMD: its exit 0 says a try still fails), written to OUT or
+                       FILE.min.toml (docs/AGENT-TOOLS.md "Flows")
+  flow record start [--app BUNDLEID] | flow record stop OUT | flow record status
+                       record the phone: each agent command and MCP action that succeeds on it becomes a step; stop
+                       writes the flow to OUT (.toml or .json)
 
 Display and input
   view [DEVICE]        the same as open: the device in the hub

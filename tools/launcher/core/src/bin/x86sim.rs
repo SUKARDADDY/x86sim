@@ -372,6 +372,7 @@ fn run(c: &str, a: Vec<String>, picked: bool, ring_given: bool) -> Result<Done> 
             ctl(ctl::devctl::main, with(if c == "statusbar" { "status_bar" } else { c }, a))
         }
         "env" => ctl(ctl::simenv::main, a),
+        "flow" => ctl(mcp::mcp_flow::main, a),
         "saved" => ctl(ctl::saved::main, a),
         // simctl's <device> first, always (Apple's "Invalid device: X", exit 148, when it names none)
         "appinfo" | "install_app_data" | "icloud_sync" | "getenv" | "upgrade" => {

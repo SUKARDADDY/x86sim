@@ -60,10 +60,14 @@ pub mod devices;
 pub mod devapp;
 pub mod devdelete;
 pub mod discover;
+/// delta debugging: the smallest failing subset (x86sim flow shrink)
+pub mod ddmin;
 pub mod dyldcache;
 /// a command's failure with its exit status (x86sim ctl)
 pub mod exit;
 pub mod features;
+/// flows: tests as files of steps, run, shrunk (with ddmin) and recorded (x86sim flow)
+pub mod flow;
 pub mod framecheck;
 pub mod gpu;
 pub mod health;

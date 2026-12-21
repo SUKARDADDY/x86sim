@@ -138,6 +138,63 @@ boot's SpringBoard took longer than the first snapshot waits for its bundles). I
 accessibility on in a fresh Settings takes about 0.4 s natively before its labels are there. `tests/ax/axfirst_e2e.py`
 measures all of this on a phone of your own.
 
+### Flows
+
+A flow is a test written as a file of steps that can be run, shrunk and recorded (`tools/launcher/core/src/flow.rs`):
+TOML or JSON, like `x86sim env --file`. Its `[setup]` puts the phone in the same state before every run, in this
+order: `from_saved` (the phone made again from a saved state, `x86sim saved`, and booted: a boot per run, so slow),
+`reset` (`none`; `app`, the default with an app: the app terminated; `restart`; `erase`), `env` (`sim_env`'s
+settings, or an env file's path) and `app` (launched). Each step is a table with one action, named as the command line
+or the MCP tool names it (`wait-for` or `wait_for`, `launch` or `app_launch`), whose value is its main argument or a
+table of that MCP tool's arguments; a step may have a `name`:
+
+```toml
+name = "settings general"
+[setup]
+app = "com.apple.Preferences"
+
+[[steps]]
+tap = "General"
+[[steps]]
+expect = { target = "About", timeout = 5 }
+[[steps]]
+scroll-to = "Transfer or Reset iPhone"
+[[steps]]
+screenshot = "general.png"
+```
+
+Main arguments: `tap`, `long-press`, `scroll-to`, `wait-for`, `expect` take a target; `type` text; `key` a key;
+`scroll` and `swipe` a direction; `press` a button; `launch` and `terminate` a bundle id; `open` a URL; `screenshot`
+a path; `wait` seconds; `snapshot = true`. Any other tool that acts on a phone (`fill`, `drag`, `set_value`,
+`pinch`, `sim_env`, ...) is a step with a table, and `{tool = "tap", target = "General"}` (a `batch` step) works too.
+
+```sh
+x86sim --phone qa flow run settings.toml [--junit report.xml] [--json]
+x86sim --phone qa flow shrink failing.toml [-o min.toml] [--check CMD] [--max-tries N] [--json]
+x86sim --phone qa flow record start [--app com.example.app]   # ... act on the phone ...
+x86sim --phone qa flow record stop recorded.toml
+```
+
+- **`flow run`** checks every step's tool and arguments first (a bad one fails the run with nothing run), runs the
+  setup, then the steps in this process through the same calls as the MCP tools, until one fails. It prints each
+  step's result and time; for the failed one its error, the kind of failure (`expect`, `timeout`, `not-found`,
+  `crash`: the setup's app has a new crash record after the step, `error`) and the screen as text then. Exit 1 on a
+  failure; `--junit` writes JUnit XML, `--json` prints the report (docs/JSON.md `flow-run`).
+- **`flow shrink`** finds the fewest steps that still fail (Zeller's ddmin over the steps, `core/src/ddmin.rs`): a
+  1-minimal sub-flow, from which removing any one more step makes the failure go. Each try runs the setup first, so a
+  flow whose steps change something its setup does not reset shrinks wrongly; a flow with no setup is warned about.
+  Still failing means the same kind of failure at the same step (a crash of the app at any step); with `--check CMD`
+  the command decides instead: it runs after each try with the try's report in `$X86SIM_FLOW_REPORT` and the phone in
+  `$X86SIM_PHONE`, and exit 0 means it still fails (as C-Reduce's test). Tries are cached by subset and capped
+  (`--max-tries`, default 200). It prints each try, then the kept steps, the tries and the time, and writes the
+  shrunk flow (default `NAME.min.toml` beside the file).
+- **`flow record start`** records the phone: every action, `wait_for`, `expect`, `wait` and `screenshot` that succeeds
+  on it from then on, whether an MCP tool call (a `batch` step too) or one of the agent commands above, becomes a
+  step. `record stop OUT` writes them as a flow (TOML or JSON by the extension) and ends the recording;
+  `record status` shows the steps so far. Snapshots and other reads are not steps.
+
+The MCP tools are `flow_run` (a `file`, or the flow inline as `flow`), `flow_shrink` and `flow_record`.
+
 ### Text in pixels (OCR)
 
 A view that draws its own pixels (Metal, OpenGL, SpriteKit / SceneKit, a game engine, a web page's `<canvas>`) has no
@@ -324,6 +381,7 @@ their recent calls.
 | Profiling | `profile_start`, `profile_stop` (CPU profile of an app, see [Profiling (CPU)](DEBUGGING.md#profiling-cpu)) |
 | Network | `net_capture`, `net_log`, `net_request`, `net_mock` (an app's requests with headers, bodies and timings, and mock answers; no proxy: [protocols/NET.md](protocols/NET.md)) |
 | Screen as text and actions | `snapshot`, `tap`, `long_press`, `type`, `fill`, `set_value`, `drag`, `key`, `scroll`, `scroll_to`, `swipe`, `pinch`, `wait_for`, `expect`, `wait`, `batch`, `press`, `open_url`, `screenshot` |
+| Flows (tests as files of steps; [Flows](#flows)) | `flow_run`, `flow_shrink`, `flow_record` |
 | Accessibility Inspector | `ax_inspect`, `ax_audit`, `ax_action` |
 | Hardware | `sim_button`, `sim_crown`, `sim_fold`, `sim_shake`, `sim_orientation`, `sim_biometric` (`wait`: seconds to wait for the app's Face ID / Touch ID prompt before a `match` / `nomatch`, which only a prompt already up hears; the answer's `prompt` says whether it was up), `sim_gamepad`, `sim_pointer`, `sim_system` (`lock` / `unlock`: checked against SpringBoard's own word; `phones_list`, `app_state` and `snapshot` say `locked`), `sim_keyboard`, `sim_memory_warning` |
 | Device services (as simctl) | `sim_location`, `sim_privacy`, `sim_push`, `sim_addmedia`, `sim_appinfo`, `sim_getenv`, `sim_install_app_data` (an .xcappdata into the app's container), `sim_logverbose`, `sim_upgrade` (a newer OS version), `sim_diagnose` (an archive for a bug report) |

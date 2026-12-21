@@ -943,6 +943,13 @@ fn last_abort(dev: &Path, exe: &str) -> Option<(PathBuf, String)> {
     })
 }
 
+/// The newest crash record of app `bid`: the translator's log of its newest run that crashed, else Apple's newest
+/// report. A different one after an action: the app crashed meanwhile (x86sim flow)
+pub fn crash_mark(dev: &Path, bid: &str) -> Option<PathBuf> {
+    let (_, exe) = app_bundle(dev, bid)?;
+    last_crash(dev, &exe).map(|(p, _)| p).or_else(|| apple_reports(dev, &exe).pop())
+}
+
 fn apple_reports(dev: &Path, exe: &str) -> Vec<PathBuf> {
     let d = dev.join("data/Library/Logs");
     let mut out: Vec<PathBuf> = [("DiagnosticReports", ".ips"), ("DiagnosticReports", ".crash"), ("CrashReporter", "")]
