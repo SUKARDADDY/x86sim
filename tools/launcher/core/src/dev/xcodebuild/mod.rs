@@ -28,10 +28,11 @@ mod package;
 pub mod sweetpad;
 pub mod xctestrun;
 
+use crate::dev::platform::sim_dir;
 use crate::dev::pypath::{normpath, relpath};
 use crate::exit::fail;
 use anyhow::Result;
-use args::{invocation, sim_platform, Args, Kind};
+use args::{invocation, Args, Kind};
 use serde_json::Value as J;
 use std::cell::OnceCell;
 use std::ffi::OsString;
@@ -308,7 +309,7 @@ pub fn framework_case_aliases(products: &Path) -> usize {
 fn command_line_settings(a: &Args) -> Vec<(String, String)> {
     let mut m: std::collections::BTreeMap<String, String> = args::settings_map(&a.settings).into_iter().collect();
     if let Some(sdk) = a.opt("-sdk") {
-        let v = if sdk.chars().any(|c| c.is_ascii_digit()) || sim_platform(sdk).is_none() { sdk.to_string() } else { format!("{sdk}{}", archive::sdk_version(sdk)) };
+        let v = if sdk.chars().any(|c| c.is_ascii_digit()) || sim_dir(sdk).is_none() { sdk.to_string() } else { format!("{sdk}{}", archive::sdk_version(sdk)) };
         m.insert("SDKROOT".into(), v);
     }
     m.into_iter().collect()
@@ -374,7 +375,7 @@ fn test(x: &mut Ctx, run: bool, mut build: bool, chain: bool) -> Result<i32> {
                 if xctestrun.is_none() {
                     xctestrun = newest_xctestrun(&x.a);
                 }
-                if xctestrun.is_none() && sim_platform(x.a.sdk()).is_some() {
+                if xctestrun.is_none() && sim_dir(x.a.sdk()).is_some() {
                     xctestrun = write_other_platform(x, None)?;
                 }
                 if xctestrun.is_none() {
@@ -412,7 +413,7 @@ fn test(x: &mut Ctx, run: bool, mut build: bool, chain: bool) -> Result<i32> {
                 return Ok(65);
             }
             // UI-test targets are copies of Xcode's XCTRunner.app: SDKs built before that was kept lack it
-            if let Some(plat) = sim_platform(x.a.sdk()) {
+            if let Some(plat) = sim_dir(x.a.sdk()) {
                 if !crate::dev::platform_dir(&sweetpad::sdk_bundle()?, plat).join("Developer/Library/Xcode/Agents/XCTRunner.app").is_dir() {
                     say(&format!(
                         "the Darwin SDK has no {plat}.platform/Developer/Library/Xcode/Agents/XCTRunner.app, which UI-test targets are made from: rebuild it from Xcode.xip (x86sim dev setup sdk --xip PATH)"
@@ -430,7 +431,7 @@ fn test(x: &mut Ctx, run: bool, mut build: bool, chain: bool) -> Result<i32> {
             xctestrun = Some(p.into());
         }
         // (sweetpad writes iOS's, but none when a UI-test target has no app under test, as WebDriverAgentRunner)
-        if xctestrun.is_none() && sim_platform(x.a.sdk()).is_some() {
+        if xctestrun.is_none() && sim_dir(x.a.sdk()).is_some() {
             let plan = x.a.opt("-testPlan").map(String::from).or_else(|| x.a.scheme_plans().into_iter().find(|p| p.1).map(|p| p.0));
             xctestrun = write_other_platform(x, plan.as_deref())?;
             if xctestrun.is_some() {
@@ -639,7 +640,7 @@ fn xcode_xctestruns(x: &Ctx, xctestrun: Option<PathBuf>) -> Result<Option<PathBu
     let a = &x.a;
     let sdk = a.sdk();
     let Some(xr) = xctestrun else { return Ok(None) };
-    if !xr.exists() || sim_platform(sdk).is_none() {
+    if !xr.exists() || sim_dir(sdk).is_none() {
         return Ok(Some(xr));
     }
     let root = args::parent_abs(&xr);

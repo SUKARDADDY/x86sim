@@ -221,9 +221,6 @@ pub fn main(mut args: Vec<OsString>) -> ExitCode {
     ExitCode::from(crate::exit::report((t.run)(args).map_err(|e| e.context(file_name(t.name)))).clamp(0, 255) as u8)
 }
 
-/// The platforms whose Developer/usr/bin Swift Build and xtool look in
-pub const PLATFORMS: &[&str] = &["iPhoneOS", "MacOSX", "AppleTVOS", "WatchOS", "XROS", "iPhoneSimulator", "AppleTVSimulator", "WatchSimulator", "XRSimulator"];
-
 /// The directories a place stands for (SdkPlatforms: the platforms the SDK bundle has)
 pub fn dirs(p: Place) -> Vec<PathBuf> {
     match p {
@@ -231,7 +228,7 @@ pub fn dirs(p: Place) -> Vec<PathBuf> {
         Place::SdkDeveloper => vec![sdk_bundle().join("Developer/usr/bin")],
         Place::SdkPlatforms => {
             let b = sdk_bundle().join("Developer/Platforms");
-            PLATFORMS.iter().map(|p| b.join(format!("{p}.platform"))).filter(|d| d.is_dir()).map(|d| d.join("Developer/usr/bin")).collect()
+            super::platform::ALL.iter().map(|p| b.join(format!("{}.platform", p.dir))).filter(|d| d.is_dir()).map(|d| d.join("Developer/usr/bin")).collect()
         }
         Place::Shims(n) => vec![wrapper_home(dev_home()).join("shims").join(n)],
         Place::Dir(f) => vec![f()],

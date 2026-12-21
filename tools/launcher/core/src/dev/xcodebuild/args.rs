@@ -19,37 +19,6 @@ const VALUE_OPTS: &str = "-workspace -project -scheme -target -configuration -sd
     -resultStreamPath -localizationPath -exportLanguage -defaultPackageRegistryURL -packageDependencySCMToRegistryTransformation \
     -maximum-parallel-testing-workers -enablePerformanceTestsDiagnostics -maximum-concurrent-test-device-destinations";
 
-/// SDK name -> sweetpad's / xcodebuild's generic destination
-pub const GENERIC: &[(&str, &str)] = &[
-    ("iphonesimulator", "generic/platform=iOS Simulator"),
-    ("iphoneos", "generic/platform=iOS"),
-    ("appletvsimulator", "generic/platform=tvOS Simulator"),
-    ("appletvos", "generic/platform=tvOS"),
-    ("watchsimulator", "generic/platform=watchOS Simulator"),
-    ("watchos", "generic/platform=watchOS"),
-    ("xrsimulator", "generic/platform=visionOS Simulator"),
-    ("xros", "generic/platform=visionOS"),
-    ("macosx", "generic/platform=macOS"),
-];
-const PLATFORM_SDK: &[(&str, &str)] = &[
-    ("iOS Simulator", "iphonesimulator"),
-    ("iOS", "iphoneos"),
-    ("tvOS Simulator", "appletvsimulator"),
-    ("tvOS", "appletvos"),
-    ("watchOS Simulator", "watchsimulator"),
-    ("watchOS", "watchos"),
-    ("visionOS Simulator", "xrsimulator"),
-    ("visionOS", "xros"),
-    ("xrOS Simulator", "xrsimulator"),
-    ("macOS", "macosx"),
-];
-/// simulator SDK -> its platform dir (sweetpad writes .xctestrun files for iPhoneSimulator only)
-pub const SIM_PLATFORM_DIR: &[(&str, &str)] = &[("iphonesimulator", "iPhoneSimulator"), ("appletvsimulator", "AppleTVSimulator"), ("watchsimulator", "WatchSimulator"), ("xrsimulator", "XRSimulator")];
-
-pub fn sim_platform(sdk: &str) -> Option<&'static str> {
-    SIM_PLATFORM_DIR.iter().find(|(s, _)| *s == sdk).map(|(_, p)| *p)
-}
-
 static SETTING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])*=").unwrap());
 
 /// Whether an argument is a build setting, as xcodebuild takes them: KEY=VALUE or KEY[sdk=...]=VALUE
@@ -213,19 +182,19 @@ impl Args {
         static PLATFORM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"platform=([^,]+)").unwrap());
         for d in &self.destinations {
             if let Some(m) = PLATFORM.captures(d) {
-                if let Some((_, s)) = PLATFORM_SDK.iter().find(|(p, _)| *p == m[1].trim()) {
-                    return s;
+                if let Some(p) = crate::dev::platform::of_destination(m[1].trim()) {
+                    return p.sdk;
                 }
             }
         }
         static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([a-z]+?)(\d[\d.]*)?$").unwrap());
         let sdk = self.opt("-sdk").unwrap_or("");
-        NAME.captures(sdk).and_then(|m| GENERIC.iter().find(|(s, _)| *s == &m[1])).map_or("iphonesimulator", |(s, _)| s)
+        NAME.captures(sdk).and_then(|m| crate::dev::platform::ALL.iter().find(|p| p.sdk == &m[1])).map_or("iphonesimulator", |p| p.sdk)
     }
 
-    pub fn destination(&self) -> &'static str {
-        let s = self.sdk();
-        GENERIC.iter().find(|(k, _)| *k == s).map_or("generic/platform=iOS Simulator", |(_, d)| d)
+    /// sweetpad's / xcodebuild's generic destination of the SDK
+    pub fn destination(&self) -> String {
+        format!("generic/platform={}", crate::dev::platform::of_sdk(self.sdk()).map_or("iOS Simulator".into(), |p| p.destination()))
     }
 
     /// The project files: each project's project.pbxproj or project.xcproj (a workspace's projects from its
@@ -505,7 +474,7 @@ mod tests {
     #[test]
     fn command_line() {
         let a = parse(&v(&["-scheme", "S", "-destination", "platform=tvOS Simulator,name=A", "-only-testing:T/C", "-skip-testing", "T/D", "A=1", "B[sdk=x*]=2", "-quiet", "test"])).unwrap();
-        assert_eq!((a.scheme(), a.sdk(), a.destination()), (Some("S"), "appletvsimulator", "generic/platform=tvOS Simulator"));
+        assert_eq!((a.scheme(), a.sdk(), a.destination().as_str()), (Some("S"), "appletvsimulator", "generic/platform=tvOS Simulator"));
         assert_eq!((a.only_testing.clone(), a.skip_testing.clone(), a.settings.clone()), (v(&["T/C"]), v(&["T/D"]), v(&["A=1", "B[sdk=x*]=2"])));
         assert!(a.quiet() && a.has_action(&["test"]));
         assert_eq!(parse(&v(&["-sdk", "watchsimulator27.2"])).unwrap().sdk(), "watchsimulator");

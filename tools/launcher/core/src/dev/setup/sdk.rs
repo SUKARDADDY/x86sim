@@ -385,8 +385,8 @@ fn dict<'a>(d: &'a mut plist::Dictionary, k: &str) -> &'a mut plist::Dictionary 
 /// The SDK dirs of every platform (not the version-less links)
 fn sdk_dirs(bundle: &Path) -> Vec<PathBuf> {
     let mut v = vec![];
-    for p in tools::PLATFORMS {
-        let sdks = crate::dev::sdks_dir(bundle, p);
+    for p in &crate::dev::platform::ALL {
+        let sdks = crate::dev::sdks_dir(bundle, p.dir);
         let mut d: Vec<PathBuf> = std::fs::read_dir(&sdks).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
         d.sort();
         v.extend(d);
@@ -415,9 +415,9 @@ pub fn sdk_tools(bundle: &Path) -> Result<()> {
     let platforms = bundle.join("Developer/Platforms");
     // the first platform's copy, which the others hard-link (actool is static: about 80 MB)
     let mut first: Option<PathBuf> = None;
-    for p in tools::PLATFORMS {
+    for p in crate::dev::platform::ALL.map(|p| p.dir) {
         // iPhoneOS and MacOSX always (xtool's own platforms); the others when the SDK has them
-        if !matches!(*p, "iPhoneOS" | "MacOSX") && !platforms.join(format!("{p}.platform")).is_dir() {
+        if !matches!(p, "iPhoneOS" | "MacOSX") && !platforms.join(format!("{p}.platform")).is_dir() {
             continue;
         }
         let bin = platforms.join(format!("{p}.platform/Developer/usr/bin"));
@@ -534,8 +534,8 @@ pub const STRINGS_INPUT_ENCODING: &str = "$(InputFileTextEncoding:default=utf-8)
 /// `type: .dynamic` products get the Swift runtime and -all_load (SwiftPM builds their modules as archives); no
 /// text-based stubs (Linux has no tapi)
 pub fn patch_sdk(bundle: &Path) -> Result<()> {
-    for p in tools::PLATFORMS {
-        let info = crate::dev::platform_dir(bundle, p).join("Info.plist");
+    for p in &crate::dev::platform::ALL {
+        let info = crate::dev::platform_dir(bundle, p.dir).join("Info.plist");
         if info.is_file() {
             let mut d = crate::mksimdevice::load_dict(&info)?;
             dict(&mut d, "DefaultProperties").insert("STRINGS_FILE_INPUT_ENCODING".into(), STRINGS_INPUT_ENCODING.into());

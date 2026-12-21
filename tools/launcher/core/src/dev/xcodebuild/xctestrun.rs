@@ -12,8 +12,9 @@
 //! Also: test plans (the options sweetpad refuses are taken out while it builds and written here as Xcode writes them),
 //! the test targets' order, and the .xctestrun of a tvOS / watchOS / visionOS simulator build (sweetpad's generator is
 //! iOS-only).
-use super::args::{sim_platform, Args};
+use super::args::Args;
 use super::{say, Ctx};
+use crate::dev::platform::sim_dir;
 use anyhow::Result;
 use indexmap::IndexMap;
 use plist::Value;
@@ -630,7 +631,7 @@ pub type Settings<'a> = &'a dyn Fn(Option<&str>) -> IndexMap<String, IndexMap<St
 /// made: next to the apps (logic tests: Xcode's xctest tool hosts them), in an app's PlugIns (hosted unit tests) or in
 /// a <Target>-Runner.app's PlugIns (UI tests, which drive their TEST_TARGET_NAME's app). Returns its path.
 pub fn write_other_platform(a: &Args, plan: Option<&str>, settings: Settings) -> Result<Option<PathBuf>> {
-    let Some(plat) = sim_platform(a.sdk()) else { return Ok(None) };
+    let Some(plat) = sim_dir(a.sdk()) else { return Ok(None) };
     let st0 = settings(None).into_iter().next().map(|s| s.1).unwrap_or_default();
     let g = |k: &str| st0.get(k).and_then(J::as_str).map(String::from);
     let (Some(built), cfg, eff) = (g("BUILT_PRODUCTS_DIR").map(PathBuf::from).filter(|b| b.is_dir()), g("CONFIGURATION").unwrap_or("Debug".into()), g("EFFECTIVE_PLATFORM_NAME").unwrap_or_default())

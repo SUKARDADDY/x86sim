@@ -47,6 +47,7 @@ pub mod momc;
 pub mod nosdk;
 pub mod pbxproj;
 pub mod pins;
+pub mod platform;
 pub mod plistbuddy;
 pub mod project;
 pub mod py;

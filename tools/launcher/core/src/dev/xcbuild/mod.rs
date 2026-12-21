@@ -51,30 +51,6 @@ fn sdk_bundle() -> Result<String> {
     }
 }
 
-/// sdk name -> (platform dir name, triple os, triple environment, deployment target setting)
-const SDKS: &[(&str, &str, &str, &str, &str)] = &[
-    ("iphonesimulator", "iPhoneSimulator", "ios", "simulator", "IPHONEOS_DEPLOYMENT_TARGET"),
-    ("iphoneos", "iPhoneOS", "ios", "", "IPHONEOS_DEPLOYMENT_TARGET"),
-    ("appletvsimulator", "AppleTVSimulator", "tvos", "simulator", "TVOS_DEPLOYMENT_TARGET"),
-    ("appletvos", "AppleTVOS", "tvos", "", "TVOS_DEPLOYMENT_TARGET"),
-    ("watchsimulator", "WatchSimulator", "watchos", "simulator", "WATCHOS_DEPLOYMENT_TARGET"),
-    ("watchos", "WatchOS", "watchos", "", "WATCHOS_DEPLOYMENT_TARGET"),
-    ("xrsimulator", "XRSimulator", "xros", "simulator", "XROS_DEPLOYMENT_TARGET"),
-    ("xros", "XROS", "xros", "", "XROS_DEPLOYMENT_TARGET"),
-];
-
-/// -destination platform= -> sdk
-const DESTINATIONS: &[(&str, &str)] = &[
-    ("iOS Simulator", "iphonesimulator"),
-    ("tvOS Simulator", "appletvsimulator"),
-    ("watchOS Simulator", "watchsimulator"),
-    ("visionOS Simulator", "xrsimulator"),
-    ("iOS", "iphoneos"),
-    ("tvOS", "appletvos"),
-    ("watchOS", "watchos"),
-    ("visionOS", "xros"),
-];
-
 fn default_dt(os: &str) -> &'static str {
     match os {
         "watchos" => "8.0",
@@ -120,8 +96,8 @@ fn parse_args(argv: &[String]) -> Result<Args> {
                     "-jobs" => a.jobs = Some(v),
                     "-destination" => {
                         let plat = v.find("platform=").map(|i| v[i + 9..].split(',').next().unwrap_or(""));
-                        if let Some(sdk) = plat.and_then(|p| DESTINATIONS.iter().find(|d| d.0 == p)) {
-                            a.sdk = sdk.1.into();
+                        if let Some(p) = plat.and_then(super::platform::of_destination).filter(|p| p.sdk != "macosx") {
+                            a.sdk = p.sdk.into();
                         }
                     }
                     _ => {} // -arch: arm64 always
@@ -188,9 +164,11 @@ pub(crate) struct Build {
 
 impl Build {
     fn new(a: &Args) -> Result<Build> {
-        let Some(&(_, platform, os, env, dt_key)) = SDKS.iter().find(|x| x.0 == a.sdk) else {
-            return die(format!("unknown sdk {} ({})", a.sdk, SDKS.iter().map(|x| x.0).collect::<Vec<_>>().join(", ")));
+        let sdks = super::platform::ALL.iter().filter(|p| p.sdk != "macosx");
+        let Some(p) = sdks.clone().find(|p| p.sdk == a.sdk) else {
+            return die(format!("unknown sdk {} ({})", a.sdk, sdks.map(|p| p.sdk).collect::<Vec<_>>().join(", ")));
         };
+        let (platform, os, env, dt_key) = (p.dir, p.os, if p.sim { "simulator" } else { "" }, p.deployment);
         let bundle = sdk_bundle()?;
         let s = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
         let platform_dir = s(super::platform_dir(Path::new(&bundle), platform));
