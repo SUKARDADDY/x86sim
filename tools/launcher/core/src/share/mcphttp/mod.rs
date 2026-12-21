@@ -196,6 +196,12 @@ impl Session {
                         self.scope.list(t);
                     }
                 }
+                "resources/list" | "resources/templates/list" => {
+                    let key = if p.method == "resources/list" { "resources" } else { "resourceTemplates" };
+                    if let Some(r) = v["result"][key].as_array_mut() {
+                        self.scope.resources(r);
+                    }
+                }
                 "tools/call" => {
                     let base = self.base.lock().unwrap().clone();
                     offer_files(self, &base, &mut v["result"]);
@@ -525,6 +531,13 @@ fn post(srv: &Arc<Server>, mut s: TcpStream, req: &Req, g: Grant, sid: Option<St
         let mut m = m.clone();
         let mut tool = None;
         let args = m["params"]["arguments"].clone();
+        // what the link may read (devices-only links: devices' resources)
+        if method == "resources/read" {
+            if let Err(e) = sess.scope.resource(m["params"]["uri"].as_str().unwrap_or("")) {
+                st.push(rpc_error(id, crate::mcpres::NOT_FOUND, &e), true);
+                continue;
+            }
+        }
         if method == "tools/call" {
             let name = m["params"]["name"].as_str().unwrap_or("").to_string();
             // this bridge's own tool

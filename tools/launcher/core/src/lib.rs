@@ -108,6 +108,8 @@ pub mod record;
 pub mod macho;
 /// Screenshots that point at elements: marks (outlines with refs), one element cropped
 pub mod marks;
+/// MCP resources (x86sim://device/NAME/snapshot, ...) and built-in prompts
+pub mod mcpres;
 /// A folder made the same as another in place, only what differs written (a pool member's reset without reflinks)
 pub mod mirror;
 pub mod mksimdevice;

@@ -65,6 +65,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resources_and_prompts_answered() {
+        let init = answer("initialize", &json!({"protocolVersion": "2025-06-18"})).unwrap();
+        assert_eq!(init["capabilities"], json!({"tools": {}, "resources": {}, "prompts": {}}));
+        assert_eq!(init["protocolVersion"], "2025-06-18");
+        assert_eq!(answer("resources/templates/list", &json!({})).unwrap()["resourceTemplates"].as_array().unwrap().len(), 6);
+        assert!(answer("resources/list", &json!({})).unwrap()["resources"][0]["uri"] == "x86sim://devices");
+        assert_eq!(answer("prompts/list", &json!({})).unwrap()["prompts"].as_array().unwrap().len(), 3);
+        let p = answer("prompts/get", &json!({"name": "crash_triage", "arguments": {"app": "com.x", "phone": "qa"}})).unwrap();
+        assert!(p["messages"][0]["content"]["text"].as_str().unwrap().contains("com.x on qa"));
+        assert_eq!(answer("prompts/get", &json!({"name": "crash_triage"})).unwrap_err().0, -32602);
+        assert_eq!(answer("nope/nope", &json!({})).unwrap_err().0, -32601);
+        let r = rpc_reply(json!(7), Err((-32002, "gone".into())));
+        assert_eq!(r, json!({"jsonrpc": "2.0", "id": 7, "error": {"code": -32002, "message": "gone"}}));
+    }
+
+    #[test]
     fn batch_steps_checked_before_any_runs() {
         let b = |steps: Value| unknown_args("batch", &json!({"steps": steps}));
         assert_eq!(b(json!([{"tool": "wait", "seconds": 1}, {"tool": "swipe", "direction": "up"}])), None);
@@ -959,7 +975,7 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
 }
 
 /// What every MCP client gets in initialize: how to use these tools well (shown to the model by most clients)
-const INSTRUCTIONS: &str = "x86Sim runs iPhone, iPad, Apple TV, Apple Watch and Vision Pro simulators on Linux. Each tool that acts on a device takes `phone` (its name; default: the only running device). Start with phones_list. To get a device of your own when several agents share this machine, phone_take one from the pool (it is reset and given back when you phone_release it or your session ends) and pass its name as `phone`; a device you sim_start is yours the same way. The machine runs only so many devices at once: take one when you need it, not at the start of a task; when none is free, wait_s waits in a fair queue (sim_limits shows who holds and who waits) instead of failing; and when you will not need yours for a while (a build, a long read, waiting on another agent), phone_park it: it stays yours and as it is unless someone waits for room, and your next call takes it back. Read the screen with snapshot (every element with a ref: tap / type / scroll by ref, cheaper than screenshots); use screenshot to see pixels. batch runs a known flow in one call; wait_for / expect wait for a state instead of sleeping (wait lets time pass, e.g. while a game plays). app_install takes a simulator or device build (also an http(s) URL); app_logs gives the crash report and log of an app. Long calls report progress and can be cancelled. Tools marked read-only change nothing. Before a dev_ship store, upload, publish or notarized build, stop and warn the user. Apple's SDK terms allow its SDKs only on Apple hardware, so shipping from this Linux machine could put their developer account at risk, and a macOS CI or build service is the completely safe way. Go ahead only if they accept the risk.";
+const INSTRUCTIONS: &str = "x86Sim runs iPhone, iPad, Apple TV, Apple Watch and Vision Pro simulators on Linux. Each tool that acts on a device takes `phone` (its name; default: the only running device). Start with phones_list. To get a device of your own when several agents share this machine, phone_take one from the pool (it is reset and given back when you phone_release it or your session ends) and pass its name as `phone`; a device you sim_start is yours the same way. The machine runs only so many devices at once: take one when you need it, not at the start of a task; when none is free, wait_s waits in a fair queue (sim_limits shows who holds and who waits) instead of failing; and when you will not need yours for a while (a build, a long read, waiting on another agent), phone_park it: it stays yours and as it is unless someone waits for room, and your next call takes it back. Read the screen with snapshot (every element with a ref: tap / type / scroll by ref, cheaper than screenshots); use screenshot to see pixels. batch runs a known flow in one call; wait_for / expect wait for a state instead of sleeping (wait lets time pass, e.g. while a game plays). app_install takes a simulator or device build (also an http(s) URL); app_logs gives the crash report and log of an app. Long calls report progress and can be cancelled. Tools marked read-only change nothing. Resources (resources/list, e.g. x86sim://device/NAME/snapshot) read a device's screen, screenshot and state without a tool call; prompts (prompts/list) are ready tasks: a QA audit, crash triage, exploring an app into a flow. Before a dev_ship store, upload, publish or notarized build, stop and warn the user. Apple's SDK terms allow its SDKs only on Apple hardware, so shipping from this Linux machine could put their developer account at risk, and a macOS CI or build service is the completely safe way. Go ahead only if they accept the risk.";
 
 /// MCP tool annotations: which tools only read, which destroy something, which ask the same twice to the same end
 #[rustfmt::skip]
@@ -1050,6 +1066,34 @@ fn write_msg(out: &Out, v: &Value) {
 /// agent's parallel snapshot and tap on two devices don't wait for each other while two taps on one device never
 /// interleave. notifications/cancelled ends a call's waits and the commands it runs, and its answer is not sent.
 /// A call with a progressToken gets notifications/progress every 5 s while it runs.
+/// A JSON-RPC answer: the result, or the error (code, message)
+fn rpc_reply(id: Value, r: Result<Value, (i64, String)>) -> Value {
+    match r {
+        Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+        Err((c, m)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": c, "message": m}}),
+    }
+}
+
+/// The methods answered at once, without a device: initialize (what this server offers: tools, resources, prompts),
+/// ping, the resource lists, the prompts and a prompt (x86sim_core::mcpres)
+fn answer(method: &str, params: &Value) -> Result<Value, (i64, String)> {
+    use x86sim_core::mcpres;
+    match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+            "serverInfo": {"name": "x86sim", "version": x86sim_core::setup::version()},
+            "instructions": INSTRUCTIONS
+        })),
+        "ping" => Ok(json!({})),
+        "resources/list" => Ok(mcpres::list()),
+        "resources/templates/list" => Ok(mcpres::templates()),
+        "prompts/list" => Ok(mcpres::prompts()),
+        "prompts/get" => mcpres::prompt(params["name"].as_str().unwrap_or(""), &params["arguments"]),
+        _ => Err((-32601, format!("method not found: {method}"))),
+    }
+}
+
 pub fn main() -> std::process::ExitCode {
     x86sim_core::log::init("mcp");
     // as `serve`: a closed pipe (an ffmpeg that gave up, a client gone) fails the write instead of ending the server
@@ -1074,14 +1118,19 @@ pub fn main() -> std::process::ExitCode {
         let id = req.get("id").cloned();
         let method = req["method"].as_str().unwrap_or("");
         let result: Result<Value, (i64, String)> = match method {
-            "initialize" => Ok(json!({
-                "protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "x86sim", "version": x86sim_core::setup::version()},
-                "instructions": INSTRUCTIONS
-            })),
-            "ping" => Ok(json!({})),
+            "initialize" | "ping" | "resources/list" | "resources/templates/list" | "prompts/list" | "prompts/get" => answer(method, &req["params"]),
             "tools/list" => Ok(json!({"tools": *tools})),
+            // a resource read asks the device (a snapshot, a screenshot): in its own thread, as a tool call
+            "resources/read" => {
+                let Some(id) = id else { continue };
+                let (out, uri) = (out.clone(), req["params"]["uri"].as_str().unwrap_or("").to_string());
+                std::thread::spawn(move || {
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| x86sim_core::mcpres::read(&uri, &|n, a| call(n, a).map(parts_of))))
+                        .unwrap_or_else(|_| Err((x86sim_core::mcpres::FAILED, format!("{uri}: internal error"))));
+                    write_msg(&out, &rpc_reply(id, r));
+                });
+                continue;
+            }
             "notifications/cancelled" => {
                 if let Some(f) = inflight.lock().unwrap().get(&req["params"]["requestId"].to_string()) {
                     f.store(true, Ordering::Relaxed);
@@ -1139,11 +1188,7 @@ pub fn main() -> std::process::ExitCode {
             _ => Err((-32601, format!("method not found: {method}"))),
         };
         let Some(id) = id else { continue };
-        let resp = match result {
-            Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
-            Err((c, m)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": c, "message": m}}),
-        };
-        write_msg(&out, &resp);
+        write_msg(&out, &rpc_reply(id, result));
     }
     // stdin closed: the calls under way still answer (a client that sent its last request and closed), then we end
     while !inflight.lock().unwrap().is_empty() {

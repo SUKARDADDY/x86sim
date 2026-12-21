@@ -146,7 +146,8 @@ Agents (read the screen as text, act on elements; same core as the MCP server's 
                        FILE.min.toml (docs/AGENT-TOOLS.md "Flows")
   flow record start [--app BUNDLEID] | flow record stop OUT | flow record status
                        record the phone: each agent command and MCP action that succeeds on it becomes a step; stop
-                       writes the flow to OUT (.toml or .json)
+                       writes the flow to OUT (.toml or .json). A bare name for FILE or OUT (login) is a flow kept in
+                       var/flows (login.toml), also an MCP resource (x86sim://flow/login.toml)
 
 Display and input
   view [DEVICE]        the same as open: the device in the hub
