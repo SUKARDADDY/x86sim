@@ -2,8 +2,8 @@
 # x86sim-dsc-builder: builds an iOS simulator dyld shared cache (dyld_sim_shared_cache_arm64) on Linux from a
 # RuntimeRoot's on-disk dylibs (iOS 26.x runtimes ship without a prebuilt shared cache; issue #363).
 # Port of Apple's open-source dyld (dyld-1378, APSL-2.0) update_dyld_sim_shared_cache + mrm_shared_cache_builder,
-# using the POSIX compatibility shims and patch in linux/dsc-builder/. A second builder, x86sim-dsc-builder-1323, is
-# the same port of dyld-1323.3 (dyld-1323-linux.patch): iOS 26.0-26.3's dyld_sim (dyld-1323) cannot use a dyld-1378
+# using the POSIX compatibility shims and patches in linux/dsc-builder/. A second builder, x86sim-dsc-builder-1323, is
+# the same port of dyld-1323.3 (dyld-linux.patch + dyld-1323-linux.patch): iOS 26.0-26.3's dyld_sim (dyld-1323) cannot use a dyld-1378
 # cache, and has no support for caches whose dylibs are removed from disk (runtimefetch.rs picks the builder).
 #
 #   build/dsc-builder.sh [dest]   dest default linux/dsc-builder/target (release AppImages copy x86sim-dsc-builder
@@ -87,15 +87,16 @@ OBJ=$WORK/obj
 rm -rf "$WORK"
 mkdir -p "$WORK" "$INC/mach" "$INC/mach-o/arm64" "$INC/mach-o/x86_64" "$BLKDIR" "$OBJ"
 
-tar -xzf "$DLD/$DYLD_TAG.tar.gz" -C "$WORK"
-patch -d "$SRC" -p1 -s < "$X/linux/dsc-builder/dyld-1378-linux.patch"
 SRC1323=$WORK/dyld-$DYLD1323_TAG
+tar -xzf "$DLD/$DYLD_TAG.tar.gz" -C "$WORK"
 tar -xzf "$DLD/$DYLD1323_TAG.tar.gz" -C "$WORK"
-patch -d "$SRC1323" -p1 -s < "$X/linux/dsc-builder/dyld-1323-linux.patch"
-# Both source versions have the same runtime walk and executable-file check.
-for s in "$SRC" "$SRC1323"; do
-	patch -d "$s" -p1 -s < "$X/linux/dsc-builder/dyld-executable.patch"
-	patch -d "$s" -p1 -s < "$X/linux/dsc-builder/dyld-symlinks.patch"
+# The Linux port: dyld-linux.patch for both versions (its hunks land at other lines in dyld-1323, never elsewhere: no
+# fuzz), then each version's own part; the runtime walk and the executable-file check are the same in both. A hunk
+# whose context doesn't match exactly fails the build instead of applying with fuzz.
+for s in "$SRC:1378" "$SRC1323:1323"; do
+	for p in dyld-linux dyld-${s##*:}-linux dyld-executable dyld-symlinks; do
+		patch -d "${s%:*}" -p1 -s --fuzz=0 --no-backup-if-mismatch < "$X/linux/dsc-builder/$p.patch"
+	done
 done
 
 cp -a "$X/linux/dsc-builder/shim-inc/." "$INC/"
@@ -105,10 +106,16 @@ cp "$DLD/arm64_reloc.h"  "$INC/mach-o/arm64/reloc.h"
 cp "$DLD/x86_64_reloc.h" "$INC/mach-o/x86_64/reloc.h"
 cp "$DLD/Block.h" "$DLD/Block_private.h" "$DLD/runtime.c" "$DLD/data.c" "$BLKDIR/"
 
-# Compile BlocksRuntime (2 tiny C files from swift-corelibs-libdispatch) and our self-contained SHA-1/256/384
+# Compile BlocksRuntime (2 tiny C files from swift-corelibs-libdispatch) and RFC 6234's SHA / HMAC reference code (under
+# the CommonCrypto / corecrypto shims), and check the shims against known answers before anything is built with them
 "$CC" -O2 -ffunction-sections -fdata-sections -w -I"$BLKDIR" -c "$BLKDIR/runtime.c" -o "$OBJ/blocks_runtime.o"
 "$CC" -O2 -ffunction-sections -fdata-sections -w -I"$BLKDIR" -c "$BLKDIR/data.c"    -o "$OBJ/blocks_data.o"
-"$CC" -O2 -ffunction-sections -fdata-sections -Wall -Wextra -c "$X/linux/dsc-builder/sha.c" -o "$OBJ/x86sim_sha.o"
+RFC=$X/linux/dsc-builder/third_party/rfc6234
+for f in sha1 sha224-256 sha384-512 usha hmac; do
+	"$CC" -O2 -ffunction-sections -fdata-sections -w -c "$RFC/$f.c" -o "$OBJ/rfc6234_$f.o"
+done
+"$CC" -O2 -Wall -Wextra -I"$INC" -I"$RFC" -o "$WORK/sha_test" "$X/linux/dsc-builder/sha_test.c" "$OBJ"/rfc6234_*.o
+"$WORK/sha_test"
 
 # Exact list of dyld-1378 translation units needed for update_dyld_sim_shared_cache + mrm_shared_cache_builder
 SRCS="
@@ -217,7 +224,7 @@ build_dyld() {
 	-DBUILDING_CACHE_BUILDER=1 -DBUILDING_SIM_CACHE_BUILDER=1 -DBUILDING_MACHO_WRITER=1 \
 	-DTARGET_OS_MAC=1 -DTARGET_OS_OSX=1 \
 	-include $INC/linux_compat.h \
-	-I$INC -I$BLKDIR \
+	-I$INC -I$BLKDIR -I$RFC \
 	-I$S/include -I$S/include/mach-o \
 	-I$S/common -I$S/dyld -I$S/lsl \
 	-I$S/mach_o -I$S/mach_o_writer -I$S/other-tools \
@@ -249,7 +256,8 @@ strip --strip-unneeded -o "$T/x86sim-dsc-builder-1323" "$WORK/x86sim-dsc-builder
 	echo "  - Apple dyld ($DYLD_TAG and $DYLD1323_TAG), Apple XNU ($XNU_TAG) and cctools ($CCTOOLS_TAG) headers: APSL-2.0"
 	echo "  - LLVM libunwind compact_unwind_encoding.h ($LLVM_TAG): Apache-2.0 WITH LLVM-exception"
 	echo "  - swift-corelibs-libdispatch BlocksRuntime ($DISPATCH_TAG): Apache-2.0"
-	echo "  - Linux compatibility shims, SHA-1/256/384 and host-dylib placeholders (linux/dsc-builder/): GPL-3.0-or-later,"
+	echo "  - RFC 6234's SHA and HMAC reference code (linux/dsc-builder/third_party/rfc6234): BSD-3-Clause (IETF Trust)"
+	echo "  - Linux compatibility shims and host-dylib placeholders (linux/dsc-builder/): GPL-3.0-or-later,"
 	echo "    except hostdylib.cpp's export lists, from Apple's dyld-1378: APSL-2.0"
 	echo
 	echo "==== dyld ($DYLD_TAG): APPLE_LICENSE"
@@ -257,6 +265,9 @@ strip --strip-unneeded -o "$T/x86sim-dsc-builder-1323" "$WORK/x86sim-dsc-builder
 	echo
 	echo "==== swift-corelibs-libdispatch ($DISPATCH_TAG): LICENSE"
 	cat "$DLD/dispatch-LICENSE"
+	echo
+	echo "==== RFC 6234 reference code: LICENSE"
+	cat "$RFC/LICENSE"
 } > "$T/LICENSE"
 
 echo "$WANT" > "$T/VERSION"
