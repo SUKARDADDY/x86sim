@@ -96,7 +96,9 @@ the browser viewer's **Profile 5 s** button (control links) downloads a profile 
 
 How: the sampler is in the translator (`linux/arm64jit/prof.cpp`), off until asked for and started at run time through
 the debugger's request channel (a request file and `SIGUSR1`); nothing runs while no profile is taken. It counts each
-thread's CPU time with `perf_event_open` (user mode, allowed at the default `perf_event_paranoid` 2) and takes one
+thread's CPU time with `perf_event_open` (user mode, allowed at the default `perf_event_paranoid` 2; when the kernel
+refuses it, the sampler polls the threads instead, and the summary, `profile_stop`'s `warning` and the profile file's
+title say so with the error, e.g. `polled (no CPU-time sampling: perf_event_open: Permission denied)`) and takes one
 sample per millisecond of CPU time: the exact host instruction, mapped back to the guest code block it belongs to, and
 the guest frame-pointer chain. Symbols come from the simulator's dyld cache (which keeps every library's local symbols)
 and the app's binary; C++ and Swift names are demangled. Overhead: none while off; about 1% with one busy thread

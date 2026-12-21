@@ -625,7 +625,7 @@ pub fn speedscope(p: &Profile) -> Value {
         })
         .collect();
     json!({"$schema": "https://www.speedscope.app/file-format-schema.json", "exporter": "x86sim profile",
-           "name": format!("{} (pid {})", p.process, p.pid), "activeProfileIndex": 0,
+           "name": format!("{} (pid {}){}", p.process, p.pid, polled(p)), "activeProfileIndex": 0,
            "shared": {"frames": frames}, "profiles": profiles})
 }
 
@@ -689,7 +689,7 @@ pub fn gecko(p: &Profile) -> Value {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
     json!({
         "meta": {"version": 24, "startTime": now - p.duration_ns as f64 / 1e6, "shutdownTime": null, "interval": p.period_ns as f64 / 1e6,
-                 "stackwalk": 1, "processType": 0, "product": format!("x86Sim {} (pid {})", p.process, p.pid), "debug": false,
+                 "stackwalk": 1, "processType": 0, "product": format!("x86Sim {} (pid {}){}", p.process, p.pid, polled(p)), "debug": false,
                  "gcpoison": false, "asyncstack": false, "presymbolicated": true, "categories": cats, "markerSchema": [],
                  "platform": "x86Sim (arm64 translated to x86-64)", "oscpu": "", "abi": "", "misc": "", "toolkit": "", "appBuildID": "", "sourceURL": "",
                  "physicalCPUs": 0, "logicalCPUs": 0, "pausedRanges": []},
@@ -721,6 +721,15 @@ fn tally<'a>(p: &Profile, samples: impl Iterator<Item = &'a (u64, usize)>) -> (u
     (n, v)
 }
 
+/// ", polled (...)" with the sampler's reason (its "W" line: perf_event_open's error) when the samples are not by CPU
+/// time; "" when they are
+fn polled(p: &Profile) -> String {
+    if p.mode == "perf" {
+        return String::new();
+    }
+    format!(", polled (no CPU-time sampling: {})", p.warning.as_deref().unwrap_or("perf_event_open refused"))
+}
+
 pub fn text(p: &Profile, top: usize) -> String {
     let mut o = String::new();
     let all: Vec<&(u64, usize)> = p.threads.iter().flat_map(|t| t.samples.iter()).collect();
@@ -735,7 +744,7 @@ pub fn text(p: &Profile, top: usize) -> String {
         n,
         p.period_ns as f64 / 1e6,
         ms(n),
-        if p.mode == "perf" { "" } else { ", polled (no CPU-time sampling: perf_event_open refused)" },
+        polled(p),
         if p.complete { "" } else { ", INCOMPLETE (the process exited)" }
     );
     if p.lost > 0 {
@@ -912,4 +921,17 @@ fn cli_inner(args: &[String]) -> Result<()> {
     println!("\nprofile: {}", path.display());
     println!("raw samples: {}", raw.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// a polled profile says why (the sampler's perf_event_open error) in its summary and in the files' titles
+    #[test]
+    fn polled_profile_says_why() {
+        let p = super::symbolicate(&super::parse_raw("X86SIMPROF 1\nP 7 /x/App\nM poll 1000\nW perf_event_open: Permission denied\nS 1 7 0 -2\n"), None);
+        let why = "polled (no CPU-time sampling: perf_event_open: Permission denied)";
+        assert!(super::text(&p, 5).lines().next().unwrap().contains(why));
+        assert!(super::speedscope(&p)["name"].as_str().unwrap().contains(why));
+        assert!(super::gecko(&p)["meta"]["product"].as_str().unwrap().contains(why));
+    }
 }
