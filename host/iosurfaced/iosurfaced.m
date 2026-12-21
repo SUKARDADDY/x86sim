@@ -25,13 +25,10 @@
 #import <string.h>
 #import <sys/stat.h>
 #import <mach/mach_time.h>
+#include "machcompat.h"   // host/common: mach_msg, bootstrap_*
 
 extern xpc_connection_t x86_xpc_connection_create_mach_service(const char* name, dispatch_queue_t q, uint64_t flags)
 	__asm__("_xpc_connection_create_mach_service");
-// mach_msg is marked unavailable on tvOS / watchOS (the symbol is there): receive the no-senders notification with it
-extern mach_msg_return_t x86_mach_msg(mach_msg_header_t* msg, mach_msg_option_t option, mach_msg_size_t send_size,
-	mach_msg_size_t rcv_size, mach_port_name_t rcv_name, mach_msg_timeout_t timeout, mach_port_name_t notify)
-	__asm__("_mach_msg");
 extern pid_t x86_xpc_connection_get_pid(xpc_connection_t c) __asm__("_xpc_connection_get_pid");
 extern xpc_object_t xpc_shmem_create(void* region, size_t length);
 extern size_t xpc_shmem_map(xpc_object_t xshmem, void** region);
@@ -281,7 +278,7 @@ static void portNoSenders(uint32_t sid) {
 	Surf* s = surfFor(sid);
 	if (!s) return;
 	struct { mach_msg_header_t h; mach_msg_trailer_t t; char pad[64]; } m;
-	while (x86_mach_msg(&m.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, s->port, 0, MACH_PORT_NULL) == MACH_MSG_SUCCESS) {
+	while (mach_msg(&m.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof m, s->port, 0, MACH_PORT_NULL) == MACH_MSG_SUCCESS) {
 		if (m.h.msgh_id != MACH_NOTIFY_NO_SENDERS) continue;
 		// a send right minted since the notification was sent: the port has senders again, re-arm
 		mach_port_status_t st; mach_msg_type_number_t n = MACH_PORT_RECEIVE_STATUS_COUNT;

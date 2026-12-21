@@ -5,75 +5,11 @@
 // client, for cli/libexec/simctl.py: a request {"cmd": "bridge", "routine": <name>, "strings": [...], "object": <JSON>,
 // "ints": [...]} answers {"ok", "kr", "ints": [...], "objects": [...]} with the reply's archived objects as JSON.
 //
-// The wire, as the stubs build it: a request is complex when it carries an object (one OOL descriptor: the object's
-// NSKeyedArchiver secure archive, CoreSimulatorUtilities' sim_securelyArchivedDataWithRootObject:), then NDR, then the
-// strings (0x800 bytes each, zero filled), then the ints and the OOL's count. A reply: a plain error (0x24: RetCode at
-// 0x20) or complex with N OOL descriptors (archives), NDR, ints, and the descriptors' counts. Reply id = request + 100.
-#include <mach/mach.h>
+// The wire (requests as the stubs build them, replies) is host/common/hswire.h's; an object is the NSKeyedArchiver secure
+// archive CoreSimulatorUtilities' sim_securelyArchivedDataWithRootObject: makes.
 #include <TargetConditionals.h>
-
-extern kern_return_t bootstrap_look_up(mach_port_t, const char*, mach_port_t*);
-// marked unavailable in the tvOS / watchOS SDKs' headers; libSystem has it
-extern mach_msg_return_t br_mach_msg(mach_msg_header_t*, mach_msg_option_t, mach_msg_size_t, mach_msg_size_t, mach_port_name_t,
-	mach_msg_timeout_t, mach_port_name_t) __asm__("_mach_msg");
-
-// in: the inline arguments in order: s a string (0x800 bytes), i an int, d a double, o an object (an OOL archive,
-// whose descriptor comes first and whose count comes last); out: o an OOL archive (descriptors), i an int after NDR,
-// q a u64 (a simple reply's value after RetCode). From the stubs' send / receive sizes.
-struct routine { const char* name; int id; const char* in; const char* out; };
-static const struct routine routines[] = {
-	{ "keyboard_layout_set_lang", 1000, "s", "" },
-	{ "open_url", 1001, "s", "o" },
-	{ "add_photo", 1002, "s", "o" },
-	{ "install_app", 1003, "so", "o" },
-	{ "install_app_with_info", 1004, "so", "oo" },
-	{ "uninstall_app", 1005, "so", "o" },
-	{ "launch_app", 1006, "so", "oi" },
-	{ "darwin_notification_post", 1007, "s", "" },
-	{ "darwin_notification_set_state", 1008, "sq", "" },
-	{ "darwin_notification_get_state", 1009, "s", "q" },
-	{ "icloud_sync", 1010, "", "o" },
-	{ "list_apps", 1011, "", "oo" },
-	{ "app_info", 1012, "s", "oo" },
-	{ "add_video", 1013, "s", "o" },
-	{ "ids_relay_connect", 1014, "s", "o" },
-	{ "ids_relay_disconnect", 1015, "s", "o" },
-	{ "ids_relay_unpair", 1016, "s", "o" },
-	{ "ids_relay_set_active", 1017, "s", "o" },
-	{ "ids_relay_remove_unpaired", 1018, "o", "o" },
-	{ "terminate_app", 1019, "s", "o" },
-	{ "add_media", 1020, "o", "o" },
-	{ "boot_status", 1021, "", "oi" },
-	{ "get_status_bar_overrides", 1022, "", "o" },
-	{ "set_status_bar_overrides", 1023, "o", "o" },
-	{ "set_carplay_state", 1024, "i", "o" },
-	{ "get_user_interface_style", 1025, "", "o" },
-	{ "set_user_interface_style", 1026, "o", "o" },
-	{ "send_push_notification", 1027, "o", "o" },
-	{ "set_privacy_access", 1028, "ssi", "o" },
-	{ "reset_privacy_access", 1029, "ss", "o" },
-	{ "add_certificate", 1030, "si", "o" },
-	{ "reset_keychain", 1031, "", "o" },
-	{ "install_app_data_container", 1032, "s", "o" },
-	{ "get_increase_contrast_enabled", 1033, "", "o" },
-	{ "set_increase_contrast_enabled", 1034, "o", "o" },
-	{ "get_content_size_category", 1035, "", "o" },
-	{ "set_content_size_category", 1036, "o", "o" },
-	{ "keyboard_set_enabled", 1037, "ii", "o" },
-	{ "get_ca_debug_option", 1038, "i", "q" },
-	{ "set_ca_debug_option", 1039, "ii", "" },
-	{ "get_available_location_scenarios", 1040, "", "o" },
-	{ "clear_location", 1041, "", "o" },
-	{ "set_location_scenario", 1042, "s", "o" },
-	{ "set_location_scenario_path", 1043, "s", "o" },
-	{ "set_location_lat_lon", 1044, "dd", "o" },
-	{ "set_backlight_active", 1045, "i", "o" },
-	{ "set_location_waypoints", 1046, "oddd", "o" },
-	{ "is_os_feature_enabled", 1047, "ss", "q" },
-	{ "send_signal", 1048, "ii", "o" },
-	{ "app_icon", 1049, "so", "oo" },
-	{ "set_dynamic_island_suppressed", 1050, "i", "o" },
-};
+#include "machcompat.h"   // host/common: mach_msg, bootstrap_look_up
+#include "hswire.h"       // host/simbridge: the routines and their request layout, shared with x86Sim's own Bridge
 
 static id jsonable(id o) {
 	if (!o || o == (id)kCFNull) return [NSNull null];
@@ -105,9 +41,8 @@ static NSSet* archiveClasses(void) {
 }
 
 static NSDictionary* bridgeCall(NSDictionary* q) {
-	const struct routine* r = NULL;
-	for (size_t i = 0; i < sizeof routines / sizeof routines[0]; i++)
-		if ([q[@"routine"] isEqual:@(routines[i].name)]) r = &routines[i];
+	id name = q[@"routine"];
+	const hs_routine* r = [name isKindOfClass:NSString.class] ? hs_by_name([name UTF8String]) : NULL;
 	if (!r) return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"no routine %@", q[@"routine"]] };
 	mach_port_t port = MACH_PORT_NULL;
 	kern_return_t kr = bootstrap_look_up(bootstrap_port, "com.apple.CoreSimulator.host_support", &port);
@@ -126,45 +61,28 @@ static NSDictionary* bridgeCall(NSDictionary* q) {
 		arch = [NSKeyedArchiver archivedDataWithRootObject:obj requiringSecureCoding:YES error:&e];
 		if (!arch) { mach_port_deallocate(mach_task_self(), port); return @{ @"ok": @NO, @"error": e.description ?: @"archive" }; }
 	}
+	// the request's arguments in order: "strings" for s, "ints" for i, q and d
 	NSArray* strs = q[@"strings"] ?: @[];
 	NSArray* nums = q[@"ints"] ?: @[];
+	hs_args a = { .obj = arch.bytes, .obj_len = (uint32_t)arch.length };
+	NSString* sv[2] = { nil, nil };
+	int ni = 0;
+	for (const char* f = r->in; *f; f++) {
+		id n = ni < (int)nums.count ? nums[ni] : @0;
+		if (*f == 's') { sv[a.ns] = a.ns < (int)strs.count ? [strs[a.ns] description] : @""; a.s[a.ns] = sv[a.ns].UTF8String; a.ns++; }
+		else if (*f == 'i') { a.i[a.ni++] = [n intValue]; ni++; }
+		else if (*f == 'q') { a.q = [n unsignedLongLongValue]; ni++; }
+		else if (*f == 'd') { a.d[a.nd++] = [n doubleValue]; ni++; }
+	}
 	const size_t cap = 65536;   // the request, then the reply in the same buffer
 	uint8_t* m = calloc(1, cap);
-	mach_msg_header_t* h = (mach_msg_header_t*)m;
-	size_t o = sizeof *h;
-	if (has_obj) {
-		*(uint32_t*)(m + o) = 1; o += 4;
-		mach_msg_ool_descriptor_t* d = (mach_msg_ool_descriptor_t*)(m + o);
-		d->address = (void*)arch.bytes; d->size = (mach_msg_size_t)arch.length;
-		d->deallocate = 0; d->copy = MACH_MSG_VIRTUAL_COPY; d->type = MACH_MSG_OOL_DESCRIPTOR;
-		o += sizeof *d;
-	}
-	if (*r->in) { memcpy(m + o, &NDR_record, 8); o += 8; }   // a request without arguments is the bare header
-	int si = 0, ni = 0;
-	for (const char* f = r->in; *f; f++) {
-		if (*f == 's') {
-			NSString* v = si < (int)strs.count ? [strs[si] description] : @"";
-			si++;
-			strncpy((char*)m + o, v.UTF8String, 0x7ff);
-			o += 0x800;
-		} else if (*f == 'i') {
-			*(int32_t*)(m + o) = ni < (int)nums.count ? [nums[ni] intValue] : 0; ni++; o += 4;
-		} else if (*f == 'q') {
-			*(uint64_t*)(m + o) = ni < (int)nums.count ? [nums[ni] unsignedLongLongValue] : 0; ni++; o += 8;
-		} else if (*f == 'd') {
-			*(double*)(m + o) = ni < (int)nums.count ? [nums[ni] doubleValue] : 0; ni++; o += 8;
-		}
-	}
-	if (has_obj) { *(uint32_t*)(m + o) = (uint32_t)arch.length; o += 4; }
-	const size_t size = o;
+	const size_t size = hs_build_request(m, cap, r, MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE), &a);
 	mach_port_t reply = mig_get_reply_port();
-	h->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) | (has_obj ? MACH_MSGH_BITS_COMPLEX : 0);
-	h->msgh_size = (mach_msg_size_t)size;
+	mach_msg_header_t* h = (mach_msg_header_t*)m;
 	h->msgh_remote_port = port;
 	h->msgh_local_port = reply;
-	h->msgh_id = r->id;
 	const int timeout_ms = q[@"timeout"] ? [q[@"timeout"] intValue] * 1000 : 120000;
-	kr = br_mach_msg(h, MACH_SEND_MSG | MACH_RCV_MSG | MACH_RCV_TIMEOUT, (mach_msg_size_t)size, (mach_msg_size_t)cap, reply, timeout_ms, MACH_PORT_NULL);
+	kr = mach_msg(h, MACH_SEND_MSG | MACH_RCV_MSG | MACH_RCV_TIMEOUT, (mach_msg_size_t)size, (mach_msg_size_t)cap, reply, timeout_ms, MACH_PORT_NULL);
 	if (kr != MACH_MSG_SUCCESS) {
 		free(m);
 		mach_port_deallocate(mach_task_self(), port);
@@ -178,7 +96,9 @@ static NSDictionary* bridgeCall(NSDictionary* q) {
 	out[@"reply_id"] = @(rh->msgh_id);
 	if (!(rh->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 		out[@"kr"] = @(*(int32_t*)(p + 0x20));
+		// a plain reply's value after RetCode: a u64 for 'q', a u32 for 'u'
 		if (strchr(r->out, 'q') && rh->msgh_size >= 0x2c) out[@"ints"] = @[ @(*(uint64_t*)(p + 0x24)) ];
+		else if (strchr(r->out, 'u') && rh->msgh_size >= 0x28) out[@"ints"] = @[ @(*(uint32_t*)(p + 0x24)) ];
 		free(m);
 		return out;
 	}

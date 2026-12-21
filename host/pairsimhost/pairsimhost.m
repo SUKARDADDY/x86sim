@@ -42,16 +42,7 @@
 #include <errno.h>
 #include <signal.h>
 
-// the simulator SDKs have no servers/bootstrap.h, and the watchOS one marks the Mach message calls unavailable: libSystem
-// has them all (ids_simd calls the same)
-extern mach_port_t bootstrap_port;
-extern kern_return_t bootstrap_check_in(mach_port_t, const char*, mach_port_t*);
-extern kern_return_t bootstrap_look_up(mach_port_t, const char*, mach_port_t*);
-extern mach_msg_return_t ps_mach_msg(mach_msg_header_t*, mach_msg_option_t, mach_msg_size_t, mach_msg_size_t, mach_port_name_t,
-                                     mach_msg_timeout_t, mach_port_name_t) __asm__("_mach_msg");
-extern void ps_mach_msg_destroy(mach_msg_header_t*) __asm__("_mach_msg_destroy");
-#define mach_msg ps_mach_msg
-#define mach_msg_destroy ps_mach_msg_destroy
+#include "machcompat.h"   // host/common: mach_msg, bootstrap_*
 
 #define LOG(fmt, ...) do { fprintf(stderr, "pairsimhost: " fmt "\n", ##__VA_ARGS__); } while (0)
 #define LOCAL_SERVICE "com.apple.IDSSimRPC.local"

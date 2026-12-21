@@ -90,12 +90,13 @@ MIG_BAD_ARGUMENTS (-304). A routine's handler returns a kern_return: not 0 gives
 A reply: plain (header, NDR at 0x18, RetCode at 0x20, then a u64 at 0x24 for `q`, a u32 for `u`) for routines that answer
 no object; else complex: the descriptor count, one OOL descriptor per object (flags word 0x01000101: deallocate,
 virtual copy, OOL; the memory `vm_allocate`d and given away), NDR, the ints, then each object's count. A nil object is
-address 0, size 0 (`obj_to_wire` of nil). `host/simbridge/hswire.h` is this wire in plain C; `tests/simbridge/run.sh`
+address 0, size 0 (`obj_to_wire` of nil). `host/common/hswire.h` is this wire in plain C; `tests/simbridge/run.sh`
 checks it against the sizes and layouts below.
 
 In the table, in / out: `s` string, `i` int, `q` u64, `d` double, `o` object, `u` (out) u32 in a plain reply.
 req = the exact request size, rep = the routine's largest reply (its descriptor's max_reply_msg). One row per routine;
-core's test `host_support_tables_agree` checks this table against `hswire.h` and `bridge.m`.
+core's test `host_support_tables_agree` checks this table against `hswire.h` (the client `host/openurl/bridge.m` and
+the stand-in both use it).
 
 | id | routine | in | out | req | rep |
 |---|---|---|---|---|---|
@@ -150,9 +151,6 @@ core's test `host_support_tables_agree` checks this table against `hswire.h` and
 | 1048 | send_signal | ii | o | 0x28 | 56 |
 | 1049 | app_icon | so | oo | 0x838 | 76 |
 | 1050 | set_dynamic_island_suppressed | i | o | 0x24 | 56 |
-
-(`bridge.m` reads 1038's and 1047's answer as a u64 and so gets no value from their 0x28-byte replies; nothing in
-x86Sim calls them.)
 
 ## What each routine does in the phone
 

@@ -77,7 +77,7 @@ simax)
 	axsdk=; axweb="-framework WebKit"
 	case ${X86SIM_PLATFORM:-ios} in tvos) axweb= ;; watchos) axweb=; axsdk="SDK_WATCHOS=$X/sdks/WatchSimulator-xcode.sdk" ;;
 		xros) axsdk="SDK_XROS=$X/sdks/XRSimulator-xcode.sdk" ;; esac
-	tar cf - -C "$X/host/simax" simax.m simax_engines.m simax_unity.m simax_pixels.m simax_actions.m simax_controls.m simax_lists.m | build a64ax "$X/host/simax/arm64$SUF/libsimax.dylib" "$axsdk $CC \
+	tar cf - -C "$X/host/simax" simax.h simax.m simax_engines.m simax_unity.m simax_pixels.m simax_actions.m simax_controls.m simax_lists.m | build a64ax "$X/host/simax/arm64$SUF/libsimax.dylib" "$axsdk $CC \
 		-O1 -Wall -Wno-unused-function -Wno-deprecated-declarations -Wno-unguarded-availability-new -fobjc-arc -dynamiclib \
 		-framework Foundation -framework CoreGraphics -framework QuartzCore -framework UIKit $axweb -o libsimax.dylib simax.m simax_engines.m simax_unity.m simax_pixels.m simax_actions.m simax_controls.m simax_lists.m" ;;
 simaudio)
@@ -98,7 +98,7 @@ metalhostd)
 		-fno-objc-arc -framework Foundation -framework Metal -framework IOSurface -lobjc -o metalhostd metalhostd.m vkmtl.m" ;;
 iosurfaced)
 	# Foundation + IOKit (IOCFSerialize), not IOSurface.framework.
-	tar cf - -C "$X/host/iosurfaced" iosurfaced.m | build_exe a64ios "$X/host/iosurfaced/arm64$SUF/iosurfaced" "$CC \
+	tar cf - -C "$X/host/iosurfaced" iosurfaced.m -C "$X/host/common" machcompat.h | build_exe a64ios "$X/host/iosurfaced/arm64$SUF/iosurfaced" "$CC \
 		-O1 -g -Wall -Wno-deprecated-declarations -Wno-unguarded-availability-new \
 		-fno-objc-arc -framework Foundation -framework IOKit -lobjc -o iosurfaced iosurfaced.m" ;;
 mtlprobe)
@@ -107,13 +107,13 @@ mtlprobe)
 		-fobjc-arc -framework Foundation -framework Metal -framework IOSurface -o mtlprobe mtlprobe.m" ;;
 openurl)
 	# arm64 sim target. Linux inotify via svc #0xfffe.
-	tar cf - -C "$X/host/openurl" openurl.m devctl.m bridge.m own.m openurl.entitlements | build_exe a64openurl "$X/host/openurl/arm64$SUF/openurl" "$CC \
+	tar cf - -C "$X/host/openurl" openurl.m devctl.m bridge.m own.m openurl.entitlements -C "$X/host/common" machcompat.h hswire.h | build_exe a64openurl "$X/host/openurl/arm64$SUF/openurl" "$CC \
 		-O1 -g -Wall -Wno-deprecated-declarations \
 		-fobjc-arc -framework Foundation -Wl,-sectcreate,__TEXT,__entitlements,openurl.entitlements -o openurl openurl.m" ;;
 simbridge)
 	# x86Sim's stand-in for Apple's CoreSimulatorBridge (X86SIM_BRIDGE=standin: the com.apple.CoreSimulator.bridge job,
 	# answering host_support; docs/protocols/BRIDGE.md). Frameworks by name at run time: one source for every platform.
-	tar cf - -C "$X/host/simbridge" simbridge.m apps.m settings.m hswire.h simbridge.entitlements | build_exe a64simbridge "$X/host/simbridge/arm64$SUF/simbridge" "$CC \
+	tar cf - -C "$X/host/simbridge" simbridge.m apps.m settings.m simbridge.entitlements -C "$X/host/common" machcompat.h hswire.h | build_exe a64simbridge "$X/host/simbridge/arm64$SUF/simbridge" "$CC \
 		-O1 -g -Wall -Wno-deprecated-declarations \
 		-fobjc-arc -fobjc-arc-exceptions -framework Foundation -Wl,-sectcreate,__TEXT,__entitlements,simbridge.entitlements -o simbridge simbridge.m" ;;
 netconfig)
@@ -142,7 +142,7 @@ bluetoothsim)
 		-O1 -g -Wall -Wno-deprecated-declarations -fobjc-arc -framework Foundation -o bluetoothsim bluetoothsim.m" ;;
 fseventsd)
 	# the Mac fseventsd stand-in (job com.x86sim.fseventsd, com.apple.FSEvents, started at the first lookup)
-	tar cf - -C "$X/host/fseventsd" fseventsd.c | build_exe a64fsed "$X/host/fseventsd/arm64$SUF/fseventsd" "$CC \
+	tar cf - -C "$X/host/fseventsd" fseventsd.c -C "$X/host/common" machcompat.h | build_exe a64fsed "$X/host/fseventsd/arm64$SUF/fseventsd" "$CC \
 		-O1 -g -Wall -o fseventsd fseventsd.c" ;;
 mmhost)
 	# the FoundationModels host-service stand-in (job com.x86sim.mmhost, com.apple.modelmanager.simulator, only with
@@ -161,7 +161,7 @@ simhid)
 			"${SIMHID_IOKIT_TBD:-$SDK_IOS/System/Library/Frameworks/IOKit.framework/IOKit.tbd}" > "$W/fw/IOKit.framework/IOKit.tbd"
 		fw="-F $W/fw"
 	fi
-	tar cf - -C "$X/host/simhid" simhid.m -C "$X/host/indigohid" hinge.h | build a64hid "$X/host/simhid/arm64$SUF/SimulatorHID.framework/SimulatorHID" "$CC \
+	tar cf - -C "$X/host/simhid" simhid.m -C "$X/host/indigohid" hinge.h -C "$X/host/common" machcompat.h | build a64hid "$X/host/simhid/arm64$SUF/SimulatorHID.framework/SimulatorHID" "$CC \
 		-O1 -Wall -Wno-unused-parameter -fno-objc-arc -dynamiclib -install_name /System/Library/PrivateFrameworks/SimulatorHID.framework/SimulatorHID \
 		$fw -framework Foundation -framework IOKit -lobjc -o SimulatorHID simhid.m"
 	case ${X86SIM_PLATFORM:-ios} in tvos) bp=AppleTVSimulator ;; watchos) bp=WatchSimulator ;; xros) bp=XRSimulator ;; *) bp=iPhoneSimulator ;; esac
@@ -173,7 +173,7 @@ indigohid)
 	# the host side of backboardd's SimulatorHID, Apple's or x86Sim's own (job com.x86sim.indigohid, MachServices
 	# IndigoHIDRegistrationPort): x86Sim's input (simhid.sock) as the Indigo messages Xcode's SimulatorKit sends
 	# (docs/protocols/SIMHID.md)
-	tar cf - -C "$X/host/indigohid" indigohid.c indigo.h wheel.h indigohid.entitlements | build_exe a64ind "$X/host/indigohid/arm64$SUF/indigohid" "$CC \
+	tar cf - -C "$X/host/indigohid" indigohid.c indigo.h wheel.h indigohid.entitlements -C "$X/host/common" machcompat.h | build_exe a64ind "$X/host/indigohid/arm64$SUF/indigohid" "$CC \
 		-O1 -g -Wall -framework CoreFoundation -Wl,-sectcreate,__TEXT,__entitlements,indigohid.entitlements -o indigohid indigohid.c"
 	# the iPhone Duo's hinge (iOS only): a bundle that runs Apple's SimulatorHID and adds the hinge services
 	if [ "${X86SIM_PLATFORM:-ios}" = ios ]; then
@@ -186,7 +186,7 @@ indigohid)
 pairsimhost)
 	# a paired iPhone + Apple Watch (job com.x86sim.pairsimhost, RunAtLoad on a paired device): the IDS relay between
 	# the two devices' ids_simd and CoreSimulatorBridge's pairing calls (iOS and watchOS builds)
-	tar cf - -C "$X/host/pairsimhost" pairsimhost.m pairsimhost.entitlements | build_exe a64pair "$X/host/pairsimhost/arm64$SUF/pairsimhost" "$CC \
+	tar cf - -C "$X/host/pairsimhost" pairsimhost.m pairsimhost.entitlements -C "$X/host/common" machcompat.h | build_exe a64pair "$X/host/pairsimhost/arm64$SUF/pairsimhost" "$CC \
 		-O1 -g -Wall -Wno-deprecated-declarations -Wno-arc-performSelector-leaks -fobjc-arc -framework Foundation \
 		-Wl,-sectcreate,__TEXT,__entitlements,pairsimhost.entitlements -o pairsimhost pairsimhost.m" ;;
 simswt)

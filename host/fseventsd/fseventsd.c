@@ -59,16 +59,7 @@
 #include <sys/time.h>
 #include <uuid/uuid.h>
 
-// marked unavailable on tvOS / watchOS in the SDK headers; libsystem_kernel has them on every platform
-extern mach_msg_return_t fse_mach_msg(mach_msg_header_t*, mach_msg_option_t, mach_msg_size_t, mach_msg_size_t, mach_port_name_t,
-	mach_msg_timeout_t, mach_port_name_t) __asm__("_mach_msg");
-extern void fse_mach_msg_destroy(mach_msg_header_t*) __asm__("_mach_msg_destroy");
-#define mach_msg fse_mach_msg
-#define mach_msg_destroy fse_mach_msg_destroy
-
-// not in the simulator SDKs' headers (libxpc has them)
-extern mach_port_t bootstrap_port;
-extern kern_return_t bootstrap_check_in(mach_port_t bp, const char* name, mach_port_t* sp);
+#include "machcompat.h"   // host/common: mach_msg, bootstrap_*
 
 #define SERVICE "com.apple.FSEvents"
 #define HISTORY_MAX 50000

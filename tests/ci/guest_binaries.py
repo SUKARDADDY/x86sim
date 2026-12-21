@@ -29,6 +29,8 @@ PLATFORM = {1: "macOS", 2: "iOS", 3: "tvOS", 4: "watchOS", 7: "iOS simulator", 8
             9: "watchOS simulator", 11: "visionOS", 12: "visionOS simulator"}
 VERSION_MIN = {0x24: 1, 0x25: 2, 0x2F: 3, 0x30: 4}  # LC_VERSION_MIN_* -> platform
 HOME = re.compile(rb"/(?:home|Users)/[^/\0\s]+/[\x21-\x7e]+")
+COMMON = "host/common/"   # headers several services share: a source of each group whose sources include one
+INCLUDE = re.compile(rb'^[ \t]*#[ \t]*(?:include|import)[ \t]+"([^"/]+\.h)"', re.M)
 
 
 def is_macho(path):
@@ -82,6 +84,18 @@ def pattern(glob):
     return re.compile(out + r"\Z")
 
 
+def with_common(srcs):
+    """a group's sources and the host/common headers they include (the build script copies those beside them)"""
+    out = list(srcs)
+    for s in srcs:
+        with open(os.path.join(ROOT, s), "rb") as f:
+            for name in INCLUDE.findall(f.read()):
+                h = COMMON + name.decode()
+                if h not in out and os.path.isfile(os.path.join(ROOT, h)):
+                    out.append(h)
+    return out
+
+
 def groups(config, files):
     """[(name, build, binaries, sources)] with the {n} groups expanded over the binaries they match"""
     out = []
@@ -90,7 +104,7 @@ def groups(config, files):
         if "{n}" not in g["name"]:
             srcs = [pattern(s) for s in g["sources"]]
             out.append((g["name"], g["build"], [f for f in files if any(b.match(f) for b in bins)],
-                        [f for f in files if any(s.match(f) for s in srcs)]))
+                        with_common([f for f in files if any(s.match(f) for s in srcs)])))
             continue
         found = {m["n"] for f in files for b in bins if (m := b.match(f))}
         names = sorted(n for n in found if not any(fnmatch.fnmatchcase(n, x) for x in g.get("except", [])))
@@ -98,7 +112,8 @@ def groups(config, files):
             sub = lambda t: pattern(t.replace("{n}", n))
             b2, s2 = [sub(b) for b in g["binaries"]], [sub(s) for s in g["sources"]]
             out.append((g["name"].replace("{n}", n), g["build"].replace("{n}", n),
-                        [f for f in files if any(b.match(f) for b in b2)], [f for f in files if any(s.match(f) for s in s2)]))
+                        [f for f in files if any(b.match(f) for b in b2)],
+                        with_common([f for f in files if any(s.match(f) for s in s2)])))
     return out
 
 

@@ -23,31 +23,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 
-// from simax.m
-id simax_find_oid(NSString* oid);
-UIResponder* simax_first_responder(void);
-NSString* simax_hex(id o);
-
-static BOOL isa_(id o, NSString* cls) {
-	Class c = NSClassFromString(cls);
-	return c && [o isKindOfClass:c];
-}
-
-static NSString* s_(id v) {
-	if (!v) return nil;
-	if ([v isKindOfClass:[NSString class]]) return [(NSString*)v length] ? v : nil;
-	if ([v isKindOfClass:[NSAttributedString class]]) { NSString* s = [v string]; return s.length ? s : nil; }
-	if ([v respondsToSelector:@selector(stringValue)]) return [v stringValue];
-	return nil;
-}
-
-static id kv(id o, NSString* k) {
-	@try { return [o valueForKey:k]; } @catch (id ex) { return nil; }
-}
-
-static NSArray* rect_a(CGRect f) {
-	return @[ @(round(f.origin.x * 10) / 10), @(round(f.origin.y * 10) / 10), @(round(f.size.width * 10) / 10), @(round(f.size.height * 10) / 10) ];
-}
+#include "simax.h"
 
 // ---------------------------------------------------------------------------------------------------------------------
 // controls

@@ -620,8 +620,8 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// The host_support routine table in its three places (the stand-in's wire host/simbridge/hswire.h, the client
-    /// host/openurl/bridge.m, docs/protocols/BRIDGE.md) agrees, and the doc's request / reply sizes (Apple's MIG
+    /// The host_support routine table (host/common/hswire.h, which the client host/openurl/bridge.m and the stand-in
+    /// host/simbridge share) agrees with docs/protocols/BRIDGE.md, and the doc's request / reply sizes (Apple's MIG
     /// stubs') follow from each routine's arguments as hswire.h lays them out
     #[test]
     fn host_support_tables_agree() {
@@ -631,20 +631,16 @@ mod tests {
         let table = |src: &str| -> Vec<(u32, String, String, String)> {
             entry.captures_iter(src).map(|c| (c[2].parse().unwrap(), c[1].into(), c[3].into(), c[4].into())).collect()
         };
-        let wire = table(&read("host/simbridge/hswire.h"));
-        let client = table(&read("host/openurl/bridge.m"));
+        let wire = table(&read("host/common/hswire.h"));
         let row = regex_lite::Regex::new(r"(?m)^\| (\d{4}) \| (\w+) \| (\w*) ?\| (\w*) ?\| (0x[0-9a-f]+) \| (\d+) \|$").unwrap();
         let doc: Vec<_> = row.captures_iter(&read("docs/protocols/BRIDGE.md")).map(|c| {
             (c[1].parse::<u32>().unwrap(), c[2].to_string(), c[3].to_string(), c[4].to_string(),
              usize::from_str_radix(&c[5][2..], 16).unwrap(), c[6].parse::<usize>().unwrap())
         }).collect();
-        assert_eq!((wire.len(), client.len(), doc.len()), (51, 51, 51));
+        assert_eq!((wire.len(), doc.len()), (51, 51));
         for (k, w) in wire.iter().enumerate() {
             assert_eq!(w.0, 1000 + k as u32, "{}", w.1);
-            let (c, d) = (&client[k], &doc[k]);
-            assert_eq!((&c.0, &c.1, &c.2), (&w.0, &w.1, &w.2), "bridge.m: {}", w.1);
-            // bridge.m reads 1038's and 1047's plain u32 answers as a u64 (docs/protocols/BRIDGE.md)
-            assert_eq!(if c.3 == "q" && w.3 == "u" { "u" } else { c.3.as_str() }, w.3, "bridge.m out: {}", w.1);
+            let d = &doc[k];
             assert_eq!((d.0, &d.1, &d.2, &d.3), (w.0, &w.1, &w.2, &w.3), "BRIDGE.md: {}", w.1);
             let n = |s: &str, ch: char| s.chars().filter(|&x| x == ch).count();
             let obj = w.2.contains('o');

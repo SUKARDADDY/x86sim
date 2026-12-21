@@ -14,6 +14,7 @@
 #endif
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#include "simax.h"
 
 static BOOL kind_of_class(Class c, NSString* name) {
 	Class k = NSClassFromString(name);

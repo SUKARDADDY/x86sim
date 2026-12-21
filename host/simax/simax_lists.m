@@ -13,6 +13,7 @@
 #define __API_UNAVAILABLE_PLATFORM_watchos watchos,introduced=2.0
 #endif
 #import <UIKit/UIKit.h>
+#include "simax.h"
 
 // Whether v is a table or collection view of a usable size with no visible cell
 BOOL simax_list_without_cells(UIView* v) {

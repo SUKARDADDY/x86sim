@@ -32,8 +32,7 @@
 #include <unistd.h>
 #include <string.h>
 
-void simax_log(const char* fmt, ...);
-NSArray* simax_unity_elements(UIView* v);
+#include "simax.h"
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The screen-reader switch
