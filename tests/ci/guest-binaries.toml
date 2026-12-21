@@ -3,6 +3,7 @@
 # binary together: a source change rebuilds every binary of its group (all platforms), a binary changes only with its
 # source (or with a note saying why: tests/ci/guest_binaries.py). Globs: * and [..] within one path component; {n} is
 # a name, the same in a group's binaries and sources (one group per name); except lists names (globs) {n} does not take.
+# A group's sources also take the host/common headers they #include (guest_binaries.py adds them).
 # build is the command that makes the group (build/linux-env.sh's toolchain and sdks/, docs/LINUX-BUILD.md).
 
 # Mach-O files that are test inputs, not builds of a source here

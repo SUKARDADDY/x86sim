@@ -27,11 +27,7 @@
 
 #define MSG(ret, ...) ((ret(*)(__VA_ARGS__))objc_msgSend)
 
-extern kern_return_t bootstrap_check_in(mach_port_t, const char*, mach_port_t*);
-// marked unavailable in the tvOS / watchOS SDKs' headers; libSystem has them
-extern mach_msg_return_t sb_mach_msg(mach_msg_header_t*, mach_msg_option_t, mach_msg_size_t, mach_msg_size_t, mach_port_name_t,
-	mach_msg_timeout_t, mach_port_name_t) __asm__("_mach_msg");
-extern void sb_mach_msg_destroy(mach_msg_header_t*) __asm__("_mach_msg_destroy");
+#include "machcompat.h"   // host/common: mach_msg, bootstrap_*
 
 static void logf_(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void logf_(const char* fmt, ...) {
@@ -207,20 +203,20 @@ static void handle(mach_msg_header_t* h) {
 	size_t n = hs_build_reply(out, sizeof out, h, rt ? rt : &hs_routines[0], &rep);
 	mach_msg_header_t* o = (mach_msg_header_t*)out;
 	o->msgh_local_port = MACH_PORT_NULL;
-	kern_return_t kr = o->msgh_remote_port ? sb_mach_msg(o, MACH_SEND_MSG | MACH_SEND_TIMEOUT, (mach_msg_size_t)n, 0, MACH_PORT_NULL, 5000, MACH_PORT_NULL)
+	kern_return_t kr = o->msgh_remote_port ? mach_msg(o, MACH_SEND_MSG | MACH_SEND_TIMEOUT, (mach_msg_size_t)n, 0, MACH_PORT_NULL, 5000, MACH_PORT_NULL)
 		: MACH_SEND_INVALID_DEST;
 	if (kr != MACH_MSG_SUCCESS) {
 		LOG("reply to %d not sent: 0x%x", h->msgh_id, kr);
 		// as libdispatch's MIG server: a reply that timed out came back to this process (its right and its objects'
 		// memory at the addresses the kernel wrote into it), one to a dead port was not taken; both are destroyed from
 		// the message itself (the original addresses may be gone already)
-		if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_TIMED_OUT) sb_mach_msg_destroy(o);
+		if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_TIMED_OUT) mach_msg_destroy(o);
 	}
 	// the rest of the request (its object's memory, any other right or voucher it carried), as MIG servers do: the
 	// reply right is gone (moved into the reply, or released above)
 	h->msgh_remote_port = MACH_PORT_NULL;
 	h->msgh_local_port = MACH_PORT_NULL;
-	sb_mach_msg_destroy(h);
+	mach_msg_destroy(h);
 }
 
 static void* serve(void* arg) {
@@ -230,7 +226,7 @@ static void* serve(void* arg) {
 	mach_msg_size_t cap = 0x2000;
 	for (;;) {
 		mach_msg_header_t* h = malloc(cap);
-		kern_return_t kr = sb_mach_msg(h, MACH_RCV_MSG | MACH_RCV_LARGE, 0, cap, port, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+		kern_return_t kr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_LARGE, 0, cap, port, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
 		if (kr == MACH_RCV_TOO_LARGE) {   // still queued: again with room for it
 			cap = h->msgh_size + 0x100;
 			free(h);

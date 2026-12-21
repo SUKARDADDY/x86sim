@@ -1,4 +1,4 @@
-// x86Sim: host/simbridge/hswire.h against Apple's CoreSimulatorBridge (CoreSimulator 1174.21, iphoneos): the request
+// x86Sim: host/common/hswire.h against Apple's CoreSimulatorBridge (CoreSimulator 1174.21, iphoneos): the request
 // sizes its MIG server stubs compare msgh_size with, the largest reply each routine sends (its routine descriptors'
 // max_reply_msg), the descriptor flags word they write (0x01000101), the order of a reply's ints and OOL counts (launch_app:
 // pid at 0x34, count at 0x38), and the stubs' rejections (-304 / -300). Built and run natively on Linux:

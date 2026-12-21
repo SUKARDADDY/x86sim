@@ -68,12 +68,7 @@ extern void IOHIDEventSetScrollMomentum(IOHIDEventRef, uint8_t momentum);
 extern void _IOHIDEventSystemRemoveService(IOHIDEventSystemRef_, IOHIDServiceRef);
 extern IOHIDEventSystemClientRef IOHIDEventSystemClientCreate(CFAllocatorRef);
 extern void IOHIDEventSystemClientDispatchEvent(IOHIDEventSystemClientRef, IOHIDEventRef);
-extern mach_port_t bootstrap_port;
-extern kern_return_t bootstrap_look_up(mach_port_t, const char*, mach_port_t*);
-// marked unavailable in the tvOS / watchOS SDKs' headers; libSystem has them
-extern mach_msg_return_t sh_mach_msg(mach_msg_header_t*, mach_msg_option_t, mach_msg_size_t, mach_msg_size_t, mach_port_name_t,
-	mach_msg_timeout_t, mach_port_name_t) __asm__("_mach_msg");
-extern void sh_mach_msg_destroy(mach_msg_header_t*) __asm__("_mach_msg_destroy");
+#include "machcompat.h"   // host/common: mach_msg, bootstrap_*
 
 // ---- log: <data>/var/log/x86sim-simhid.log and backboardd's stderr
 static FILE* g_logf;
@@ -791,7 +786,7 @@ static void* receive_thread(void* arg) {
 	for (;;) {
 		mach_msg_header_t* h = (mach_msg_header_t*)buf;
 		memset(h, 0, sizeof *h);
-		kern_return_t kr = sh_mach_msg(h, MACH_RCV_MSG | MACH_RCV_LARGE, 0, (mach_msg_size_t)cap, hid_port, 0, MACH_PORT_NULL);
+		kern_return_t kr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_LARGE, 0, (mach_msg_size_t)cap, hid_port, 0, MACH_PORT_NULL);
 		if (kr == MACH_RCV_TOO_LARGE) {
 			cap = h->msgh_size + 0x100;
 			buf = realloc(buf, cap + 0x100);
@@ -799,9 +794,9 @@ static void* receive_thread(void* arg) {
 		}
 		if (kr) { slog("Failed to retrieve HID event.  Result = 0x%08x.", kr); usleep(100000); continue; }
 		// an Indigo message carries no ports or memory: one that does is not the host's
-		if (h->msgh_bits & MACH_MSGH_BITS_COMPLEX) { slog("a complex message (id %d) dropped", h->msgh_id); sh_mach_msg_destroy(h); continue; }
+		if (h->msgh_bits & MACH_MSGH_BITS_COMPLEX) { slog("a complex message (id %d) dropped", h->msgh_id); mach_msg_destroy(h); continue; }
 		@autoreleasepool { handle_message(buf, h->msgh_size); }
-		sh_mach_msg_destroy(h);
+		mach_msg_destroy(h);
 	}
 	return NULL;
 }
@@ -816,7 +811,7 @@ static bool register_port(void) {
 	h.msgh_size = sizeof h;
 	h.msgh_remote_port = reg;
 	h.msgh_local_port = hid_port;
-	kr = sh_mach_msg(&h, MACH_SEND_MSG, sizeof h, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
+	kr = mach_msg(&h, MACH_SEND_MSG, sizeof h, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
 	mach_port_deallocate(mach_task_self(), reg);
 	if (kr) { slog("registering at IndigoHIDRegistrationPort: 0x%x", kr); mach_port_mod_refs(mach_task_self(), hid_port, MACH_PORT_RIGHT_RECEIVE, -1); return false; }
 	return true;
