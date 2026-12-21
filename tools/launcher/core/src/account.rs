@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 const IDMSA: &str = "https://idmsa.apple.com/appleauth/auth";
@@ -102,9 +102,6 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
 
 fn write_private(p: &Path, data: &[u8]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -212,7 +209,7 @@ pub fn terms_accepted() -> Option<u64> {
 
 /// Agrees to the terms (the flag with today's date); returns when
 pub fn accept_terms() -> Result<u64> {
-    let t = now();
+    let t = crate::now_s();
     write_private(&terms_path(), &serde_json::to_vec_pretty(&json!({"accepted": t, "terms": TERMS, "url": TERMS_URL}))?)?;
     Ok(t)
 }
@@ -489,7 +486,7 @@ pub fn pem(der: &[u8]) -> String {
 /// Apple's hashcash for the sign-in: "1:bits:date:challenge::counter" whose SHA-1 starts with `bits` zero bits
 fn hashcash(bits: u32, challenge: &str) -> String {
     let date = {
-        let t = now() as i64;
+        let t = crate::now_s() as i64;
         let (d, s) = (t.div_euclid(86400), t.rem_euclid(86400));
         let (y, m, dd) = civil(d);
         format!("{:04}{:02}{:02}{:02}{:02}{:02}", y, m, dd, s / 3600, s / 60 % 60, s % 60)
@@ -674,7 +671,7 @@ fn login_inner(apple_id: &str, password: &str, xtool: bool, ask: &mut dyn Ask) -
     // who it is (App Store Connect's session; a plain Apple ID without a developer account still gets one)
     // (the person's and team's names are not kept: nothing here needs them and they aren't ours to show)
     let _ = http.req("GET", &format!("{OLYMPUS}/session"), &[("Accept", "application/json")], None)?;
-    let s = Session { apple_id: apple_id.to_string(), cookies: http.cookies(), signed_in: now(), name: String::new(), provider: String::new(), trust_token: trust };
+    let s = Session { apple_id: apple_id.to_string(), cookies: http.cookies(), signed_in: crate::now_s(), name: String::new(), provider: String::new(), trust_token: trust };
     drop(http);
     let m = save(&s)?;
     ask.say(&format!("Session kept in the {}", if m.store == "keyring" { "Secret Service keyring" } else { "0600 file ~/.config/x86sim/apple-account.session (no keyring found)" }));
@@ -1030,9 +1027,9 @@ fn finish(mut st: Status, m: &Meta) -> Status {
         st.session_ok = Some(false);
     }
     st.renew = match (st.session_ok, m.trusted_until) {
-        (Some(false), t) if t > now() => format!("sign-in expired: sign in again (password only, no code until {})", date(t)),
+        (Some(false), t) if t > crate::now_s() => format!("sign-in expired: sign in again (password only, no code until {})", date(t)),
         (Some(false), _) => "sign-in expired: sign in again (password and a two-factor code)".into(),
-        (_, t) if t > now() => format!("Apple ends web sessions after a while (often a day or so): a download then signs in again with the password only, no code until {}", date(t)),
+        (_, t) if t > crate::now_s() => format!("Apple ends web sessions after a while (often a day or so): a download then signs in again with the password only, no code until {}", date(t)),
         _ => "Apple ends web sessions after a while (often a day or so): a download then signs in again".into(),
     };
     st
@@ -1091,7 +1088,7 @@ fn list_downloads(http: &Http) -> Result<Listing> {
 
 /// The sign-in has ended (Apple does after a while): what a status line or an error says
 fn expired_text(trusted_until: u64) -> String {
-    if trusted_until > now() {
+    if trusted_until > crate::now_s() {
         format!("{SIGN_IN_EXPIRED}: sign in again (password only, no code until {})", date(trusted_until))
     } else {
         format!("{SIGN_IN_EXPIRED}: sign in again (password and a two-factor code)")
@@ -1647,7 +1644,7 @@ mod tests {
 
     #[test]
     fn expired_text_says_what_to_do() {
-        let t = expired_text(now() + 86400 * 10);
+        let t = expired_text(crate::now_s() + 86400 * 10);
         assert!(t.starts_with(SIGN_IN_EXPIRED) && t.contains("password only"));
         assert!(expired_text(0).contains("two-factor code"));
         assert!(!format!("{}", SessionExpired(expired_text(0))).contains("agreement"));

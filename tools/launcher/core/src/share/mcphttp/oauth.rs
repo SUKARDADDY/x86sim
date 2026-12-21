@@ -13,7 +13,8 @@
 //! Registered clients are kept in ~/.config/x86sim/serve-oauth.json (0600; at most 200, oldest dropped); requests
 //! waiting for consent and codes live in memory (10 min and 2 min, a code works once).
 use super::super::server::{pct_decode, pct_encode, Req, Server};
-use super::super::{now_s, random_token, Role};
+use super::super::{random_token, Role};
+use crate::now_s;
 use super::reply;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

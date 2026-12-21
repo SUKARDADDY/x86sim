@@ -74,10 +74,6 @@ fn manifest(text: &str, strict_libraries: bool) -> Manifest {
     Manifest { libraries, targets: out }
 }
 
-fn read(p: &str) -> Option<String> {
-    std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
 /// An explicit product dependency: remote (url, requirement) or local (package dir)
 enum Explicit {
     Remote(String, String, String),
@@ -168,7 +164,7 @@ impl Generator {
         let skip = [".git", ".build", "Pods", "DerivedData", "xtool"];
         walk(&self.proj_dir, &mut |b, d| depth(b) < 2 && super::abspath(&join(b, d)) != out_abs && !skip.contains(&d) && !d.starts_with('.'), &mut |b, _, files| {
             if files.iter().any(|f| f == "Package.swift") {
-                let text = read(&join(b, "Package.swift")).unwrap_or_default();
+                let text = crate::fsx::text(&join(b, "Package.swift")).unwrap_or_default();
                 for m in lib.captures_iter(&text) {
                     found.entry(m[1].to_string()).or_insert_with(|| relpath(b, &self.proj_dir));
                 }
@@ -216,7 +212,7 @@ impl Generator {
         }
         stack.push(key.clone());
         let mut provided = BTreeSet::new();
-        if let Some(text) = read(&self.proj(&join(rp, "Package.swift"))) {
+        if let Some(text) = crate::fsx::text(&self.proj(&join(rp, "Package.swift"))) {
             let m = manifest(&text, true);
             provided.extend(m.libraries.keys().cloned());
             let mut queue = m.product_targets(prod);
@@ -245,7 +241,7 @@ impl Generator {
     /// The same-package targets product `prod` of the local package at `rp` carries (not the manifest's other
     /// products: importing a sibling product's module needs that product)
     fn product_target_closure(&self, rp: &str, prod: &str) -> BTreeSet<String> {
-        let Some(text) = read(&self.proj(&join(rp, "Package.swift"))) else { return BTreeSet::new() };
+        let Some(text) = crate::fsx::text(&self.proj(&join(rp, "Package.swift"))) else { return BTreeSet::new() };
         let m = manifest(&text, false);
         let mut queue = m.product_targets(prod);
         let mut seen = BTreeSet::new();
@@ -263,7 +259,7 @@ impl Generator {
         let pkg = re!(r#"\.package\(\s*url:\s*"([^"]+)"\s*,\s*([^)]+)\)"#);
         let prod = re!(r#"\.product\(\s*name:\s*"([^"]+)"\s*,\s*package:\s*"([^"]+)""#);
         for rp in local {
-            let Some(text) = read(&self.proj(&join(rp, "Package.swift"))) else { continue };
+            let Some(text) = crate::fsx::text(&self.proj(&join(rp, "Package.swift"))) else { continue };
             let mut urls = BTreeMap::new();
             for m in pkg.captures_iter(&text) {
                 let l = package_label(&m[1]);
@@ -358,7 +354,7 @@ impl Generator {
         let import = re!(r"^\s*import\s+([A-Za-z_]\w*)");
         let mut imported = BTreeSet::new();
         for rel in swift {
-            for l in read(&self.proj(rel)).unwrap_or_default().lines() {
+            for l in crate::fsx::text(&self.proj(rel)).unwrap_or_default().lines() {
                 if let Some(m) = import.captures(l) {
                     imported.insert(m[1].to_string());
                 }

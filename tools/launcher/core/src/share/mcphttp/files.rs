@@ -1,7 +1,8 @@
 //! Files across the HTTP bridge: download links for what a tool wrote here, upload URLs for what a tool reads.
 use super::*;
 use crate::share::server::{pct_decode_path, pct_encode, Deadline};
-use crate::share::{now_s, random_token};
+use crate::now_s;
+use crate::share::random_token;
 
 pub(super) const UPLOAD_TOOL: &str = "file_upload_url";
 

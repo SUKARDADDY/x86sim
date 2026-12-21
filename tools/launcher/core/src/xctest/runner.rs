@@ -304,7 +304,7 @@ impl IdeLaunches {
                 let bid = req["bundleID"].as_str().unwrap_or("").to_string();
                 let args: Vec<String> = req["arguments"].as_array().into_iter().flatten().map(super::py_str).collect();
                 let env: Env = req["environment"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), super::py_str(v))).collect();
-                let t0 = super::now();
+                let t0 = crate::now();
                 let out = base.with_extension("out").strip_prefix(&data).map(|p| p.display().to_string()).unwrap_or_default();
                 let mut kw = json!({"bundle": bid, "env": env, "args": args, "stdout": out, "stderr": out});
                 match url {
@@ -450,7 +450,7 @@ impl<'c> Runner<'c> {
         let work = super::work_root(&data).join(crate::simctl::rand_hex(8));
         std::fs::create_dir_all(&work)?;
         let phone = super::device_name(dev);
-        let out = PathBuf::from(a.out.clone().unwrap_or_else(|| super::scratch(&format!("{phone}-{}", super::strftime(super::now(), "%Y%m%d-%H%M%S", false))).display().to_string()));
+        let out = PathBuf::from(a.out.clone().unwrap_or_else(|| super::scratch(&format!("{phone}-{}", super::strftime(crate::now(), "%Y%m%d-%H%M%S", false))).display().to_string()));
         std::fs::create_dir_all(&out)?;
         let insert = std::fs::read_to_string(dev.join("sim.env")).unwrap_or_default().lines().find_map(|l| l.strip_prefix("DYLD_INSERT_LIBRARIES=").map(|v| v.trim().to_string())).unwrap_or_default();
         Ok(Runner {
@@ -519,7 +519,7 @@ impl<'c> Runner<'c> {
         }
         let bid = super::targets::bundle_id(&app)?;
         self.say(&format!("Installing {} ({bid})", file_name(&app)));
-        let t0 = super::now();
+        let t0 = crate::now();
         // (its own process, its output kept: the installer's placement / AOT progress is not the test run's)
         let r = crate::aot::tool("ctl").args(["simctl", "install"]).arg(&app).env("X86SIM_DEVICE", &self.dev).stdin(std::process::Stdio::null()).output()?;
         if !r.status.success() {
@@ -530,7 +530,7 @@ impl<'c> Runner<'c> {
         }
         let path = crate::simctl::app_info(&self.d, &bid).map_err(|e| anyhow!(NoAnswer(format!("{e:#}"))))?["Path"].as_str().unwrap_or("").to_string();
         self.installed.lock().unwrap().insert(app.clone(), (bid.clone(), path.clone()));
-        self.install_times.lock().unwrap().insert(app, (t0, super::now()));
+        self.install_times.lock().unwrap().insert(app, (t0, crate::now()));
         Ok((bid, path))
     }
 
@@ -1095,7 +1095,7 @@ impl<'c> Runner<'c> {
         // (the tests to run: a relaunch with none left runs none, an empty selection; else the selection, or all)
         let want: Option<Vec<String>> = if r.rerun.as_ref().is_some_and(|x| x.is_empty()) && r.rerun_skip.is_none() { Some(vec![]) } else { Some(only).filter(|o| !o.is_empty()) };
         let t0 = Instant::now();
-        let t_wall = super::now();
+        let t_wall = crate::now();
         res.started = Some(super::round(t_wall, 3));
         let mut parser = Parser::default();
         let spin = self.work.join(format!("{stem}.spindump.txt"));
@@ -1181,10 +1181,10 @@ impl<'c> Runner<'c> {
                 res.runnable = Some(undv(&agent).into());
                 main_exe = Some(undv(&agent).into());
                 let largs = config::launch_words(&t.strs("CommandLineArguments"));
-                let t_launch = super::now();
+                let t_launch = crate::now();
                 let x = self.checked("spawn", json!({"path": agent, "args": largs, "env": env, "stdout": rel(&outf, &self.data)}), 60, "spawn")?;
                 pid = x["pid"].as_i64();
-                res.launch = Some(Launch { time: t_launch, duration: super::now() - t_launch, path: undv(&agent).into(), env, pid, args: largs, ..Default::default() });
+                res.launch = Some(Launch { time: t_launch, duration: crate::now() - t_launch, path: undv(&agent).into(), env, pid, args: largs, ..Default::default() });
                 if let Some(i) = &ide {
                     let _ = std::fs::write(&i.pidfile, pid.unwrap_or(0).to_string());
                 }
@@ -1275,7 +1275,7 @@ impl<'c> Runner<'c> {
                     // itself, so XCTest's own recording never starts: its DisableDiagnosticScreenshots does the same
                     args.extend(["-DisableDiagnosticScreenshots".into(), "YES".into()]);
                 }
-                let t_launch = super::now();
+                let t_launch = crate::now();
                 // (a UI-test runner in the background, as Xcode 27.2 starts it)
                 let mut kw = json!({"bundle": b, "env": env, "args": args, "stdout": rel(&outf, &self.data), "stderr": rel(&outf, &self.data), "terminate": true});
                 if kind == "ui" {
@@ -1287,7 +1287,7 @@ impl<'c> Runner<'c> {
                     let _ = std::fs::write(&i.pidfile, pid.unwrap_or(0).to_string());
                 }
                 let ins = self.install_times.lock().unwrap().get(&crate::devlife::realpath(&host_local)).map(|x| vec![x.0, x.1]);
-                let mut l = Launch { time: t_launch, duration: super::now() - t_launch, path: host_local.display().to_string(), bid: Some(b.clone()), env, pid, args, install: ins, target: None };
+                let mut l = Launch { time: t_launch, duration: crate::now() - t_launch, path: host_local.display().to_string(), bid: Some(b.clone()), env, pid, args, install: ins, target: None };
                 if target.is_some() {
                     parser.ui_bid = tbid.clone();
                     let tins = self.install_times.lock().unwrap().get(&crate::devlife::realpath(&tapp)).map(|x| vec![x.0, x.1]);
@@ -1389,7 +1389,7 @@ impl<'c> Runner<'c> {
                     parser.finish(&why);
                     if !parser.tests.is_empty() {
                         res.crashed = true;
-                        let now = super::now();
+                        let now = crate::now();
                         for x in &mut parser.tests {
                             for f in &mut x.failures {
                                 if hung.is_some() && f.message.starts_with("Test exceeded execution time allowance") {
@@ -1428,7 +1428,7 @@ impl<'c> Runner<'c> {
                 let mut sf = SystemFailure {
                     name: format!("{proc_} ({p}) encountered an error"),
                     message: format!("The test runner crashed before establishing connection: {proc_}"),
-                    time: super::now(),
+                    time: crate::now(),
                     error: None,
                 };
                 // (it called exit(): libsimshim kept its status)
@@ -1506,7 +1506,7 @@ impl<'c> Runner<'c> {
         let session_log = self.out.join(format!("{stem}.session.log"));
         let stamp =
             |t: f64| format!("{}.{:03} x86sim[{}:{}]", super::strftime(t, "%H:%M:%S", false), (t * 1000.0) as i64 % 1000, std::process::id(), unsafe { libc::syscall(libc::SYS_gettid) } % 100000000);
-        let now = super::now();
+        let now = crate::now();
         let mut text = format!("{} Beginning test session {name} at {} on target {} ({})\n", stamp(t_wall), super::strftime(t_wall, "%Y-%m-%d %H:%M:%S", false), self.phone, self.rt);
         text += &format!("{} Test standard output and standard error is at {}\n", stamp(now), log.display());
         text += &super::writer::read_text(&sess).unwrap_or_default();
@@ -1530,7 +1530,7 @@ impl<'c> Runner<'c> {
                 // Xcode's spindump of a test past its allowance, on its failure ("<time>-Spindump.txt")
                 let d = self.out.join("attachments").join(format!("{}.{}", x.short_class(), x.name));
                 let _ = std::fs::create_dir_all(&d);
-                let mt = spin.metadata().and_then(|m| m.modified()).ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(super::now(), |d| d.as_secs_f64());
+                let mt = spin.metadata().and_then(|m| m.modified()).ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(crate::now(), |d| d.as_secs_f64());
                 let nm = format!("{}-Spindump.txt", super::strftime(mt, "%Y-%m-%d %H%M%S +0000", true));
                 let dst = d.join(&nm);
                 if super::move_file(&spin, &dst).is_ok() {
@@ -1555,7 +1555,7 @@ impl<'c> Runner<'c> {
                 let x = &mut tests[k];
                 let d = self.out.join("attachments").join(format!("{}.{}", x.short_class(), x.name));
                 let _ = std::fs::create_dir_all(&d);
-                let p = d.join(format!("{proc_}-{}.ips", super::strftime(super::now(), "%Y-%m-%d-%H%M%S", false)));
+                let p = d.join(format!("{proc_}-{}.ips", super::strftime(crate::now(), "%Y-%m-%d-%H%M%S", false)));
                 if std::fs::write(&p, ips).is_ok() {
                     x.attachments.push(Attachment {
                         name: Some("kXCTAttachmentLegacyDiagnosticReportData".into()),
@@ -2070,7 +2070,7 @@ impl<'c> Runner<'c> {
             platform: self.plat.clone(),
             started: super::strftime(t0, "%Y-%m-%dT%H:%M:%S", false),
             started_unix: super::round(t0, 3),
-            duration: super::round(super::now() - t0, 3),
+            duration: super::round(crate::now() - t0, 3),
             result: if ok { "passed" } else { "failed" }.into(),
             counts: Counts::of(results.iter().flat_map(|r| r.tests.iter())),
             out: self.out.display().to_string(),
@@ -2119,7 +2119,7 @@ impl<'c> Runner<'c> {
                 }
             }
         }
-        let t0 = super::now();
+        let t0 = crate::now();
         let err = config::start_error(self.a.xcodebuild.is_some(), &self.a.only_testing, &self.names);
         if err.is_none() && self.a.enumerate_tests {
             return Ok(self.enumerate(&targets, t0));

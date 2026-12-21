@@ -61,9 +61,6 @@ fn path(inst: &Instance) -> PathBuf {
     inst.state_dir.join("shell-liveness.json")
 }
 
-fn now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 fn load(p: &Path) -> State {
     std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
@@ -144,7 +141,7 @@ pub fn check(inst: &Instance, boot: f64) -> Liveness {
     let p = path(inst);
     let of_boot = |st: State| if (st.boot - boot).abs() > 1.0 { State { boot, ..Default::default() } } else { st };
     let mut st = of_boot(load(&p));
-    let t = now();
+    let t = crate::now();
     if t - st.last_probe >= PROBE_EVERY {
         // claimed first: callers in parallel (the pool's take loop, phones_list) don't all wait on a stuck shell
         st.last_probe = t;
@@ -155,7 +152,7 @@ pub fn check(inst: &Instance, boot: f64) -> Liveness {
         record(&mut st, r, t);
         save(&p, &st);
     }
-    verdict(&st, now())
+    verdict(&st, crate::now())
 }
 
 /// The pid (inside the phone) of a shell on screen that answers on its main queue, other than `not`

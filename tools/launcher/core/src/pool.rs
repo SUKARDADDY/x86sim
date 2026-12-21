@@ -147,9 +147,6 @@ impl Default for State {
     }
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
 
 pub fn dir() -> PathBuf {
     repo_root().join("var/pool")
@@ -573,7 +570,7 @@ fn end_lease(st: &mut State, id: &str, why: &str, mode: Option<&str>) {
 
 /// Frees leases whose holder is gone or whose time is up, and settles members whose reset worker ended. Under the lock.
 fn reap(st: &mut State) {
-    let t = now();
+    let t = crate::now_s();
     let holds = queue::with(|q| q.holds.clone()).unwrap_or_default();
     let ids: Vec<String> = st.members.keys().cloned().collect();
     for id in ids {
@@ -967,7 +964,7 @@ fn answers(inst: &Instance, s: &instance::Status, max: Duration) -> bool {
 /// (crate::bootwatch::stalled) ends the wait at once, with why. `log`: its state every 30 s.
 pub fn wait_home(id: &str, secs: u64, log: &mut dyn FnMut(&str)) -> Result<()> {
     let t0 = Instant::now();
-    let since = now() as f64 - 2.0;
+    let since = crate::now_s() as f64 - 2.0;
     let (mut restarted, mut said) = (false, t0);
     let mut mon = instance::Monitor::default();
     loop {
@@ -1337,7 +1334,7 @@ impl TakeOpts {
         let env = Who::me("cli");
         let holder = if self.holder.is_empty() { "?".to_string() } else { self.holder.clone() };
         let pid = self.holder_pid.map(|p| p as i64);
-        Who { group: if self.group.is_empty() { std::env::var("X86SIM_GROUP").ok().filter(|g| !g.is_empty()).unwrap_or_else(|| holder.clone()) } else { self.group.clone() }, holder, pid, start: pid.and_then(crate::limits::proc_start), priority: env.priority }
+        Who { group: if self.group.is_empty() { std::env::var("X86SIM_GROUP").ok().filter(|g| !g.is_empty()).unwrap_or_else(|| holder.clone()) } else { self.group.clone() }, holder, pid, start: pid.and_then(crate::boot::proc::ProcId::start_of), priority: env.priority }
             .priority(Some(&self.priority))
     }
 }
@@ -1440,7 +1437,7 @@ pub fn take(pool: &str, o: &TakeOpts) -> Result<Taken> {
                 // else, for a taker that waits, one that is off is booted
                 None if ahead == 0 && nfree == 0 && !st.members.values().any(|m| m.state == "resetting") => {
                     let holds = queue::with(|q| q.holds.clone())?;
-                    let t = crate::limits::now();
+                    let t = crate::now();
                     let parked = |m: &&Member| m.state == "leased" && m.lease.as_ref().is_some_and(|l| l.held) && ready(lv.get(&m.id)) && holds.get(&hold_key(&m.id)).is_some_and(|h| h.yields(t));
                     let off = |m: &&Member| m.state == "free" && lv.get(&m.id).is_some_and(|s| s.state == "off");
                     if let Some(id) = st.members.values().find(parked).map(|m| m.id.clone()) {
@@ -1472,8 +1469,8 @@ pub fn take(pool: &str, o: &TakeOpts) -> Result<Taken> {
                 holder: who.holder.clone(),
                 holder_pid: o.holder_pid,
                 holder_start: o.holder_pid.and_then(ProcId::of).map(|p| p.start),
-                taken: now(),
-                expires: now() + ttl,
+                taken: crate::now_s(),
+                expires: crate::now_s() + ttl,
                 reset: reset.clone(),
                 apps_at_take: installed_apps(&dev),
                 watch_apps_at_take: w.as_ref().map(|w| installed_apps(&var_dir(w))).unwrap_or_default(),
@@ -1658,7 +1655,7 @@ pub fn renew(pool: &str, phone: &str, ttl_s: u64) -> Result<u64> {
         let id = member_of(st, phone)?;
         let m = st.members.get_mut(&id).unwrap();
         let l = m.lease.as_mut().filter(|_| m.state == "leased").with_context(|| format!("{phone} is not taken"))?;
-        l.expires = now() + if ttl_s == 0 { DEFAULT_TTL_S } else { ttl_s };
+        l.expires = crate::now_s() + if ttl_s == 0 { DEFAULT_TTL_S } else { ttl_s };
         if l.held {
             queue::renew(&var_dir(&id), ttl_s)?;
         }
@@ -2069,7 +2066,7 @@ fn status_now(pool: &str) -> Result<PoolStatus> {
         remeasure(st, &lv);
         Ok(st.clone())
     })?;
-    let t = now() as i64;
+    let t = crate::now_s() as i64;
     let holds = queue::with(|q| q.holds.clone()).unwrap_or_default();
     let hold = |m: &Member| holds.get(&hold_key(&m.id)).filter(|_| m.lease.as_ref().is_some_and(|l| l.held));
     let boots = if lv.values().any(|s| s.state != "off") { crate::boot::boots_in(&report.1) } else { Vec::new() };
@@ -2092,7 +2089,7 @@ fn status_now(pool: &str) -> Result<PoolStatus> {
                 holder: m.lease.as_ref().map(|l| l.holder.clone()),
                 holder_pid: m.lease.as_ref().and_then(|l| l.holder_pid),
                 expires_in_ms: m.lease.as_ref().map(|l| (hold(m).map_or(l.expires as i64, |h| h.expires as i64) - t) * 1000),
-                parked: hold(m).is_some_and(|h| h.yields(crate::limits::now())),
+                parked: hold(m).is_some_and(|h| h.yields(crate::now())),
                 reset: m.lease.as_ref().map(|l| l.reset.clone()),
                 note: match (m.note.as_str(), stale(m)) {
                     (n, Some(why)) if !n.is_empty() => format!("{n}; {why}"),

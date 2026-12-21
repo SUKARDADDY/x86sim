@@ -492,7 +492,7 @@ fn sim(c: &str, a: &[String], picked: bool) -> Result<Done> {
 /// (default 1000) for a frame published after the command started, if there is none yet; --json: prints the file, the
 /// frame's number and publish time (and with --fresh whether it came after the start) as JSON
 fn screenshot(a: &[String], ring_given: bool) -> Result<Done> {
-    let stamp = || x86sim_core::capture::local_time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())).replace(['-', ':'], "").replace(' ', "-");
+    let stamp = || x86sim_core::capture::local_time(x86sim_core::now()).replace(['-', ':'], "").replace(' ', "-");
     let json = a.iter().any(|x| x == "--json");
     let fresh = match a.iter().find_map(|x| x.strip_prefix("--fresh")) {
         None => None,

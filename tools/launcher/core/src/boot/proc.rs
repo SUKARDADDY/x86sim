@@ -16,17 +16,17 @@ pub struct ProcId {
 impl ProcId {
     /// The process running as `pid` now, None if it is gone (a zombie, exited and not yet waited for, is gone)
     pub fn of(pid: u32) -> Option<ProcId> {
-        let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let mut rest = s.rsplit_once(')')?.1.split_whitespace();
-        if matches!(rest.next()?, "Z" | "X") {
-            return None;
-        }
-        Some(ProcId { pid, start: rest.nth(18)?.parse().ok()? })
+        Proc(pid).stat().filter(|s| !s.gone()).map(|s| ProcId { pid, start: s.start })
     }
 
     /// From the i64 pair the limits' files keep; None when either cannot be a process's
     pub fn from_i64(pid: i64, start: i64) -> Option<ProcId> {
         Some(ProcId { pid: pid.try_into().ok()?, start: start.try_into().ok()? })
+    }
+
+    /// The start time of `pid` as the limits' files keep it (i64), None when it is gone
+    pub fn start_of(pid: i64) -> Option<i64> {
+        ProcId::of(pid.try_into().ok()?)?.start.try_into().ok()
     }
 
     /// The same process still runs
@@ -48,6 +48,46 @@ impl std::str::FromStr for ProcId {
         let (pid, start) = s.split_once(':').ok_or_else(|| anyhow::anyhow!("{s:?}: not pid:start"))?;
         Ok(ProcId { pid: pid.parse()?, start: start.parse()? })
     }
+}
+
+/// The fields of /proc/<pid>/stat this crate reads
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stat {
+    pub comm: String,
+    /// R, S, D, ...; Z: a zombie, X: dead
+    pub state: char,
+    pub ppid: u32,
+    pub pgid: u32,
+    /// user + system CPU time, clock ticks ([`hz`])
+    pub ticks: u64,
+    /// start time, clock ticks since boot ([`boot_time`]): [`ProcId`]'s
+    pub start: u64,
+}
+
+impl Stat {
+    pub fn parse(s: &str) -> Option<Stat> {
+        // (the command may hold spaces and parentheses: it ends at the last ')')
+        let (head, rest) = s.rsplit_once(')')?;
+        let f: Vec<&str> = rest.split_whitespace().collect();
+        let n = |i: usize| f.get(i)?.parse::<u64>().ok();
+        Some(Stat { comm: head.split_once('(')?.1.into(), state: f.first()?.chars().next()?, ppid: n(1)? as u32, pgid: n(2)? as u32, ticks: n(11)? + n(12)?, start: n(19)? })
+    }
+
+    /// It has ended (a zombie waits only for its parent to read its exit status)
+    pub fn gone(&self) -> bool {
+        matches!(self.state, 'Z' | 'X')
+    }
+}
+
+/// The host's boot, seconds since the Unix epoch (/proc/stat's btime)
+pub fn boot_time() -> f64 {
+    crate::fsx::read("/proc/stat").lines().find_map(|l| l.strip_prefix("btime ")).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0)
+}
+
+/// Clock ticks per second, the unit of /proc's times
+pub fn hz() -> f64 {
+    // SAFETY: sysconf has no preconditions
+    unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64
 }
 
 impl Proc {
@@ -88,12 +128,15 @@ impl Proc {
     }
 
     pub fn zombie(&self) -> bool {
-        String::from_utf8_lossy(&self.file("status")).lines().any(|l| l.starts_with("State:") && l.contains('Z'))
+        self.stat().is_some_and(|s| s.state == 'Z')
     }
 
     pub fn ppid(&self) -> u32 {
-        let s = String::from_utf8_lossy(&self.file("stat")).into_owned();
-        s.rsplit_once(')').and_then(|(_, r)| r.split_whitespace().nth(1)?.parse().ok()).unwrap_or(0)
+        self.stat().map_or(0, |s| s.ppid)
+    }
+
+    pub fn stat(&self) -> Option<Stat> {
+        Stat::parse(&String::from_utf8_lossy(&self.file("stat")))
     }
 
     /// Its cgroup (v2) path under /sys/fs/cgroup
@@ -339,6 +382,18 @@ mod tests {
         }
         assert!(!id.alive(), "a zombie is gone");
         child.wait().unwrap();
+    }
+
+    /// a command with spaces and parentheses ends at the last ')'; a zombie has ended
+    #[test]
+    fn stat_fields() {
+        let line = "42 (a) b (c)) Z 7 9 9 0 -1 4194560 1 0 0 0 5 6 0 0 20 0 1 0 12345 0 0";
+        let s = Stat::parse(line).unwrap();
+        assert_eq!(s, Stat { comm: "a) b (c)".into(), state: 'Z', ppid: 7, pgid: 9, ticks: 11, start: 12345 });
+        assert!(s.gone() && Stat::parse("42 (x) S 1").is_none());
+        let me = Proc(std::process::id()).stat().unwrap();
+        assert_eq!(Some(me.start), ProcId::of(std::process::id()).map(|p| p.start));
+        assert!(!me.gone() && boot_time() > 1e9 && hz() >= 1.0);
     }
 
     /// a take waiting for a pool member's reset wakes when the worker ends, not at the end of its wait

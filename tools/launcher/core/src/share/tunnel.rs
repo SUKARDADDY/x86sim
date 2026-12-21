@@ -70,7 +70,7 @@ fn which(name: &str) -> Option<std::path::PathBuf> {
     if let Some(p) = std::env::var_os(env).map(std::path::PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
     }
-    std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(name)).find(|p| p.is_file()))
+    crate::fsx::which(name)
 }
 
 /// What can be used here: (installed, logged in / ready, detail)

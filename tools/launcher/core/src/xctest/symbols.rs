@@ -521,7 +521,7 @@ pub fn crash_ips(text: &str, proc_: &str, pid: Option<i64>, proc_path: Option<&s
         }
         frames.push(fr);
     }
-    let now = super::now();
+    let now = crate::now();
     let header = json!({"app_name": proc_, "timestamp": super::strftime(now, "%Y-%m-%d %H:%M:%S.00 %z", false), "bug_type": "309", "os_version": os_version, "name": proc_,
         "incident_id": crate::mksimdevice::uuid5_url(crate::simctl::rand_hex(16).as_bytes())});
     let b = json!({"procName": proc_, "procPath": proc_path, "pid": pid, "procRole": "Foreground", "version": 2, "modelCode": model_code, "captureTime": super::strftime(now, "%Y-%m-%d %H:%M:%S.0000 %z", false),

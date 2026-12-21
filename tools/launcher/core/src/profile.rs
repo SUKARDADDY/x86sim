@@ -445,8 +445,7 @@ fn demangle_all(names: &mut [String]) {
 }
 
 fn which(progs: &[&str]) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    progs.iter().find_map(|p| std::env::split_paths(&path).map(|d| d.join(p)).find(|f| f.is_file()))
+    progs.iter().find_map(|p| crate::fsx::which(p))
 }
 
 // ---- the symbolicated profile ----------------------------------------------------------------------------------

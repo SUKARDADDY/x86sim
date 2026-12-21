@@ -547,7 +547,7 @@ pub fn sign_dev(app: &Path, ipa: &Path, dev: &Path) -> Result<()> {
     let stage = tempfile_dir()?;
     let payload = stage.join("Payload");
     std::fs::create_dir(&payload)?;
-    super::copy_tree(app, &payload.join(app.file_name().unwrap()))?;
+    crate::fsx::copy_tree(app, &payload.join(app.file_name().unwrap()), Default::default())?;
     // SwiftPM's outputs are read-only; rcodesign writes _CodeSignature into each bundle
     super::make_writable(&payload)?;
     let app = payload.join(app.file_name().unwrap());

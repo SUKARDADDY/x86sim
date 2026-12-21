@@ -113,7 +113,7 @@ pub fn verify(jwt: &str, cfg: &CfAccess, keys: &[Key], now: u64) -> Option<Value
 pub fn cf_access_owner(opts: &Options, req: &Req) -> bool {
     let Some(cfg) = opts.cf_access.as_ref().filter(|c| !c.team.is_empty() && !c.aud.is_empty() && !c.emails.is_empty()) else { return false };
     let Some(jwt) = req.headers.get("cf-access-jwt-assertion") else { return false };
-    let Some(c) = verify(jwt, cfg, &keys(&cfg.domain()), super::now_s()) else { return false };
+    let Some(c) = verify(jwt, cfg, &keys(&cfg.domain()), crate::now_s()) else { return false };
     c["email"].as_str().is_some_and(|m| cfg.emails.iter().any(|o| o.eq_ignore_ascii_case(m)))
 }
 

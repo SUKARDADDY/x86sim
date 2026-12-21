@@ -230,7 +230,7 @@ pub fn passthrough(x: &Ctx) -> Result<Vec<String>> {
     // sweetpad's: the first plugin named wins
     if !out.iter().any(|s| key(s) == "OTHER_SWIFT_FLAGS") {
         let oam = sdk_bundle()?.join("OpenAppleMacrosServer");
-        let plugin = match crate::dev::xcrun::command_v(&oam.to_string_lossy()) {
+        let plugin = match crate::fsx::which(&oam.to_string_lossy()) {
             Some(_) => format!("-load-plugin-executable {}#SwiftUIMacros ", oam.display()),
             None => String::new(),
         };
@@ -340,7 +340,7 @@ pub fn run(x: &mut Ctx, cmd: &[&str], extra: &[String], stream: bool) -> Result<
     let mut child = cmd.args(&full).envs(env).stdout(w.try_clone()?).stderr(w).spawn().with_context(|| sp.display().to_string())?;
     // the Command keeps the pipe's write ends: without this the read below never ends
     drop(cmd);
-    x.last = super::LastBuild { started: Some(super::now()), events: Some(events), ..Default::default() };
+    x.last = super::LastBuild { started: Some(crate::now()), events: Some(events), ..Default::default() };
     let (mut result, mut diags): (Option<J>, Vec<String>) = (None, vec![]);
     let mut glue = false;
     // Xcode's layout of the build description step: a blank line after "CreateBuildDescription", and the first task
@@ -386,7 +386,7 @@ pub fn run(x: &mut Ctx, cmd: &[&str], extra: &[String], stream: bool) -> Result<
                     _ => {}
                 }
                 let mut d = ev;
-                d["time"] = json!(super::now()); // (when: the issue's Timestamp)
+                d["time"] = json!(crate::now()); // (when: the issue's Timestamp)
                 x.last.diagnostics.push(d);
                 if stream {
                     show(x, &msg);
@@ -398,7 +398,7 @@ pub fn run(x: &mut Ctx, cmd: &[&str], extra: &[String], stream: bool) -> Result<
         }
     }
     let status = child.wait()?;
-    x.last.ended = Some(super::now());
+    x.last.ended = Some(crate::now());
     let res = result.unwrap_or(J::Null);
     let ok = res["ok"].as_bool().unwrap_or(false) && status.success();
     if !res.is_null() && !ok {

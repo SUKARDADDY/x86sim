@@ -98,7 +98,7 @@ fn in_progress(st: &Path) -> Option<(ProcId, f64)> {
     let mut w = t.split_whitespace();
     let (pid, start, until) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?, w.next()?.parse::<f64>().ok()?);
     let p = ProcId { pid, start };
-    (p.alive() && crate::limits::now() < until).then_some((p, until))
+    (p.alive() && crate::now() < until).then_some((p, until))
 }
 
 /// Waits while another process recovers the phone (`recover`), up to the time it gives itself; true if it waited.
@@ -114,7 +114,7 @@ fn wait_done_in(st: &Path, name: &str) -> bool {
             tracing::info!(device = %name, "waiting for its recovery (pid {}) to bring it back", p.pid);
         }
         waited = true;
-        crate::boot::proc::wait_any(&[p], Duration::from_secs_f64((until - crate::limits::now()).clamp(0.1, 1.0)));
+        crate::boot::proc::wait_any(&[p], Duration::from_secs_f64((until - crate::now()).clamp(0.1, 1.0)));
     }
     waited
 }
@@ -141,7 +141,7 @@ pub fn recover(inst: &Instance, want: Option<Service>, wait: Duration) -> Result
     }
     let label = service.label(&inst.platform);
     // its marker: other commands on the phone wait for it (wait_done); a dead process's or a stale one is ignored
-    let deadline = crate::limits::now() + wait.as_secs_f64() + 70.0;
+    let deadline = crate::now() + wait.as_secs_f64() + 70.0;
     let me = ProcId::of(std::process::id()).context("own process")?;
     let m = marker(&inst.state_dir);
     std::fs::write(&m, format!("{} {} {deadline}\n", me.pid, me.start)).with_context(|| m.display().to_string())?;
@@ -259,12 +259,12 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         assert!(in_progress(&d).is_none());
         // a process that is gone, and one whose time is up
-        std::fs::write(marker(&d), format!("{} 1 {}\n", u32::MAX - 1, crate::limits::now() + 60.0)).unwrap();
+        std::fs::write(marker(&d), format!("{} 1 {}\n", u32::MAX - 1, crate::now() + 60.0)).unwrap();
         assert!(in_progress(&d).is_none());
         let me = ProcId::of(std::process::id()).unwrap();
-        std::fs::write(marker(&d), format!("{} {} {}\n", me.pid, me.start, crate::limits::now() - 1.0)).unwrap();
+        std::fs::write(marker(&d), format!("{} {} {}\n", me.pid, me.start, crate::now() - 1.0)).unwrap();
         assert!(in_progress(&d).is_none());
-        std::fs::write(marker(&d), format!("{} {} {}\n", me.pid, me.start, crate::limits::now() + 60.0)).unwrap();
+        std::fs::write(marker(&d), format!("{} {} {}\n", me.pid, me.start, crate::now() + 60.0)).unwrap();
         assert!(in_progress(&d).is_some());
         // its own recovery: not waited for
         assert!(!wait_done_in(&d, "x"));

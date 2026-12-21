@@ -58,7 +58,7 @@ fn print_urls(st: &share::State, phone: Option<&str>, redact: bool) {
         println!("  {k:12} {u}");
     }
     if let Some(e) = st.expires {
-        println!("tokens expire in {} min", e.saturating_sub(share::now_s()) / 60);
+        println!("tokens expire in {} min", e.saturating_sub(x86sim_core::now_s()) / 60);
     }
     // a QR code of the first remote control link (a phone's camera opens it)
     if let Some((_, _, u)) = ctl.iter().find(|(k, _, _)| k != "local" && !redact) {
@@ -365,7 +365,7 @@ fn run(opts: Options, phone: Option<String>, open: bool) {
             srv.write_state();
         }
         if let Some(e) = st.expires {
-            if share::now_s() >= e {
+            if x86sim_core::now_s() >= e {
                 println!("x86sim serve: tokens expired, stopping");
                 break;
             }

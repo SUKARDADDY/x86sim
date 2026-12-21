@@ -195,10 +195,10 @@ pub fn write(o: &Opts) -> Result<String> {
     let stage = crate::dev::tempdir(parent, ".xcarchive-stage")?;
     let apps = stage.0.join("Products/Applications");
     std::fs::create_dir_all(&apps)?;
-    super::copy_tree(&app, &apps.join(app.file_name().unwrap()))?;
+    crate::fsx::copy_tree(&app, &apps.join(app.file_name().unwrap()), Default::default())?;
     std::fs::create_dir(stage.0.join("dSYMs"))?;
     for d in &dsyms {
-        super::copy_tree(d, &stage.0.join("dSYMs").join(d.file_name().unwrap()))?;
+        crate::fsx::copy_tree(d, &stage.0.join("dSYMs").join(d.file_name().unwrap()), Default::default())?;
     }
     let mut props = plist::Dictionary::new();
     props.insert("ApplicationPath".into(), format!("Applications/{}", app.file_name().unwrap().to_string_lossy()).into());

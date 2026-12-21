@@ -739,7 +739,7 @@ pub fn recording(dev: &Path) -> bool {
 
 /// Starts recording on the device at `dev` (a recording going on starts over); `app`: the flow's setup app
 pub fn record_start(dev: &Path, app: Option<&str>) -> Result<()> {
-    let head = json!({"recording": crate::capture::local_time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())), "app": app});
+    let head = json!({"recording": crate::capture::local_time(crate::now()), "app": app});
     std::fs::write(record_file(dev), format!("{head}\n")).with_context(|| format!("flow record: {}", record_file(dev).display()))
 }
 

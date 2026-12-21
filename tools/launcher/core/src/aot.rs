@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant};
 
 /// libarm64jit's code cache is at most 2000 MB (RAM 13: host calls go through a stub page next to it, so only reach to
 /// that page limits it; was 1344 MB, rel32 reach of libarm64jit and glibc); 384 MB of it stays free for
@@ -245,7 +245,7 @@ impl ChunkRec {
             codegen: key::codegen(),
             hot: c.hot.len() as u64,
             state: state.into(),
-            built_at: now(),
+            built_at: crate::now_s(),
             ..Default::default()
         }
     }
@@ -354,9 +354,6 @@ pub fn write_json<T: Serialize>(p: &Path, v: &T) -> Result<()> {
     Ok(())
 }
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
 
 /// A chunk of the current plan.
 #[derive(Debug, Clone)]
@@ -640,7 +637,7 @@ pub fn plan(p: &Paths, cfg: &Config) -> Result<Plan> {
     if let Some(f) = std::env::var_os("X86SIM_AOT_DEBUG_PLAN") {
         use std::io::Write;
         if let Ok(mut w) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
-            let _ = writeln!(w, "== plan {} pid {} build {build:x}", now(), std::process::id());
+            let _ = writeln!(w, "== plan {} pid {} build {build:x}", crate::now_s(), std::process::id());
             for c in chunks.iter().filter(|c| c.want > 0) {
                 let _ = writeln!(w, "{}\t{}\t{}\t{:?}", c.src.name, c.hot.len(), c.want, c.src.kind);
             }
@@ -1407,7 +1404,7 @@ fn build_once(p: &Paths, cfg: &Config, opts: &BuildOpts, first: Option<Plan>, on
     let mut prog = Progress { state: "planning".into(), pid: std::process::id(), workers: opts.workers, ..Default::default() };
     let publish = |prog: &mut Progress, on: &mut dyn FnMut(&Progress)| {
         prog.elapsed_ms = t0.elapsed().as_millis() as u64;
-        prog.updated = now();
+        prog.updated = crate::now_s();
         let _ = write_json(&p.progress(), prog);
         on(prog);
     };
@@ -1923,7 +1920,7 @@ fn build_once(p: &Paths, cfg: &Config, opts: &BuildOpts, first: Option<Plan>, on
                                     },
                                     secs: v["secs"].as_f64().unwrap_or(0.0),
                                     pool: v["pool"].as_u64().unwrap_or(0),
-                                    built_at: now(),
+                                    built_at: crate::now_s(),
                                     live_seen: c.hot.iter().filter(|h| hot::is_live(h.1)).count() as u64,
                                     error: None,
                                 },
@@ -2364,7 +2361,7 @@ pub fn assemble(p: &Paths, plan: &Plan, man: &mut Manifest, dropped: &mut Vec<St
     // the replaced image's derived files (.map/.idx/.prelude of any layout); images of other keys go once the
     // placement that names this image is the current one (drop_other_images)
     remove_image_files(&p.jc, |n| n.starts_with(&plan.image_name) && n != plan.image_name)?;
-    let img = Image { file: plan.image_name.clone(), size, code_size, chunks: files.len(), blocks: n[0], built_at: now() };
+    let img = Image { file: plan.image_name.clone(), size, code_size, chunks: files.len(), blocks: n[0], built_at: crate::now_s() };
     man.image = Some(img.clone());
     Ok(img)
 }

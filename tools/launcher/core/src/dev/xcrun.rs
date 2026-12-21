@@ -64,7 +64,7 @@ impl Look for Host {
         tools::shim_path(&dir, file)
     }
     fn which(&self, name: &str) -> Option<PathBuf> {
-        command_v(name)
+        crate::fsx::which(name)
     }
     fn version(&self, f: &Path) -> Option<String> {
         if f.extension().is_some_and(|e| e == "json") {
@@ -81,15 +81,6 @@ impl Look for Host {
     }
 }
 
-/// `command -v NAME`: a path that is an executable file, or NAME found on PATH
-pub fn command_v(name: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let ok = |p: &Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-    if name.contains('/') {
-        return ok(Path::new(name)).then(|| PathBuf::from(name));
-    }
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|d| d.join(name)).find(|p| ok(p))
-}
 
 /// xcrun's options as `--NAME`, a find last (`--find TOOL`): Apple's xcrun takes `-find`, `-show-sdk-path`, ... too, and
 /// its find names the tool where the tool goes (React Native's ios-configure-glog.sh runs `xcrun -find -sdk iphoneos

@@ -492,7 +492,7 @@ fn host_network() -> Dictionary {
         }
     }
     // configd's InterfaceNamer times (CFAbsoluteTime): SCNetworkInterfaceCopyAll() waits for *QUIET* forever (Multipeer hung)
-    let now = Value::from(format!("{:.6}", crate::services::now() - 978307200.0));
+    let now = Value::from(format!("{:.6}", crate::now() - 978307200.0));
     let namer: Dictionary = ["*START*", "*STACK*", "*QUIET*", "*QUIET&NAMED*"].into_iter().chain(ifname.as_deref()).map(|k| (k.to_string(), now.clone())).collect();
     keys.insert("Plugin:InterfaceNamer".into(), namer.into());
     keys

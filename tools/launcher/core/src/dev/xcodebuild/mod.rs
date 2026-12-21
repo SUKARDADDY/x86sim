@@ -39,7 +39,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use xctestrun::Plan;
 
-pub use crate::services::now;
 pub use archive::sdks;
 
 /// A line on stdout, flushed (xcodebuild's lines and the test run's interleave)
@@ -664,12 +663,9 @@ fn newest_xctestrun(a: &Args) -> Option<PathBuf> {
         }
     }
     let pool = if mine.is_empty() { runs } else { mine };
-    pool.into_iter().max_by(|p, q| mtime(p).total_cmp(&mtime(q)))
+    pool.into_iter().max_by_key(|p| crate::fsx::mtime(p))
 }
 
-fn mtime(p: &Path) -> f64 {
-    p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64())
-}
 
 /// Xcode's .xctestrun files in place of Swift Build's: one per test plan of the scheme (-testPlan: that one only), as
 /// Xcode's build-for-testing writes them, and the derived data's info.plist (WorkspacePath). Returns the run's.

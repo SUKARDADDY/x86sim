@@ -115,10 +115,6 @@ pub fn version() -> String {
     std::env::var("X86SIM_VERSION").unwrap_or_else(|_| format!("{} (checkout)", env!("X86SIM_GIT_VERSION")))
 }
 
-fn read(p: &str) -> String {
-    std::fs::read_to_string(p).unwrap_or_default()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum DarlingState {
     /// installed, setuid root, the version this AppImage carries
@@ -277,7 +273,7 @@ fn relink_prefix(data: &Path, opt: &Path) -> Result<()> {
 pub fn checks() -> Vec<Check> {
     let mut v = vec![];
     // CPU: the translator's code uses SSE4.1, POPCNT and CMPXCHG16B
-    let cpu = read("/proc/cpuinfo");
+    let cpu = crate::fsx::read("/proc/cpuinfo");
     let flags: Vec<&str> = cpu.lines().find(|l| l.starts_with("flags")).map(|l| l.split_whitespace().collect()).unwrap_or_default();
     let missing: Vec<&str> = ["sse4_1", "popcnt", "cx16"].into_iter().filter(|f| !flags.contains(f)).collect();
     let model = cpu.lines().find(|l| l.starts_with("model name")).and_then(|l| l.split(':').nth(1)).unwrap_or("").trim().to_string();
@@ -290,7 +286,7 @@ pub fn checks() -> Vec<Check> {
         check("Processor", if cores >= 4 { Level::Ok } else { Level::Warn }, format!("{model}, {cores} threads"), if cores >= 4 { "" } else { "4 or more threads recommended." })
     });
     // kernel: overlayfs (Darling's container), PROCMAP_QUERY (6.11+, or a backport: faster darlingserver)
-    let rel = read("/proc/sys/kernel/osrelease").trim().to_string();
+    let rel = crate::fsx::read("/proc/sys/kernel/osrelease").trim().to_string();
     let mut it = rel.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u32>().ok());
     let (maj, min) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
     let overlay = overlay_available(&rel);
@@ -309,7 +305,7 @@ pub fn checks() -> Vec<Check> {
         check("Linux kernel", Level::Ok, rel, "")
     });
     // memory
-    let kb: f64 = read("/proc/meminfo").lines().find(|l| l.starts_with("MemTotal:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|x| x.parse().ok()).unwrap_or(0.0);
+    let kb: f64 = crate::fsx::read("/proc/meminfo").lines().find(|l| l.starts_with("MemTotal:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|x| x.parse().ok()).unwrap_or(0.0);
     let gb = kb / 1024.0 / 1024.0;
     v.push(match gb {
         g if g >= 15.0 => check("Memory", Level::Ok, format!("{g:.0} GB"), ""),
@@ -497,14 +493,14 @@ fn procmap_query() -> bool {
 /// Modules are looked for where distributions keep them (NixOS: /run/current-system/kernel-modules), then in the
 /// kernel's own config.
 fn overlay_available(rel: &str) -> bool {
-    if read("/proc/filesystems").lines().any(|l| l.trim_end().ends_with("overlay")) {
+    if crate::fsx::read("/proc/filesystems").lines().any(|l| l.trim_end().ends_with("overlay")) {
         return true;
     }
     let roots = ["/lib/modules", "/usr/lib/modules", "/run/current-system/kernel-modules/lib/modules", "/run/booted-system/kernel-modules/lib/modules"];
     if roots.iter().any(|r| Path::new(&format!("{r}/{rel}/kernel/fs/overlayfs")).exists()) {
         return true;
     }
-    roots.iter().any(|r| read(&format!("{r}/{rel}/modules.builtin")).lines().any(|l| l.ends_with("/overlay.ko")))
+    roots.iter().any(|r| crate::fsx::read(&format!("{r}/{rel}/modules.builtin")).lines().any(|l| l.ends_with("/overlay.ko")))
         || Command::new("zcat")
             .arg("/proc/config.gz")
             .stderr(Stdio::null())

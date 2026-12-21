@@ -250,24 +250,15 @@ pub fn url_part(s: &str) -> String {
 /// sdks/swift-*, then PATH
 pub fn llvm_tool(name: &str) -> Option<PathBuf> {
     let mut c = vec![];
-    if let Some(sw) = which("swift") {
+    if let Some(sw) = crate::fsx::which("swift") {
         c.push(crate::devlife::realpath(&sw).with_file_name(name));
     }
     let sdks = crate::aot::repo_root().join("sdks");
     let mut sw: Vec<PathBuf> = std::fs::read_dir(&sdks).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| file_name(p).starts_with("swift-")).collect();
     sw.sort();
     c.extend(sw.into_iter().rev().map(|d| d.join("usr/bin").join(name)));
-    c.extend(which(name));
-    c.into_iter().find(|p| is_exe(p))
-}
-
-pub fn which(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| is_exe(p)))
-}
-
-fn is_exe(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    c.extend(crate::fsx::which(name));
+    c.into_iter().find(|p| crate::fsx::is_exe(p))
 }
 
 /// {linkage name: Xcode's name for it} (swift-demangle --simplified); names it leaves alone stay as they are
@@ -327,7 +318,6 @@ pub fn py_str(v: &serde_json::Value) -> String {
     }
 }
 
-pub use crate::services::now;
 
 /// A name made safe for a file: each run of characters outside [A-Za-z0-9._-] one "_"
 pub fn safe_name(s: &str) -> String {

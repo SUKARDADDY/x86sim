@@ -103,29 +103,6 @@ fn resolve(base: &Path, p: &str) -> Result<PathBuf> {
     Ok(cur)
 }
 
-/// A copy of `src` (a file or a folder) at `dst`. A symbolic link is copied as what it points at (a link would lead
-/// Files out of the device).
-fn copy_tree(src: &Path, dst: &Path) -> Result<u64> {
-    let m = std::fs::symlink_metadata(src).with_context(|| src.display().to_string())?;
-    if m.file_type().is_symlink() {
-        let to = std::fs::canonicalize(src).with_context(|| src.display().to_string())?;
-        return copy_tree(&to, dst);
-    }
-    if m.is_dir() {
-        std::fs::create_dir_all(dst)?;
-        let mut n = 0;
-        for e in std::fs::read_dir(src)?.flatten() {
-            n += copy_tree(&e.path(), &dst.join(e.file_name()))?;
-        }
-        Ok(n)
-    } else if m.is_file() {
-        std::fs::copy(src, dst).with_context(|| format!("copying {} to {}", src.display(), dst.display()))?;
-        Ok(1)
-    } else {
-        bail!("{}: not a file or folder", src.display())
-    }
-}
-
 /// `x86sim documents --json`, MCP sim_documents: list gives `host_dir` and `entries`, add `added`, remove `removed`
 #[derive(Debug, Serialize, Default, schemars::JsonSchema)]
 pub struct Documents {
@@ -174,7 +151,8 @@ pub fn add(inst: &Instance, src: &[PathBuf], folder: &str) -> Result<Vec<Entry>>
             if old.is_dir() { std::fs::remove_dir_all(&old)? } else { std::fs::remove_file(&old)? }
         }
         let dst = dir.join(name);
-        copy_tree(s, &dst)?;
+        // a symbolic link is copied as what it points at (a link would lead Files out of the device)
+        crate::fsx::copy_tree(s, &dst, crate::fsx::How { follow: true, ..Default::default() })?;
         out.push(entry(&base, &dst));
     }
     Ok(out)
@@ -235,7 +213,7 @@ mod tests {
         let base = d.join("store");
         std::fs::create_dir_all(&base).unwrap();
         let dst = base.join("Caf\u{e9} M\u{fc}ller");
-        assert_eq!(copy_tree(&src, &dst).unwrap(), 1);
+        assert_eq!(crate::fsx::copy_tree(&src, &dst, Default::default()).unwrap(), 1);
         let file = base.join("Caf\u{e9} M\u{fc}ller/re\u{301}sume\u{301}.txt");
         assert!(file.is_file());
         // found by the other form of each name

@@ -269,19 +269,6 @@ pub const PLATFORM_PARTS: [&str; 8] = [
     "Library/Xcode/Agents/xctest",
 ];
 
-fn mtime(p: &Path) -> Option<f64> {
-    p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs_f64())
-}
-
-/// cp -a (symlinks kept), for a file or a directory tree
-fn copy_tree(s: &Path, d: &Path) -> Result<()> {
-    if let Some(p) = d.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    let st = Command::new("cp").args(["-a", "--reflink=auto"]).arg(s).arg(d).status()?;
-    anyhow::ensure!(st.success(), "cp {} {} failed", s.display(), d.display());
-    Ok(())
-}
 
 /// An arm64-only copy of what a test process loads from the platform, in the scratch dir: a universal binary is
 /// started as x86_64 by Darling's posix_spawn (dyld_sim refuses it), so the xctest agent and every library are thinned.
@@ -299,8 +286,8 @@ pub fn thin_platform(src: &Path, p: &Platform) -> Result<PathBuf> {
     let stamp = format!(
         "{} {} {}\n",
         src.display(),
-        mtime(&src.join("Developer/Library/Frameworks/XCTest.framework")).map_or("-".into(), super::py_float),
-        mtime(&agent).filter(|_| agent.is_file()).map_or("-".into(), super::py_float)
+        crate::fsx::mtime_secs(&src.join("Developer/Library/Frameworks/XCTest.framework")).map_or("-".into(), super::py_float),
+        crate::fsx::mtime_secs(&agent).filter(|_| agent.is_file()).map_or("-".into(), super::py_float)
     );
     std::fs::create_dir_all(&dst_root)?;
     let lock = std::fs::File::create(dst_root.join(format!(".{}.lock", p.name)))?;
@@ -311,11 +298,11 @@ pub fn thin_platform(src: &Path, p: &Platform) -> Result<PathBuf> {
     }
     let tmp = PathBuf::from(format!("{}.tmp.{}", dst.display(), std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    let lipo = crate::dev::shims::llvm_lipo().or_else(|| super::which("lipo"));
+    let lipo = crate::dev::shims::llvm_lipo().or_else(|| crate::fsx::which("lipo"));
     for part in PLATFORM_PARTS {
         let s = if part == "Library/Xcode/Agents/xctest" { agent.clone() } else { src.join("Developer").join(part) };
         if s.exists() {
-            copy_tree(&s, &tmp.join("Developer").join(part))?;
+            crate::fsx::copy_tree(&s, &tmp.join("Developer").join(part), Default::default())?;
         }
     }
     let mut files = vec![];
@@ -440,7 +427,7 @@ pub fn fetch_platform(args: &[String]) -> Result<i32> {
         let (s, d) = (src.join("Developer").join(part), sdk_plat.join("Developer").join(part));
         if s.exists() {
             let _ = std::fs::remove_dir_all(&d);
-            copy_tree(&s, &d)?;
+            crate::fsx::copy_tree(&s, &d, Default::default())?;
         }
     }
     println!("{}", sdk_plat.display());
@@ -711,7 +698,7 @@ fn spm_split(bindir: &Path, bundle: &Path, tests: &[(String, String)]) -> Option
 
 fn copy_resources(bundle: &Path, flat: &Path) -> Result<()> {
     for e in std::fs::read_dir(bundle.join("Contents/Resources")).into_iter().flatten().flatten() {
-        copy_tree(&e.path(), &flat.join(e.file_name()))?;
+        crate::fsx::copy_tree(&e.path(), &flat.join(e.file_name()), Default::default())?;
     }
     Ok(())
 }

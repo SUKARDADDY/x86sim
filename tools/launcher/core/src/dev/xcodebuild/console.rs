@@ -177,7 +177,7 @@ pub fn default_result_bundle(a: &super::args::Args, derived: &Path, xctestrun: O
     let scheme = a.scheme().map(String::from).or_else(|| xctestrun.and_then(xctestrun_scheme)).filter(|s| !s.is_empty()).unwrap_or("Tests".into());
     let dir = std::path::absolute(derived)?.join("Logs/Test");
     std::fs::create_dir_all(&dir)?;
-    Ok(dir.join(format!("Test-{scheme}-{}.xcresult", crate::xctest::strftime(super::now(), "%Y.%m.%d_%H-%M-%S-%z", false))).display().to_string())
+    Ok(dir.join(format!("Test-{scheme}-{}.xcresult", crate::xctest::strftime(crate::now(), "%Y.%m.%d_%H-%M-%S-%z", false))).display().to_string())
 }
 
 /// A sweetpad diagnostic's location ("path:line[:column]" or an object) as the build log's {path, line, column};

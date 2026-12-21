@@ -287,7 +287,7 @@ fn spawn(srv: &Arc<Server>, g: &Grant, base: String) -> Result<Arc<Session>, Str
         grant: g.clone(),
         scope: Scope::of(g),
         who: who(srv, g),
-        started: super::now_s(),
+        started: crate::now_s(),
         files: Mutex::new(HashMap::new()),
         pid: child.id(),
         child: Mutex::new(child),

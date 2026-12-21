@@ -10,16 +10,13 @@ pub mod simaudio;
 pub mod simcam;
 
 use std::process::{Child, ExitStatus};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// seconds since the epoch
-pub fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 /// the local time now as HH:MM:SS, for log lines
 pub fn hms() -> String {
-    crate::capture::local_time(now())[11..].to_string()
+    crate::capture::local_time(crate::now())[11..].to_string()
 }
 
 fn realpath(p: &str) -> String {

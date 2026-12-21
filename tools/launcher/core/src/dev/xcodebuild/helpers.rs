@@ -520,7 +520,7 @@ pub fn swbuild_events_main(argv: Vec<OsString>) -> Result<i32> {
         let s = line.trim_ascii();
         if expect && s.starts_with(b"{") {
             if let Ok(serde_json::Value::Object(mut ev)) = serde_json::from_slice(s) {
-                ev.insert("_t".into(), crate::services::now().into());
+                ev.insert("_t".into(), crate::now().into());
                 writeln!(log, "{}", serde_json::Value::Object(ev))?;
             }
         }
@@ -690,7 +690,7 @@ fn real_tool(name: &str, here: &Path) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .filter(|d| !d.as_os_str().is_empty() && std::fs::canonicalize(d).ok() != here)
         .map(|d| d.join(name))
-        .find(|p| crate::dev::xcrun::command_v(&p.to_string_lossy()).is_some() && std::fs::canonicalize(p).ok() != me)
+        .find(|p| crate::fsx::which(&p.to_string_lossy()).is_some() && std::fs::canonicalize(p).ok() != me)
 }
 
 /// LC_ATOM_INFO, which llvm-strip cannot read (prebuilt frameworks from recent Xcode carry it)
@@ -778,7 +778,7 @@ pub fn strip_lines(argv: Vec<OsString>) -> Result<i32> {
 }
 
 fn log_line(tool: &str, msg: &str) {
-    let now = crate::services::now();
+    let now = crate::now();
     // SAFETY: plain syscall
     let tid = unsafe { libc::syscall(libc::SYS_gettid) };
     eprintln!("{} {tool}[{}:{tid}] {msg}", crate::xctest::local_ms(now), std::process::id());
@@ -1138,7 +1138,7 @@ pub fn xcode_select_main(argv: Vec<OsString>) -> Result<i32> {
     let args = strings(argv);
     match args.first().map(String::as_str).unwrap_or("") {
         "-p" | "--print-path" | "-print-path" => {
-            if let Some(d) = env("DEVELOPER_DIR").filter(|d| crate::dev::xcrun::command_v(&format!("{d}/usr/bin/xcodebuild")).is_some()) {
+            if let Some(d) = env("DEVELOPER_DIR").filter(|d| crate::fsx::which(&format!("{d}/usr/bin/xcodebuild")).is_some()) {
                 println!("{d}");
                 return Ok(0);
             }
@@ -1179,7 +1179,7 @@ pub fn fastlane_main(argv: Vec<OsString>) -> Result<i32> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     // (the real one: not a wrapper of this tool, in x86Sim's bin dir or a test's own)
     let wrapper = |p: &Path| std::fs::read_to_string(p).is_ok_and(|s| s.starts_with("#!/bin/sh\nexec ") && s.trim_end().ends_with(" tool fastlane \"$@\""));
-    let fl = std::env::split_paths(&path).map(|d| d.join("fastlane")).find(|p| crate::dev::xcrun::command_v(&p.to_string_lossy()).is_some() && !wrapper(p));
+    let fl = std::env::split_paths(&path).map(|d| d.join("fastlane")).find(|p| crate::fsx::which(&p.to_string_lossy()).is_some() && !wrapper(p));
     let Some(fl) = fl else {
         eprintln!("fastlane: not installed (gem install fastlane)");
         return Ok(127);

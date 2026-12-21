@@ -223,7 +223,7 @@ pub fn command(prog: impl AsRef<std::ffi::OsStr>) -> Command {
 /// A program on env()'s PATH
 pub fn which(cmd: &str) -> Option<PathBuf> {
     let path = env().into_iter().find(|(k, _)| k == "PATH").map(|(_, v)| v).unwrap_or_default();
-    std::env::split_paths(&path).map(|d| d.join(cmd)).find(|p| p.is_file())
+    crate::fsx::which_in(path.as_ref(), cmd)
 }
 
 /// A program's stdout when it succeeds (env())

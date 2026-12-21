@@ -24,9 +24,6 @@ fn workspace(d: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((ios, ws))
 }
 
-fn mtime(p: &Path) -> Option<std::time::SystemTime> {
-    p.metadata().and_then(|m| m.modified()).ok()
-}
 
 /// node_modules, ios/ (expo prebuild), pods: what the build needs, done when missing or out of date
 fn prepare(d: &Path, kind: Kind, say: Say) -> Result<Js> {
@@ -40,7 +37,7 @@ fn prepare(d: &Path, kind: Kind, say: Say) -> Result<Js> {
     anyhow::ensure!(ios.join("Podfile").exists(), "{}: no ios/Podfile (a React Native app has one; Expo makes one with expo prebuild)", d.display());
     let podlock = std::fs::read(ios.join("Podfile.lock")).ok();
     let manifest = std::fs::read(ios.join("Pods/Manifest.lock")).ok();
-    if podlock.is_none() || podlock != manifest || mtime(&ios.join("Podfile")) > mtime(&ios.join("Pods/Manifest.lock")) || workspace(d).is_none() {
+    if podlock.is_none() || podlock != manifest || crate::fsx::mtime(&ios.join("Podfile")) > crate::fsx::mtime(&ios.join("Pods/Manifest.lock")) || workspace(d).is_none() {
         let mut c = js.cmd(crate::dev::setup::pods::pod().context("CocoaPods is not installed: x86sim dev setup cocoapods")?);
         c.arg("install").current_dir(&ios);
         // React Native 0.82 dropped the old architecture: use_react_native! sets RCT_NEW_ARCH_ENABLED=1, but pods

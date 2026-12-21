@@ -353,9 +353,6 @@ pub fn dir(dev: &Path) -> PathBuf {
     dev.join("data/x86sim-motion")
 }
 
-fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 /// The state file, replaced in one rename (an app reading it sees the old one or the new one); play files no longer
 /// named go
@@ -385,7 +382,7 @@ fn write_state(dev: &Path, state: Option<&Value>) -> Result<()> {
 
 /// From now on apps read this sample, held
 pub fn set(dev: &Path, s: &Sample) -> Result<()> {
-    write_state(dev, Some(&json!({"mode": "set", "since": now(), "sample": s.json()})))
+    write_state(dev, Some(&json!({"mode": "set", "since": crate::now(), "sample": s.json()})))
 }
 
 /// Plays a recording from now: each app reads the sample at its time (rate: speed; looped: from the start again)
@@ -409,7 +406,7 @@ pub fn play(dev: &Path, rec: &[(f64, Sample)], rate: f64, looped: bool) -> Resul
     }
     std::fs::write(d.join(&name), b)?;
     let duration = rec.last().map_or(0.0, |r| r.0);
-    let state = json!({"mode": "play", "file": name, "start": now(), "rate": rate, "loop": looped, "samples": rec.len(), "duration": duration});
+    let state = json!({"mode": "play", "file": name, "start": crate::now(), "rate": rate, "loop": looped, "samples": rec.len(), "duration": duration});
     write_state(dev, Some(&state))?;
     Ok(state)
 }
@@ -428,7 +425,7 @@ pub fn status(dev: &Path) -> Result<String> {
         Some("set") => format!("set: {}", Sample::from_json(&v["sample"]).map_or("?".into(), |s| s.describe())),
         Some("play") => {
             let (dur, rate) = (v["duration"].as_f64().unwrap_or(0.0), v["rate"].as_f64().unwrap_or(1.0));
-            let at = (now() - v["start"].as_f64().unwrap_or(0.0)) * rate;
+            let at = (crate::now() - v["start"].as_f64().unwrap_or(0.0)) * rate;
             let pos = if v["loop"].as_bool() == Some(true) && dur > 0.0 {
                 format!("looping, at {:.1} s", at % dur)
             } else if at >= dur {

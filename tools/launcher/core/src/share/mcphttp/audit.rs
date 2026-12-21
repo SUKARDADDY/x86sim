@@ -35,7 +35,7 @@ fn write(v: Value) {
 }
 
 fn base(s: &Session) -> Value {
-    json!({"t": super::super::now_s(), "session": &s.id[..6], "who": s.who, "scope": s.scope.describe()})
+    json!({"t": crate::now_s(), "session": &s.id[..6], "who": s.who, "scope": s.scope.describe()})
 }
 
 pub(super) fn event(s: &Session, what: &str) {

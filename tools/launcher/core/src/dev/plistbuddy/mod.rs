@@ -420,7 +420,7 @@ impl Buddy<'_> {
             "bool" => V::Bool(false),
             "real" => V::Real(0.0),
             "integer" => V::Int(0),
-            "date" => V::Date(now()),
+            "date" => V::Date(crate::now()),
             "data" => V::Data(vec![]),
             _ => V::Dict(vec![]),
         };
@@ -616,9 +616,6 @@ fn strerror(e: &std::io::Error) -> String {
     }
 }
 
-fn now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 /// sscanf's "%lld": None when there are no digits (blank text is 0); out of range saturates as strtoll does
 fn scan_integer(s: &str) -> Option<i64> {
@@ -695,7 +692,7 @@ fn tm_of(t: f64, utc: bool) -> libc::tm {
 
 /// Print's date: the local time as ctime has it, named by the zone's name for now (Apple's: "MST" in July too)
 fn local_date(t: f64) -> String {
-    let zone = tm_of(now(), false).tm_zone;
+    let zone = tm_of(crate::now(), false).tm_zone;
     let zone = if zone.is_null() { String::new() } else { unsafe { CStr::from_ptr(zone) }.to_string_lossy().into_owned() };
     let tm = tm_of(t, false);
     let mut buf = [0u8; 128];

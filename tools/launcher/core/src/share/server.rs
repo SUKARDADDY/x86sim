@@ -17,7 +17,8 @@ use super::audio;
 use super::tunnel::{self, Kind, Tunnel};
 use super::video::{self, Codec, Out, Screen, StreamKey};
 use super::ws;
-use super::{now_s, random_token, Options, Role, State, TokenRec};
+use super::{random_token, Options, Role, State, TokenRec};
+use crate::now_s;
 use crate::hid::{self, Hid};
 use crate::instance::{self, Instance};
 use serde_json::{json, Value};
@@ -761,7 +762,7 @@ impl Server {
         let sts = self.devices.statuses();
         let fetches = crate::host::fetches();
         let holds = crate::queue::with(|q| q.holds.clone()).unwrap_or_default();
-        let now = crate::limits::now();
+        let now = crate::now();
         let v: Vec<Value> = insts
             .iter()
             .map(|i| {
@@ -1186,7 +1187,7 @@ fn handle(srv: &Arc<Server>, mut s: TcpStream, peer: SocketAddr) {
                 _ => crate::queue::keep(&inst.dir, *act == "keep"),
             };
             srv.forget_phones();
-            result(&mut s, r.map(|h| json!({"holder": h.who.holder, "state": h.state(crate::limits::now())})), 400)
+            result(&mut s, r.map(|h| json!({"holder": h.who.holder, "state": h.state(crate::now())})), 400)
         }
         ("POST", ["api", "queue", ticket, act @ ("front" | "cancel")]) if owner => result(&mut s, crate::queue::steer(ticket, *act == "front").map(|_| json!({"ok": true})), 400),
         ("POST", ["api", "phones", id, act]) if control && srv.visible(&g, id) => {

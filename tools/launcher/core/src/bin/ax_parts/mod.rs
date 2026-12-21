@@ -369,7 +369,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
                 }
                 (None, None) => ax::screenshot(&inst, div)?,
             };
-            let out = args.first().cloned().unwrap_or_else(|| format!("x86sim-{}.png", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)));
+            let out = args.first().cloned().unwrap_or_else(|| format!("x86sim-{}.png", x86sim_core::now_s()));
             std::fs::write(&out, png)?;
             println!("{out} ({w}x{h})");
             print!("{listing}");

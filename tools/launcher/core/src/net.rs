@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// Bodies kept per request unless net_capture says otherwise (bytes)
 pub const DEFAULT_BODY_LIMIT: u64 = 256 * 1024;
@@ -38,9 +38,6 @@ fn valid_bundle(b: &str) -> Result<()> {
     Ok(())
 }
 
-fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 /// Writes a file whole (a temporary file renamed over it: the app never reads half of it)
 pub(crate) fn write_atomic(p: &Path, data: &[u8]) -> Result<()> {
@@ -112,10 +109,10 @@ pub fn set_capture(inst: &Instance, app: &str, on: bool, body_limit: Option<u64>
             bail!("{app} is one of Apple's apps: capture records third-party apps only (Safari's and WKWebView pages: web_network)");
         }
         let limit = body_limit.unwrap_or(DEFAULT_BODY_LIMIT);
-        write_atomic(&f, json!({"body_limit": limit, "since": now()}).to_string().as_bytes())?;
+        write_atomic(&f, json!({"body_limit": limit, "since": crate::now()}).to_string().as_bytes())?;
         std::fs::create_dir_all(log_dir(inst))?;
         if relaunch {
-            let t0 = now();
+            let t0 = crate::now();
             let _ = crate::apps::terminate(inst, app);
             crate::apps::launch(inst, app, &[]).with_context(|| format!("relaunch {app}"))?;
             // the hook says hello when it starts
@@ -417,7 +414,7 @@ impl Query {
             _ => (since, 1.0),
         };
         let secs: f64 = num.parse().map_err(|_| anyhow::anyhow!("since: seconds (30, 5m) or a request id"))?;
-        self.since_ts = Some(now() - secs * mul);
+        self.since_ts = Some(crate::now() - secs * mul);
         Ok(())
     }
 

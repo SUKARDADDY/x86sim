@@ -10,6 +10,21 @@ pub fn hex(b: &[u8]) -> String {
     })
 }
 
+/// A time in seconds since the Unix epoch (0 before it)
+pub fn secs(t: std::time::SystemTime) -> f64 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Seconds since the Unix epoch
+pub fn now() -> f64 {
+    secs(std::time::SystemTime::now())
+}
+
+/// [`now`] in whole seconds
+pub fn now_s() -> u64 {
+    now() as u64
+}
+
 /// rename(2) with renameat2's flags (RENAME_NOREPLACE, RENAME_EXCHANGE)
 pub(crate) fn rename2(from: &std::path::Path, to: &std::path::Path, flags: libc::c_uint) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
@@ -38,6 +53,7 @@ pub mod axreset;
 pub mod axinspect;
 pub mod boot;
 pub mod bootwatch;
+pub mod fsx;
 /// The virtual camera (host/simcam): its source (an image, a video, a webcam) and what streams to the phone
 pub mod camera;
 // ---- captures: a device's screen, last seconds, snapshot and logs in one folder (x86sim capture, sim_capture) ----

@@ -8,7 +8,7 @@
 //! CFBundleVersion. ASC_ENTITLEMENTS_PATH requests capabilities; unset, the CODE_SIGN_ENTITLEMENTS of the configuration
 //! the build recorded does (each flavor signs with its own).
 use super::settings::Settings;
-use crate::dev::ship::{archive, asc, copy_tree, dict, make_writable, sign, stamp, validate, zip_tree};
+use crate::dev::ship::{archive, asc, dict, make_writable, sign, stamp, validate, zip_tree};
 use crate::exit::Exit;
 use anyhow::{ensure, Result};
 use std::path::Path;
@@ -44,7 +44,7 @@ pub fn ship(app: &Path, upload: bool) -> Result<i32> {
     }
     let stage = crate::dev::tempdir(&crate::dev::work_dir(), "x86sim-flutter-ship")?;
     std::fs::create_dir(stage.0.join("Payload"))?;
-    copy_tree(&built, &stage.0.join("Payload/Runner.app"))?;
+    crate::fsx::copy_tree(&built, &stage.0.join("Payload/Runner.app"), Default::default())?;
     // SwiftPM's outputs are read-only; every step below writes into the bundle
     make_writable(&stage.0.join("Payload"))?;
     let bundle = stage.0.join("Payload/Runner.app");

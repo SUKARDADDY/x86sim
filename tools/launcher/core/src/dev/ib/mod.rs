@@ -420,37 +420,22 @@ pub fn link_storyboards(out: &str, sources: &[String]) -> std::io::Result<()> {
         let dest_dir = if parent.ends_with(".lproj") { Path::new(out).join(parent) } else { PathBuf::from(out) };
         let base = if src.ends_with('/') { "" } else { src.rsplit('/').next().unwrap_or("") };
         std::fs::create_dir_all(&dest_dir)?;
-        copy_tree(Path::new(src), &dest_dir.join(base))?;
+        copy(Path::new(src), &dest_dir.join(base), &[STRINGS_FILES])?;
         let list = Path::new(src).join(STRINGS_FILES);
         if let Ok(plist::Value::Dictionary(d)) = plist::Value::from_file(&list) {
             for (region, path) in d.iter().filter_map(|(r, p)| Some((r, Path::new(p.as_string()?)))) {
                 let to = Path::new(out).join(format!("{region}.lproj"));
                 std::fs::create_dir_all(&to)?;
-                copy_file(path, &to.join(path.file_name().unwrap_or_default()))?;
+                copy(path, &to.join(path.file_name().unwrap_or_default()), &[])?;
             }
         }
     }
     Ok(())
 }
 
-fn copy_tree(src: &Path, dest: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dest)?;
-    for e in std::fs::read_dir(src)? {
-        let e = e?;
-        let to = dest.join(e.file_name());
-        if std::fs::metadata(e.path())?.is_dir() {
-            copy_tree(&e.path(), &to)?;
-        } else if e.file_name() != STRINGS_FILES {
-            copy_file(&e.path(), &to)?;
-        }
-    }
-    Ok(())
-}
-
-fn copy_file(src: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::copy(src, to)?;
-    let mtime = std::fs::metadata(src)?.modified()?;
-    std::fs::File::options().write(true).open(to)?.set_modified(mtime)
+/// Links followed (ibtool reads through them), modes and times kept
+fn copy(src: &Path, dest: &Path, skip: &[&str]) -> std::io::Result<()> {
+    crate::fsx::copy_tree(src, dest, crate::fsx::How { follow: true, skip, ..Default::default() }).map(drop).map_err(std::io::Error::other)
 }
 
 /// SwiftPM compiles a target's IB files into its resource bundle, whose module is `<package>_<target>`; the classes

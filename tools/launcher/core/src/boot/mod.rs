@@ -571,13 +571,13 @@ pub fn start(extra: &[String]) -> Result<i32> {
     let cfg = Cfg::load(&pre)?;
     let d = dirs(&root, &dev, &cfg);
     let st_dir = d.st.clone();
-    let started_at = crate::services::now() - 1.0;
+    let started_at = crate::now() - 1.0;
     debug!(runtime = %runtime.display(), state = %d.st.display(), prefix = %d.prefix.display(), "booting {}", dev.display());
     let r = Boot { cfg, d, runtime, platform, build, hostdir, secs: env("SECS").parse().unwrap_or(90), keep: env("A64_KEEP") == "1" }.run(extra);
     if let Err(ref e) = r {
         if failure(&st_dir, started_at).is_none() {
             let _ = std::fs::create_dir_all(&st_dir);
-            let _ = std::fs::write(failure_file(&st_dir), format!("{:.0}\n{e:#}\n", crate::services::now()));
+            let _ = std::fs::write(failure_file(&st_dir), format!("{:.0}\n{e:#}\n", crate::now()));
         }
     }
     r
@@ -729,7 +729,7 @@ impl Boot {
             watches.push(self.prefetch_record(&st, &dev, &jc));
         }
         // a boot that stalls before home (no frame in 3 min with no new process for 1 min, or no CPU for 30 s): diagnostics + one restart
-        if let Some(why) = crate::bootwatch::last_restart(&dev).filter(|(t, _)| crate::services::now() - t < 120.0).map(|(_, w)| w) {
+        if let Some(why) = crate::bootwatch::last_restart(&dev).filter(|(t, _)| crate::now() - t < 120.0).map(|(_, w)| w) {
             info!(component = "bootwatch", "this boot restarts one that stalled: {why}");
         }
         if self.cfg.or("A64_BOOTWATCH", "1") == "1" {
@@ -787,7 +787,7 @@ impl Boot {
             }
             // (the launcher's log has only the phone's startup lines; what the phone did last is in its launchd.log)
             let why = phone.map_or_else(|| "its launchd_sim ended".to_string(), |p| format!("its launchd_sim (pid {}) ended", p.pid));
-            let _ = std::fs::write(ended_file(&st), format!("{:.0}\n{why}\n", crate::services::now()));
+            let _ = std::fs::write(ended_file(&st), format!("{:.0}\n{why}\n", crate::now()));
             warn!("{}: {why}; stopping its container", dev.display());
             container::stop(&darling, &dev, &st, &prefix);
             mtlvk::stop_all(&st, Some(&prefix));
@@ -802,7 +802,7 @@ impl Boot {
     fn launch_failed(&self, dev: &Path, st: &Path, prefix: &Path, darling: &Path, why: &str) -> anyhow::Error {
         let said = launcher_said(st);
         let why = if said.is_empty() { why.to_string() } else { format!("{why}: {said}") };
-        let _ = std::fs::write(failure_file(st), format!("{:.0}\n{why}\n", crate::services::now()));
+        let _ = std::fs::write(failure_file(st), format!("{:.0}\n{why}\n", crate::now()));
         warn!("{}: {why}; stopping its container", dev.display());
         container::stop(darling, dev, st, prefix);
         mtlvk::stop_all(st, Some(prefix));
