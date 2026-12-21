@@ -59,7 +59,7 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
                 let ms = s.started.elapsed().as_millis() as u64;
                 let (path, summary, p) = profile::report(&raw, Some(&rt), fmt, out.as_deref(), top)?;
                 let n: usize = p.threads.iter().map(|t| t.samples.len()).sum();
-                let v = json!({"file": path, "raw": raw, "samples": n, "duration_ms": ms, "complete": p.complete});
+                let v = json!({"file": path, "raw": raw, "samples": n, "duration_ms": ms, "complete": p.complete, "warning": p.warning});
                 Ok((format!("{summary}\nprofile: {}\n", path.display()), Some(v)))
             }
             _ => anyhow::bail!("unknown tool {name}"),
