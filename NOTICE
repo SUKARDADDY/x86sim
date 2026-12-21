@@ -5,7 +5,7 @@ x86Sim's own code (everything in this repository outside external/ and third_par
 otherwise) is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License
 as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 See LICENSE. Exceptions: linux/mtlvk is GPL-2.0-or-later OR LGPL-3.0-or-later, as metal2vulkan, which it links;
-linux/dsc-builder's dyld-*-linux.patch files contain and change Apple's dyld sources (APSL-2.0), and its hostdylib.cpp
+linux/dsc-builder's dyld-*.patch files contain and change Apple's dyld sources (APSL-2.0), and its hostdylib.cpp
 holds export lists from Apple's dyld-1378 (APSL-2.0) beside x86Sim's GPL-3.0-or-later code (its header says which).
 
 x86Sim includes or bundles the following components under their own licenses. Release AppImages carry each license

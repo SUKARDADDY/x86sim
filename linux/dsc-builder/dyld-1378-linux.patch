@@ -23,129 +23,8 @@ index c7bfd50..e87da91 100644
  {
      return (1ULL << 30) * v;
  }
-diff --git a/cache_builder/NewSharedCacheBuilder.cpp b/cache_builder/NewSharedCacheBuilder.cpp
-index 6ddc1c4..f334909 100644
---- a/cache_builder/NewSharedCacheBuilder.cpp
-+++ b/cache_builder/NewSharedCacheBuilder.cpp
-@@ -946,7 +946,7 @@ void SharedCacheBuilder::verifySelfContained()
-                 // Break weak edges, but only if we haven't seen the dylib.
-                 if ( isWeak && (allDylibs.count(loadPath) == 0) )
-                     return;
--                if ( isWeak && allowedMissingWeakDylibs.count(loadPath) )
-+                static const std::unordered_set<std::string_view> allowedMissingWeakDylibs; if ( isWeak && allowedMissingWeakDylibs.count(loadPath) )
-                     return;
- 
-                 if ( badDylibs.count(loadPath) ) {
-diff --git a/cache_builder/Types.h b/cache_builder/Types.h
-index d615d15..07854eb 100644
---- a/cache_builder/Types.h
-+++ b/cache_builder/Types.h
-@@ -39,6 +39,7 @@ struct VMOffset
-     inline VMOffset(uint64_t value) : value(value) { }
- #else
-     explicit inline VMOffset(uint64_t value) : value(value) { }
-+    explicit inline VMOffset(unsigned long long value) : value((uint64_t)value) { }
- #endif
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-@@ -58,6 +59,7 @@ struct VMAddress
-     __attribute__((nodebug))
-     VMAddress() = default;
-     explicit inline VMAddress(uint64_t value) : value(value) { }
-+    explicit inline VMAddress(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     VMAddress(int32_t) = delete;
-@@ -79,6 +81,7 @@ struct CacheVMAddress
-     __attribute__((nodebug))
-     CacheVMAddress() = default;
-     explicit inline CacheVMAddress(uint64_t value) : value(value) { }
-+    explicit inline CacheVMAddress(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     CacheVMAddress(int32_t) = delete;
-@@ -99,6 +102,7 @@ struct CacheVMSize
-     __attribute__((nodebug))
-     CacheVMSize() = default;
-     explicit inline CacheVMSize(uint64_t value) : value(value) { }
-+    explicit inline CacheVMSize(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     CacheVMSize(int32_t) = delete;
-@@ -117,6 +121,7 @@ struct VMOffsetOrCacheVMSize
-     __attribute__((nodebug))
-     VMOffsetOrCacheVMSize() = default;
-     explicit inline VMOffsetOrCacheVMSize(uint64_t value) : value(value) { }
-+    explicit inline VMOffsetOrCacheVMSize(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     VMOffsetOrCacheVMSize(int32_t) = delete;
-@@ -145,6 +150,7 @@ struct CacheFileSize
-     __attribute__((nodebug))
-     CacheFileSize() = default;
-     explicit inline CacheFileSize(uint64_t value) : value(value) { }
-+    explicit inline CacheFileSize(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     CacheFileSize(int32_t) = delete;
-@@ -163,6 +169,7 @@ struct CacheFileOffset
-     __attribute__((nodebug))
-     CacheFileOffset() = default;
-     explicit inline CacheFileOffset(uint64_t value) : value(value) { }
-+    explicit inline CacheFileOffset(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     CacheFileOffset(int32_t) = delete;
-@@ -182,6 +189,7 @@ struct InputDylibVMAddress
-     __attribute__((nodebug))
-     InputDylibVMAddress() = default;
-     explicit inline InputDylibVMAddress(uint64_t value) : value(value) { }
-+    explicit inline InputDylibVMAddress(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     InputDylibVMAddress(int32_t) = delete;
-@@ -200,6 +208,7 @@ struct InputDylibVMSize
-     __attribute__((nodebug))
-     InputDylibVMSize() = default;
-     explicit inline InputDylibVMSize(uint64_t value) : value(value) { }
-+    explicit inline InputDylibVMSize(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     InputDylibVMSize(int32_t) = delete;
-@@ -218,6 +227,7 @@ struct InputDylibVMOffset
-     __attribute__((nodebug))
-     InputDylibVMOffset() = default;
-     explicit inline InputDylibVMOffset(uint64_t value) : value(value) { }
-+    explicit inline InputDylibVMOffset(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     InputDylibVMOffset(int32_t) = delete;
-@@ -237,6 +247,7 @@ struct InputDylibVMOffsetOrVMSize
-     __attribute__((nodebug))
-     InputDylibVMOffsetOrVMSize() = default;
-     explicit inline InputDylibVMOffsetOrVMSize(uint64_t value) : value(value) { }
-+    explicit inline InputDylibVMOffsetOrVMSize(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     InputDylibVMOffsetOrVMSize(int32_t) = delete;
-@@ -270,6 +281,7 @@ struct InputDylibFileOffset
-     __attribute__((nodebug))
-     InputDylibFileOffset() = default;
-     explicit inline InputDylibFileOffset(uint64_t value) : value(value) { }
-+    explicit inline InputDylibFileOffset(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     InputDylibFileOffset(int32_t) = delete;
-@@ -288,6 +300,7 @@ struct InputDylibFileSize
-     __attribute__((nodebug))
-     InputDylibFileSize() = default;
-     explicit inline InputDylibFileSize(uint64_t value) : value(value) { }
-+    explicit inline InputDylibFileSize(unsigned long long value) : value((uint64_t)value) { }
- 
-     // Don't allow implicit int32_t cosntruction, as it will promote to uint64_t incorrectly
-     InputDylibFileSize(int32_t) = delete;
 diff --git a/cache_builder/mrm_shared_cache_builder.cpp b/cache_builder/mrm_shared_cache_builder.cpp
-index 19e0488..e1330b9 100644
+index f8b7f1b..e1330b9 100644
 --- a/cache_builder/mrm_shared_cache_builder.cpp
 +++ b/cache_builder/mrm_shared_cache_builder.cpp
 @@ -42,7 +42,9 @@
@@ -186,27 +65,7 @@ index 19e0488..e1330b9 100644
              if ( buildInstance.options->platform.isSimulator() ) {
                  // there are three lib system dylibs where are not part of sim runtime, instead they come from the mac host
                  // when building the dyld cache in B&I we synthesize dummy dylibs for this which are patched
-@@ -2703,7 +2708,10 @@ static void runBuilders(struct MRMSharedCacheBuilder* builder)
-             std::span<const std::string_view> newEvictedDylibs = cacheBuilder->getEvictedDylibs();
-             if ( !newEvictedDylibs.empty() ) {
-                 evictedDylibs.insert(evictedDylibs.end(), newEvictedDylibs.begin(), newEvictedDylibs.end());
--                evictedDylibsSet.insert(newEvictedDylibs.begin(), newEvictedDylibs.end());
-+                // one at a time: libstdc++ 14's range insert forwards the string_view as the key (std::string's
-+                // constructor from it is explicit), libc++ and later libstdc++ convert it
-+                for ( std::string_view dylib : newEvictedDylibs )
-+                    evictedDylibsSet.emplace(dylib);
-                 retryEvictedDylibs = true;
-             }
- 
-@@ -3029,6 +3037,7 @@ static void calculateDylibsToDelete(struct MRMSharedCacheBuilder* builder)
-     }
- }
- 
-+#ifdef __APPLE__
- static bool runSymbolsCacheBuilder(struct MRMSharedCacheBuilder* builder) {
-     __block bool success = false;
-     builder->runSync(^() {
-@@ -3211,6 +3220,13 @@ static bool runSymbolsCacheBuilder(struct MRMSharedCacheBuilder* builder) {
+@@ -3215,6 +3220,13 @@ static bool runSymbolsCacheBuilder(struct MRMSharedCacheBuilder* builder) {
      return success;
  }
  
@@ -221,7 +80,7 @@ index 19e0488..e1330b9 100644
      if ( builder->options->disposition == SymbolsCache )
          return runSymbolsCacheBuilder(builder);
 diff --git a/cache_builder/update_dyld_sim_shared_cache.cpp b/cache_builder/update_dyld_sim_shared_cache.cpp
-index 8d0a2f6..25e7412 100644
+index a879a94..25e7412 100644
 --- a/cache_builder/update_dyld_sim_shared_cache.cpp
 +++ b/cache_builder/update_dyld_sim_shared_cache.cpp
 @@ -211,6 +211,7 @@ static void unloadFile(const MappedFile& mappedFile)
@@ -251,41 +110,8 @@ index 8d0a2f6..25e7412 100644
                  std::string pathTemplate = path + "-XXXXXX";
                  size_t templateLen = strlen(pathTemplate.c_str())+2;
                  char pathTemplateSpace[templateLen];
-@@ -518,6 +522,10 @@ int main(int argc, const char* argv[], const char* envp[])
-         else if (strcmp(arg, "-dylibs_removed_in_mastering") == 0) {
-             dylibsRemoved = true;
-         }
-+        else if (strcmp(arg, "-host_libs_dir") == 0) {
-+            TERMINATE_IF_LAST_ARG("-host_libs_dir missing path argument\n");
-+            setenv("X86SIM_DSC_HOST_LIBS_DIR", argv[++i], 1);
-+        }
-         else if (strcmp(arg, "-dylib_order_file") == 0) {
-             TERMINATE_IF_LAST_ARG("-dylib_order_file missing path argument\n");
-             dylibOrderFile = argv[++i];
-@@ -604,7 +612,7 @@ int main(int argc, const char* argv[], const char* envp[])
-     buildOptions.verboseDiagnostics                 = verbose;
-     buildOptions.isLocallyBuiltCache                = true;
-     buildOptions.optimizeForSize                    = false;
--    buildOptions.filesRemovedFromDisk               = false;
-+    buildOptions.filesRemovedFromDisk               = dylibsRemoved;
-     buildOptions.timePasses                         = timePasses;
-     buildOptions.printStats                         = printStats;
- 
-diff --git a/common/CString.h b/common/CString.h
-index 361f137..debec80 100644
---- a/common/CString.h
-+++ b/common/CString.h
-@@ -99,7 +99,7 @@ struct VIS_HIDDEN CString: public std::string_view
-     // Substring from an offset will still be a valid C string, as the end pointer doesn't change.
-     CString substr(size_type pos) const
-     {
--        return fromSV(this->std::__1::string_view::substr(pos));
-+        return fromSV(this->std::string_view::substr(pos));
-     }
- 
-     std::string_view substr(size_type pos, size_type n) const
 diff --git a/common/DyldSharedCache.cpp b/common/DyldSharedCache.cpp
-index 00968a4..2bc4158 100644
+index a9930f2..2bc4158 100644
 --- a/common/DyldSharedCache.cpp
 +++ b/common/DyldSharedCache.cpp
 @@ -648,7 +648,7 @@ void DyldSharedCache::forEachPatchableUseOfExport(uint32_t imageIndex, uint32_t
@@ -297,131 +123,3 @@ index 00968a4..2bc4158 100644
          return clientHdr->preferredLoadAddress();
      };
      PatchTable patchTable(this->patchTable(), header.patchInfoAddr);
-@@ -2270,8 +2270,8 @@ FileIdTuple::FileIdTuple(const struct stat& sb)
- void FileIdTuple::init(const struct stat& sb)
- {
-     memcpy(&fsobjid, &sb.st_ino, 8);
--    fsid.val[0]             = sb.st_dev;
--    fsid.val[1]             = 0;
-+    fsid.__val[0]             = sb.st_dev;
-+    fsid.__val[1]             = 0;
- }
- 
- FileIdTuple::FileIdTuple(uint64_t fsidScalar, uint64_t fsobjidScalar) {
-@@ -2288,17 +2288,17 @@ uint64_t FileIdTuple::inode() const
- 
- uint64_t FileIdTuple::fsID() const
- {
--    return fsid.val[0];
-+    return fsid.__val[0];
- }
- 
- FileIdTuple::operator bool() const
- {
--    return (fsid.val[0] != 0) && (fsobjid.fid_objno != 0);
-+    return (fsid.__val[0] != 0) && (fsobjid.fid_objno != 0);
- }
- 
- bool FileIdTuple::operator==(const FileIdTuple& other) const
- {
--    return (fsid.val[0] == other.fsid.val[0]) && (fsid.val[1] == other.fsid.val[1])
-+    return (fsid.__val[0] == other.fsid.__val[0]) && (fsid.__val[1] == other.fsid.__val[1])
-         && (fsobjid.fid_objno == other.fsobjid.fid_objno) && (fsobjid.fid_generation == other.fsobjid.fid_generation);
- }
- 
-diff --git a/common/FileManager.cpp b/common/FileManager.cpp
-index c541e04..f69c459 100644
---- a/common/FileManager.cpp
-+++ b/common/FileManager.cpp
-@@ -88,6 +88,9 @@ FileRecord  FileManager::fileRecordForFileID(const FileID& fileID) {
- 
- 
- void FileManager::reloadFSInfos() const {
-+#ifndef __APPLE__
-+    return;
-+#else
-     struct VolAttrBuf {
-         u_int32_t       length;
-         dev_t           dev;
-@@ -144,6 +147,7 @@ void FileManager::reloadFSInfos() const {
-         ephemeralAllocator.free((void*)fsInfos);
-         break;
-     }
-+#endif // reloadFSInfos
- }
- 
- const UUID FileManager::uuidForFileSystem(uint64_t fsid) const {
-@@ -181,7 +185,7 @@ uint64_t FileManager::fsidForUUID(const UUID& uuid) const {
-                 return i.first;
-             }
-         }
--        return 0ULL;
-+        return (uint64_t)0;
-     });
- }
- 
-diff --git a/dyld/DyldRuntimeState.cpp b/dyld/DyldRuntimeState.cpp
-index d74cbc3..2c83e56 100644
---- a/dyld/DyldRuntimeState.cpp
-+++ b/dyld/DyldRuntimeState.cpp
-@@ -741,7 +741,7 @@ void RuntimeState::setMainLoader(const Loader* ldr)
-                     ino_t      inode     = sb.st_ino;
-                     fsobj.fid_objno      = (uint32_t)inode;
-                     fsobj.fid_generation = (uint32_t)(inode >> 32);
--                    fsid.val[0]          = sb.st_dev;
-+                    fsid.__val[0]          = sb.st_dev;
-                     dyld3::kdebug_trace_dyld_image(DBG_DYLD_UUID_MAP_A, image_info.imageFilePath, &(uuid_info.imageUUID), fsobj, fsid,
-                                                    image_info.imageLoadAddress, image_info.imageLoadAddress->cpusubtype);
-                 }
-diff --git a/include/mach-o/dyld_priv.h b/include/mach-o/dyld_priv.h
-index dc5c632..9fc1d57 100644
---- a/include/mach-o/dyld_priv.h
-+++ b/include/mach-o/dyld_priv.h
-@@ -850,7 +850,7 @@ typedef char* (*_dyld_pseudodylib_initialize)(void* pd_ctx, const void* mh);
- typedef char* (*_dyld_pseudodylib_deinitialize)(void* pd_ctx, const void* mh);
- typedef char* (*_dyld_pseudodylib_lookup_symbols)(void* pd_ctx, const void* mh, const char *names[], size_t num_names,
-                                                    void* addrs[], _dyld_pseudodylib_symbol_flags flags[]);
--typedef int (*_dyld_pseudodylib_lookup_address)(void* pd_ctx, const void* mh, const void* addr, struct dl_info* dl);
-+typedef int (*_dyld_pseudodylib_lookup_address)(void* pd_ctx, const void* mh, const void* addr, Dl_info* dl);
- typedef char* (*_dyld_pseudodylib_find_unwind_sections)(void* pd_ctx, const void* mh, const void* addr, bool* found, struct dyld_unwind_sections* info);
- typedef char* (*_dyld_pseudodylib_loadable_at_path)(void* pd_ctx, const void* mh, const char* possible_path);
- typedef char* (*_dyld_pseudodylib_finalize_requested_symbols)(void* pd_ctx, const void* mh, const char *names[], size_t num_names);
-diff --git a/mach_o/LinkerOptimizationHints.cpp b/mach_o/LinkerOptimizationHints.cpp
-index f18535f..73fbeb8 100644
---- a/mach_o/LinkerOptimizationHints.cpp
-+++ b/mach_o/LinkerOptimizationHints.cpp
-@@ -122,7 +122,7 @@ static Error validFPAC(const char* name, std::span<const uint64_t> addrs,
- Error LinkerOptimizationHints::valid(std::span<const MappedSegment> segments, uint64_t loadAddress) const
- {
- 
--    return std::move(lohErr);
-+    return Error::none();
- }
- 
- } // namespace mach_o
-diff --git a/mach_o/Universal.cpp b/mach_o/Universal.cpp
-index 28b77ee..91929ee 100644
---- a/mach_o/Universal.cpp
-+++ b/mach_o/Universal.cpp
-@@ -79,7 +79,7 @@ Error Universal::valid(uint64_t fileSize) const
-     // 32-bit FAT file must fit n+1 slice headers to possbily account for the past-end arm64 slice.
-     // Theoretically a 32-bit FAT file that fits only n slice headers could be valid too, but that'd be a file with empty slices, so we can ignore that.
-     const uint32_t archHeadersSize = (isFat64 ? (sliceCount * sizeof(fat_arch_64)) : ((sliceCount + 1) * sizeof(fat_arch)));
--    if ( greaterThanAddOrOverflow(sizeof(fat_header), archHeadersSize, fileSize) )
-+    if ( greaterThanAddOrOverflow((uint64_t)sizeof(fat_header), (uint64_t)archHeadersSize, fileSize) )
-         return Error("slice headers extend beyond end of file");
- 
-     struct SliceRange { uint64_t start; uint64_t end; };
-diff --git a/mach_o_writer/ChainedFixupsWriter.cpp b/mach_o_writer/ChainedFixupsWriter.cpp
-index d523d81..111a93a 100644
---- a/mach_o_writer/ChainedFixupsWriter.cpp
-+++ b/mach_o_writer/ChainedFixupsWriter.cpp
-@@ -642,7 +642,7 @@ void ChainedFixupsWriter::buildLinkeditFixups(std::span<const Fixup::BindTarget>
-                             intptr_t delta = chain - (uint8_t*)(prev->location);
-                             if ( (delta % minNext) != 0 ) {
-                                 uint64_t segOffset = (uint8_t*)fixup->location - (uint8_t*)segment.content;
--                                atomic_min(unalignedFixupOffsetRef, segOffset, ~0ULL);
-+                                atomic_min(unalignedFixupOffsetRef, segOffset, (uint64_t)~0ULL);
-                                 break;
-                             }
-                             if (Error err = pointerFormat.writeChainEntry(*prev, chain, preferredLoadAddress, mappedSegments) ) {

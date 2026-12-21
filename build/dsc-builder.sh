@@ -2,8 +2,8 @@
 # x86sim-dsc-builder: builds an iOS simulator dyld shared cache (dyld_sim_shared_cache_arm64) on Linux from a
 # RuntimeRoot's on-disk dylibs (iOS 26.x runtimes ship without a prebuilt shared cache; issue #363).
 # Port of Apple's open-source dyld (dyld-1378, APSL-2.0) update_dyld_sim_shared_cache + mrm_shared_cache_builder,
-# using the POSIX compatibility shims and patch in linux/dsc-builder/. A second builder, x86sim-dsc-builder-1323, is
-# the same port of dyld-1323.3 (dyld-1323-linux.patch): iOS 26.0-26.3's dyld_sim (dyld-1323) cannot use a dyld-1378
+# using the POSIX compatibility shims and patches in linux/dsc-builder/. A second builder, x86sim-dsc-builder-1323, is
+# the same port of dyld-1323.3 (dyld-linux.patch + dyld-1323-linux.patch): iOS 26.0-26.3's dyld_sim (dyld-1323) cannot use a dyld-1378
 # cache, and has no support for caches whose dylibs are removed from disk (runtimefetch.rs picks the builder).
 #
 #   build/dsc-builder.sh [dest]   dest default linux/dsc-builder/target (release AppImages copy x86sim-dsc-builder
@@ -87,15 +87,16 @@ OBJ=$WORK/obj
 rm -rf "$WORK"
 mkdir -p "$WORK" "$INC/mach" "$INC/mach-o/arm64" "$INC/mach-o/x86_64" "$BLKDIR" "$OBJ"
 
-tar -xzf "$DLD/$DYLD_TAG.tar.gz" -C "$WORK"
-patch -d "$SRC" -p1 -s < "$X/linux/dsc-builder/dyld-1378-linux.patch"
 SRC1323=$WORK/dyld-$DYLD1323_TAG
+tar -xzf "$DLD/$DYLD_TAG.tar.gz" -C "$WORK"
 tar -xzf "$DLD/$DYLD1323_TAG.tar.gz" -C "$WORK"
-patch -d "$SRC1323" -p1 -s < "$X/linux/dsc-builder/dyld-1323-linux.patch"
-# Both source versions have the same runtime walk and executable-file check.
-for s in "$SRC" "$SRC1323"; do
-	patch -d "$s" -p1 -s < "$X/linux/dsc-builder/dyld-executable.patch"
-	patch -d "$s" -p1 -s < "$X/linux/dsc-builder/dyld-symlinks.patch"
+# The Linux port: dyld-linux.patch for both versions (its hunks land at other lines in dyld-1323, never elsewhere: no
+# fuzz), then each version's own part; the runtime walk and the executable-file check are the same in both. A hunk
+# whose context doesn't match exactly fails the build instead of applying with fuzz.
+for s in "$SRC:1378" "$SRC1323:1323"; do
+	for p in dyld-linux dyld-${s##*:}-linux dyld-executable dyld-symlinks; do
+		patch -d "${s%:*}" -p1 -s --fuzz=0 --no-backup-if-mismatch < "$X/linux/dsc-builder/$p.patch"
+	done
 done
 
 cp -a "$X/linux/dsc-builder/shim-inc/." "$INC/"
