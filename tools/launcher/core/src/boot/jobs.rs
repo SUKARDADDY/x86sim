@@ -251,8 +251,13 @@ const UI: &str = "com.apple.installcoordinationd com.apple.mobiletimerd com.appl
 // pasted too (#739; on demand, no idle cost until something uses a pasteboard), as on a standard boot and in Apple's
 // simulators: without it every UIPasteboard read on a slim phone (the hub's "Slim") was nil, a string set read back as
 // nil at once, and `x86sim pbpaste` printed nothing after a `pbcopy`.
-const UI_SLIM: &str = "com.apple.backboardd com.apple.SpringBoard com.apple.TextInput.kbd com.apple.FileCoordination com.apple.InputUI
-    com.apple.assistantd com.apple.campo com.apple.corespeechd com.apple.sleepd com.apple.eligibilityd com.apple.pasteboard.pasted";
+// installcoordinationd too, on every platform's slim list (#739; on demand, as in the standard lists): the hub calls Slim
+// "for tests", but without it a slim phone could not install anything, so `x86sim install` and `x86sim test` (which
+// installs the host app and the UI-test runner first) failed at once ("Failed to create IXPlaceholder ...
+// com.apple.installcoordinationd ... lookup error 3"). Apple's simulators have it in every device.
+const UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.SpringBoard com.apple.TextInput.kbd
+    com.apple.FileCoordination com.apple.InputUI com.apple.assistantd com.apple.campo com.apple.corespeechd com.apple.sleepd
+    com.apple.eligibilityd com.apple.pasteboard.pasted";
 const FULL_UI: &str = "com.apple.chronod";
 // FileProvider (Speed 16, on demand: started when Files opens): fileproviderd + the sim2host stand-in (host/fpsim2host) give Files its Browse locations (iCloud Drive, On My iPhone, Recently Deleted). Without them Files only
 // showed Recents. DesktopServicesHelper (Speed 17, on demand): Files lists On My iPhone (the LocalStorage domain, no
@@ -346,7 +351,8 @@ const TV_UI: &str = "com.apple.installcoordinationd com.apple.backboardd com.app
     com.apple.accountsd com.apple.amsaccountsd com.apple.devicecheckd com.apple.gamed com.apple.linkd
     com.apple.backgroundassets.user com.apple.videosubscriptionsd com.apple.managedconfiguration.profiled
     com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd";
-const TV_UI_SLIM: &str = "com.apple.backboardd com.apple.Pineboard com.apple.TextInput.kbd com.apple.FileCoordination";
+const TV_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.Pineboard com.apple.TextInput.kbd
+    com.apple.FileCoordination";
 // corespotlightd (watchOS, on demand, sdkcov P7): the watch's Spotlight index (com.apple.spotlight.IndexAgent; no
 // searchd on watchOS). Intents keeps donated interactions there: without it INInteraction.delete(with:) /
 // deleteAll failed (IntentsErrorDomain 1904 / 1902) and INRelevantShortcutStore.setRelevantShortcuts with
@@ -384,8 +390,8 @@ const WATCH_UI: &str = "com.apple.installcoordinationd com.apple.backboardd com.
     com.apple.remindd com.apple.mediaremoted com.apple.gamed com.apple.linkd
     com.apple.telephonyutilities.callservicesd com.apple.corespotlightd com.apple.itunescloudd com.apple.shazamd
     com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd";
-const WATCH_UI_SLIM: &str = "com.apple.backboardd com.apple.Carousel com.apple.TextInput.kbd com.apple.FileCoordination
-    com.apple.nanoregistryd com.apple.nanotimekitd";
+const WATCH_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.Carousel com.apple.TextInput.kbd
+    com.apple.FileCoordination com.apple.nanoregistryd com.apple.nanotimekitd";
 // Platforms 2: visionOS. SurfBoard is its SpringBoard; vhmdd (the simulator's virtual head-mounted display,
 // com.apple.vhmdd-sim) and wakeboardd (the hmd presentable / post-process server) put the room on the screen;
 // pointeruid is the look-and-pinch pointer. RealityEnvironment (a LaunchAngel) is the room itself and hosts
@@ -432,9 +438,9 @@ const XR_UI: &str = "com.apple.togetherd com.apple.installcoordinationd com.appl
     com.apple.shazamd com.apple.WebBookmarks.webbookmarksd com.apple.medialibraryd com.apple.backgroundassets.user
     com.apple.itunescloudd com.apple.biomed com.apple.akd com.apple.intelligencecontextd com.apple.ShortcutsUI
     com.apple.audio.systemsoundserver-simd com.apple.generativeexperiencesd";
-// slim: pasted as on iOS (#739, UI_SLIM).
-const XR_UI_SLIM: &str = "com.apple.backboardd com.apple.SurfBoard com.apple.vhmdd com.apple.wakeboardd com.apple.RealityEnvironment
-    com.apple.TextInput.kbd com.apple.FileCoordination com.apple.pasteboard.pasted";
+// slim: pasted and installcoordinationd as on iOS (#739, UI_SLIM).
+const XR_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.SurfBoard com.apple.vhmdd com.apple.wakeboardd
+    com.apple.RealityEnvironment com.apple.TextInput.kbd com.apple.FileCoordination com.apple.pasteboard.pasted";
 // No fpsim2host on tvOS / watchOS: their FileProvider has no FPSimulatorSupportInterface (no Files app), so it exited 1
 // at every boot. visionOS's has it, and fileproviderd needs the sim2host service there too: without it every sim2host
 // call failed and an app's replicated FileProvider domain could not even be added ("cannotSetXattr" for its
@@ -572,6 +578,14 @@ mod tests {
             for prof in ["slim", "std", "full"] {
                 let l = list(p, "arm64", prof, false, false);
                 assert_eq!(l.iter().filter(|x| x.as_str() == "com.apple.pasteboard.pasted").count(), 1, "{p} {prof}");
+            }
+        }
+        // #739: app installs (installcoordinationd, on demand) in every profile that runs apps, on every platform: slim
+        // phones are the hub's "for tests", and x86sim test installs the host app first
+        for p in ["ios", "tvos", "watchos", "xros"] {
+            for prof in ["slim", "std", "full"] {
+                let l = list(p, "arm64", prof, false, false);
+                assert_eq!(l.iter().filter(|x| x.as_str() == "com.apple.installcoordinationd").count(), 1, "{p} {prof}");
             }
         }
         // system sounds, notification sounds: AudioToolbox's system sound server, on every platform
