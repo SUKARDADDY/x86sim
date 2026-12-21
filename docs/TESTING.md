@@ -634,6 +634,40 @@ them from a run (review the diff). The shared pieces are in `tests/dev/devrig.py
   (commit 3de456a, fetched into the home), removes its checkout and runs `x86sim dev setup repair` without network:
   every tool file must then be this x86sim's.
 
+## Other checks of x86Sim itself
+
+Each script's header says what it checks and how to run it. Most need `tools/launcher` built (`cargo build --release`).
+
+Offline (no phone is booted):
+
+- `tests/cli/start-unknown.sh`: a start of a device that doesn't exist is refused (exit 2) on every path and makes
+  no folder.
+- `tests/cli/erase-starting.sh`: erase and clone refuse a phone that is starting, and the boot refuses one being
+  erased (a fake phone and boot process).
+- `tests/cli/aot-translator-key.sh`: `x86sim aot translator` doesn't call an AOT image usable when the installed
+  translator keys its cache another way (needs clang).
+- `tests/cli/limits-boot.sh`: the resource limits on the real boot path ([LIMITS.md](LIMITS.md)): a boot refused at
+  `X86SIM_MAX_DEVICES`, `X86SIM_LIMITS_WAIT`, a device's caps on its systemd scope (needs a systemd user manager).
+- `tests/mcp/test_hold.py`: the devices an MCP session holds (parking, taking back, the hint while others wait) on
+  fake devices and a private queue.
+- `tests/share/loopback.sh`: the share server's access rules over loopback, on a server of its own.
+- `tests/account/account_e2e.py [--offline]`: `x86sim account` (status, Apple's SDK terms, a sign-in with a made-up
+  Apple ID that must fail, `verify-xip`); without `--offline` it needs the network.
+- `tests/metal/test_fb2png_stride.py`: `x86sim ctl fb2png` decodes a frame by its IOSurface stride, not width × 4
+  (needs Pillow and numpy).
+
+On a phone of your own:
+
+- `tests/ax/lookup_e2e.py --phone NAME`: finding things through MCP (`sim_processes`, targets with a role, lists with
+  no cells yet), the phone running at its home screen.
+- `tests/ax/testkit_e2e.py --phone NAME`: the test setup tools (`sim_env`, `screen_compare`, `sim_saved`) on a
+  running phone.
+- `tests/ax/bootwatch_e2e.py --phone NAME`: the boot watchdog, on a phone that is off (stopped at the end).
+- `tests/launch/insert.sh PHONE [BUNDLE_ID]`: an app's own `DYLD_INSERT_LIBRARIES` loads after the device's, as on
+  Apple's simulator (needs the SDKs).
+- `tests/pool/queue_e2e.py POOL`: holders and the queue on a pool of 3 with 2 booted, made under a 2-device limit (its
+  header has the commands; it boots and stops devices, minutes each).
+
 ## The app corpus
 
 `tests/corpus/run.py` builds real open-source apps on Linux and runs them on x86Sim, as a check that goes past the
