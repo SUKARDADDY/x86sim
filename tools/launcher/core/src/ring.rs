@@ -32,14 +32,7 @@ impl Frame {
     /// the right / bottom edge averaged over the pixels it has)
     pub fn png_reduced(&self, rot: u32, div: u32) -> anyhow::Result<Vec<u8>> {
         let (ow, oh, rgb) = self.rgb(rot, div);
-        let mut out = Vec::new();
-        {
-            let mut e = png::Encoder::new(&mut out, ow as u32, oh as u32);
-            e.set_color(png::ColorType::Rgb);
-            e.set_depth(png::BitDepth::Eight);
-            e.write_header()?.write_image_data(&rgb)?;
-        }
-        Ok(out)
+        png_rgb(&rgb, ow, oh)
     }
 
     /// (width, height, RGB rows) of the frame turned by `rot` and reduced by `div` (png_reduced)
@@ -140,6 +133,19 @@ impl Sample {
     pub fn moved(&self, b: &Sample) -> bool {
         self.change(b) > Self::SHARE
     }
+}
+
+/// RGB pixels as a PNG: every screenshot's encoder (CLI, MCP, marks, the hub's /screenshot, simctl io, compare).
+/// Compression::Fast (fdeflate): a 1206x2622 home screen in ~17 ms instead of the default (Balanced) level's 250-600 ms,
+/// for a file ~15% larger; at the MCP's one pixel per point 2 ms instead of 30-70 ms.
+pub fn png_rgb(rgb: &[u8], w: usize, h: usize) -> anyhow::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, w as u32, h as u32);
+    e.set_color(png::ColorType::Rgb);
+    e.set_depth(png::BitDepth::Eight);
+    e.set_compression(png::Compression::Fast);
+    e.write_header()?.write_image_data(rgb)?;
+    Ok(out)
 }
 
 /// The longest a caller may wait for a fresh frame (Ring::latest_since): the hub's ?fresh=, MCP's fresh and the CLI's

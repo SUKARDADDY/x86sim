@@ -3136,15 +3136,7 @@ pub fn jpeg_rgb(rgb: &[u8], w: usize, h: usize, quality: u8) -> Result<Vec<u8>> 
     Ok(out)
 }
 
-/// RGB pixels as a PNG
-pub fn png_rgb(rgb: &[u8], w: usize, h: usize) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut e = png::Encoder::new(&mut out, w as u32, h as u32);
-    e.set_color(png::ColorType::Rgb);
-    e.set_depth(png::BitDepth::Eight);
-    e.write_header()?.write_image_data(rgb)?;
-    Ok(out)
-}
+pub use crate::ring::png_rgb;
 
 /// The newest frame as RGB, upright for an interface turned `rot` (a Space's), scaled down by `div`: (pixels, width,
 /// height, the frame's sequence number)

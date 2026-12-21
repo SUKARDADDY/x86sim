@@ -167,12 +167,7 @@ pub fn write_png(path: &Path, rgb: &[u8], w: u32, h: u32) -> Result<()> {
     if let Some(p) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(p)?;
     }
-    let f = std::fs::File::create(path).with_context(|| format!("{}", path.display()))?;
-    let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
-    e.set_color(png::ColorType::Rgb);
-    e.set_depth(png::BitDepth::Eight);
-    e.write_header()?.write_image_data(rgb)?;
-    Ok(())
+    std::fs::write(path, crate::ring::png_rgb(rgb, w as usize, h as usize)?).with_context(|| format!("{}", path.display()))
 }
 
 /// Pixel rectangles of elements of the device's screen, for an image `w` pixels wide

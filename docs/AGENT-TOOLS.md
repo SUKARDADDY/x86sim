@@ -82,11 +82,14 @@ status bar: 2:23 AM | Cellular: No signal | 100% battery power: Not charging
   `region=[x, y, width, height]` (points) to a part of the screen. `format=jpeg` (`quality`, default 80) is about an
   eighth of the PNG's size for a photo, a wallpaper or a 3D game. It is the newest frame: only right after an action
   (this session's, or any input on the device within 1.5 s) does it first wait up to 1.5 s for the screen to stand
-  still (`settle=true` always waits, `settle=false` never). The caption gives the frame's number and age;
+  still (`settle=true` always waits, `settle=false` never). It waits even after an action that answered with the
+  screen: an app can stop drawing for longer than that answer's quiet window in the middle of a transition (Settings'
+  push to General), and the next 600 ms are what show it finished. The caption gives the frame's number and age;
   `fresh=true` (or a number of ms, default 1000, at most 10000) waits for a frame published after the call if none came yet, and
   says whether one did (a still screen publishes none). On an iPhone 17 Pro a shot of a game that never stands
-  still takes 15-30 ms (it took 1.5 s, the whole settle wait, before); a full-resolution 2622x1206 one about 55 ms
-  as JPEG, 300 ms as PNG.
+  still takes 15-30 ms (it took 1.5 s, the whole settle wait, before); a full-resolution 1206x2622 one about 50 ms
+  as JPEG, 40 ms as PNG (PNGs are written with fast compression: about 15% larger than zlib's default level, 5 to 35
+  times faster to make).
 - **Forms and controls**: `fill` types a whole form in one call (each field scrolled into view, tapped, focused,
   emptied and typed; optionally a submit). `set_value` sets a slider, switch, stepper, segmented control, picker
   wheel or date picker as a touch would. `drag` presses, holds to lift, moves and drops.
