@@ -39,47 +39,51 @@ pub mod xip;
 use std::io::Write;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-const TOOLS: &str = "boot, debug, simctl, simdevice, devctl, simtouch, fbring, fb2png, framecheck, fpsmeter, limits, saved, pairs, simenv, jetsam, simaudio, simcam, mdnsresponder, fmrelay, prefetch, placeapp, mkplacement, mksimdevice, device, applesim, runtime, test, xcresult, xcrt, xip";
+/// Each tool and its main, in the order `help` lists them
+const TOOLS: &[(&str, fn(Vec<String>) -> anyhow::Result<i32>)] = &[
+    ("boot", boot::main),
+    ("debug", debug::main),
+    ("simctl", simctl::main),
+    ("simdevice", simdevice::main),
+    ("devctl", devctl::main),
+    ("simtouch", simtouch::main),
+    ("fbring", fbring::main),
+    ("fb2png", fb2png::main),
+    ("framecheck", framecheck::main),
+    ("fpsmeter", fpsmeter::main),
+    ("limits", limits::main),
+    ("saved", saved::main),
+    ("pairs", pairs::main),
+    ("simenv", simenv::main),
+    ("jetsam", jetsam::main),
+    ("simaudio", simaudio::main),
+    ("simcam", simcam::main),
+    ("mdnsresponder", mdnsresponder::main),
+    ("fmrelay", fmrelay::main),
+    ("prefetch", prefetch::main),
+    ("placeapp", placement::placeapp),
+    ("mkplacement", placement::mkplacement),
+    ("mksimdevice", mksimdevice::main),
+    ("device", device::main),
+    ("applesim", applesim::main),
+    ("runtime", runtime::main),
+    ("test", test::main),
+    ("xcresult", xcresult::main),
+    ("xcrt", xcrt::main),
+    ("xip", xip::main),
+];
 
 pub fn main(mut a: Vec<String>) -> std::process::ExitCode {
     let tool = if a.is_empty() { String::new() } else { a.remove(0) };
     x86sim_core::log::init(&tool);
-    let r = match tool.as_str() {
-        "boot" => boot::main(a),
-        "debug" => debug::main(a),
-        "simctl" => simctl::main(a),
-        "simdevice" => simdevice::main(a),
-        "devctl" => devctl::main(a),
-        "simtouch" => simtouch::main(a),
-        "fbring" => fbring::main(a),
-        "fb2png" => fb2png::main(a),
-        "framecheck" => framecheck::main(a),
-        "fpsmeter" => fpsmeter::main(a),
-        "limits" => limits::main(a),
-        "saved" => saved::main(a),
-        "pairs" => pairs::main(a),
-        "simenv" => simenv::main(a),
-        "jetsam" => jetsam::main(a),
-        "simaudio" => simaudio::main(a),
-        "simcam" => simcam::main(a),
-        "mdnsresponder" => mdnsresponder::main(a),
-        "fmrelay" => fmrelay::main(a),
-        "prefetch" => prefetch::main(a),
-        "placeapp" => placement::placeapp(a),
-        "mkplacement" => placement::mkplacement(a),
-        "mksimdevice" => mksimdevice::main(a),
-        "device" => device::main(a),
-        "applesim" => applesim::main(a),
-        "runtime" => runtime::main(a),
-        "test" => test::main(a),
-        "xcresult" => xcresult::main(a),
-        "xcrt" => xcrt::main(a),
-        "xip" => xip::main(a),
-        "-h" | "--help" | "help" => {
-            println!("usage: x86sim ctl <tool> [args...]\ntools: {TOOLS}");
+    let names = || TOOLS.iter().map(|t| t.0).collect::<Vec<_>>().join(", ");
+    let r = match (tool.as_str(), TOOLS.iter().find(|t| t.0 == tool)) {
+        (_, Some((_, main))) => main(a),
+        ("-h" | "--help" | "help", _) => {
+            println!("usage: x86sim ctl <tool> [args...]\ntools: {}", names());
             Ok(0)
         }
-        t => Err(x86sim_core::exit::fail(2, format!("usage: x86sim ctl <tool> [args...] (unknown tool {t:?}; tools: {TOOLS})"))),
+        (t, None) => Err(x86sim_core::exit::fail(2, format!("usage: x86sim ctl <tool> [args...] (unknown tool {t:?}; tools: {})", names()))),
     };
     let code = x86sim_core::exit::report(r);
     let _ = std::io::stdout().flush();
