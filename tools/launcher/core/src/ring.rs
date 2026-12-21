@@ -278,7 +278,8 @@ impl Ring {
         (0..n).map(|i| 64 + 32 * i).map(|o| (u64_at(mm, o), u64_at(mm, o + 8), u32_at(mm, o + 28))).filter(|s| s.0 != 0).collect()
     }
 
-    /// simfb's present statistics (header offset 192, u64 each, in STATS order), None without a ring
+    /// simfb's present statistics (header offset 192, u64 each: submits, superseded,
+    /// watchdog, copied, ready_at_submit, wait_ns, wait_max_ns, copy_ns, copy_max_ns, pid), None without a ring
     pub fn stats(&mut self) -> Option<[u64; 10]> {
         let mm = self.header()?;
         Some(std::array::from_fn(|i| u64_at(mm, 192 + 8 * i)))
