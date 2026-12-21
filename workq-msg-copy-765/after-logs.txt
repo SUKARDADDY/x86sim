@@ -1,0 +1,14 @@
+x86Sim 0.18.0-94-gcdabccc0 (CI AppImage) with libsystem_kernel.dylib from darling 7ddac03a + x86sim/darling-xnu#22,
+iPhone 18 Pro, iOS 27.2 (24B8117), opentennis cold launches (app Metal caches deleted before each), 40 s each.
+
+10 of 10 launches (6 in a row, then 4 each after a phone restart):
+  metalhostd translator logs (<scratch>/a64prefix-ot765/private/var/tmp/x86sim-a64/metalhostd.<pid>.log): 0 "guest exception"
+  <device>/data/var/log/x86sim-exit/: no new opentennis record
+
+The app's own log (Documents/hst-log.txt), end of a launch with the fix: all pipelines compiled, frames still coming at 37 s:
+  render stall ... pipeline queue ... (ready +0, compiling 0) ...
+  game stall: update 4.4 ms, then 81.6 ms to the next frame (extract, events, present); disc +0.0 MB, entities 439 (+0) at 37.73 s
+  game stall: update 4.0 ms, then 58.7 ms to the next frame (extract, events, present); disc +0.0 MB, entities 439 (+0) at 37.79 s
+
+The stock library, same phone and steps: 6 of 6 trapped (guest exception 8 at pc 0x1e6745e94, x8 = MACH_SEND_INVALID_VOUCHER),
+the app aborted with XPC_ERROR_CONNECTION_INTERRUPTED and its log stopped at ~9.5 s with 19 pipelines still compiling.

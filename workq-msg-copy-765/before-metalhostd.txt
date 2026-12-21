@@ -1,0 +1,14 @@
+x86Sim 0.18.0-94-gcdabccc0 (CI AppImage, unmodified), iPhone 18 Pro, iOS 27.2 (24B8117), opentennis cold launch at 03:44:57
+<scratch>/a64prefix-ot765/private/var/tmp/x86sim-a64/metalhostd.<pid>.log:
+
+guest exception 8 at pc 0x1e6745e94 cache (insn d4200020) lr 0x1e6745a8c sp 0x7fffe5e70a10
+  x0  00000000000084cb x1  0000000000004000 x2  0000000200130013 x3  0000000000009a37
+  x8  0000000010000005 (MACH_SEND_INVALID_VOUCHER)
+  lr 0x1e6745a8c cache
+  #0 0x1e67452dc cache
+  #1 0x1e67414c8 cache
+  #2 0x1e6741590 cache
+
+<device>/data/var/log/x86sim-exit/opentennis.4688.log:
+
+2026-12-21T11:45:23Z abort_with_reason namespace 21 code 0x66: Connection to SimMetalHost (version=L10/R10, profile=10001) XPC service (PID=109) was lost: XPC_ERROR_CONNECTION_INTERRUPTED
