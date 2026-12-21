@@ -547,10 +547,10 @@ each get their own corners.
 The iPhone Duo is drawn in 3D from Apple's own model, Xcode DeviceHub's `V68.usdz`. It is never committed or shipped:
 `devicemodel::extract` (run by `x86sim account download-xcode` and `x86sim dev setup sdk --xip`)
 copies it from the user's Xcode.xip into `~/.local/share/x86sim/devicemodels` (`$X86SIM_DEVICEMODELS`).
-`core/src/devicemodel.rs` reads it with a pure Rust USD reader into one skinned mesh; the model's animation (1.5
+`core/src/devicemodel.rs` reads it with its own minimal USD reader (`devicemodel/usd.rs`: the .usdz package, binary
+crate layers, and only the composition the model uses) into one skinned mesh; the model's animation (1.5
 degrees a frame from flat to closed) gives the pose for a hinge angle. The hub's page draws it with WebGL2
-(`web/js/duo3d.js`) with the two live screens as textures; `devicemodel.rs` keeps the reference hit
-test (`HitMesh::trace`) its tests check. Without the model the page shows the Duo flat, the screen in use: the
+(`web/js/duo3d.js`) with the two live screens as textures. Without the model the page shows the Duo flat, the screen in use: the
 server's hello says whether it has the model (`model3d`), so the page neither fetches it nor asks for both screens.
 
 ## The hub and its tools
