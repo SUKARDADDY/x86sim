@@ -200,28 +200,63 @@ fn tools() -> Value {
     ]);
     if let Value::Array(v) = &mut t {
         v.extend(x86sim_core::share::mcp_tools());
-        v.extend(mcp_simctl::tools(&phone));
-        v.extend(mcp_xctest::tools(&phone));
-        v.extend(mcp_axinspect::tools(&phone));
-        v.extend(mcp_web::tools(&phone));
-        v.extend(mcp_debug::tools(&phone));
-        v.extend(mcp_profile::tools(&phone));
-        v.extend(mcp_services::tools(&phone));
-        v.extend(mcp_net::tools(&phone));
-        v.extend(mcp_testkit::tools(&phone));
-        v.iter_mut().for_each(mcp_actions::extend_wait_for);
-        v.extend(mcp_actions::tools(&phone));
-        v.iter_mut().for_each(mcp_devices::extend_terminate);
-        v.extend(mcp_devices::tools(&phone));
-        v.extend(mcp_gpu::tools(&phone));
-        v.extend(mcp_translator::tools(&phone));
-        v.extend(mcp_capture::tools(&phone));
-        v.extend(mcp_documents::tools(&phone));
-        v.extend(mcp_hostcheck::tools());
-        v.extend(mcp_flow::tools(&phone));
-        v.iter_mut().for_each(mcp_targets::extend_role);
+        v.extend(FAMILIES.iter().flat_map(|f| (f.tools)(&phone)));
+        for t in v.iter_mut() {
+            mcp_actions::extend_wait_for(t);
+            mcp_devices::extend_terminate(t);
+            mcp_targets::extend_role(t);
+        }
     }
     t
+}
+
+type Phone<'a> = &'a dyn Fn() -> anyhow::Result<instance::Instance>;
+
+/// A family of tools in a module of its own: the tools it lists (tools/list has them in this order) and its call, which
+/// is asked only for those (and for the core tool it extends, `extends`)
+struct Family {
+    tools: fn(&Value) -> Vec<Value>,
+    call: fn(&str, &Value, Phone) -> Option<anyhow::Result<Answer>>,
+    extends: fn(&str, &Value) -> bool,
+}
+
+const fn family(tools: fn(&Value) -> Vec<Value>, call: fn(&str, &Value, Phone) -> Option<anyhow::Result<Answer>>) -> Family {
+    Family { tools, call, extends: |_, _| false }
+}
+
+fn json_answer(r: Option<anyhow::Result<Value>>) -> Option<anyhow::Result<Answer>> {
+    r.map(|r| r.map(Answer::Json))
+}
+
+fn text_answer(r: Option<anyhow::Result<(String, Option<Value>)>>) -> Option<anyhow::Result<Answer>> {
+    r.map(|r| r.map(|(t, v)| Answer::Text(t, v)))
+}
+
+const FAMILIES: &[Family] = &[
+    family(mcp_simctl::tools, |n, a, p| json_answer(mcp_simctl::call(n, a, p))),
+    family(mcp_xctest::tools, |_, a, p| json_answer(mcp_xctest::call(a, p))),
+    family(mcp_axinspect::tools, |n, a, p| text_answer(mcp_axinspect::call(n, a, p))),
+    family(mcp_web::tools, |n, a, p| json_answer(mcp_web::call(n, a, p))),
+    family(mcp_debug::tools, |n, a, p| json_answer(mcp_debug::call(n, a, p))),
+    family(mcp_profile::tools, |n, a, p| text_answer(mcp_profile::call(n, a, p))),
+    family(mcp_services::tools, |n, a, p| json_answer(mcp_services::call(n, a, p))),
+    family(mcp_net::tools, |n, a, p| text_answer(mcp_net::call(n, a, p))),
+    family(mcp_testkit::tools, |n, a, p| json_answer(mcp_testkit::call(n, a, p))),
+    Family { tools: mcp_actions::tools, call: |n, a, p| mcp_actions::call(n, a, p).map(|r| r.map(|t| Answer::Text(t, None))), extends: mcp_actions::extends },
+    Family { tools: mcp_devices::tools, call: |n, a, p| json_answer(mcp_devices::call(n, a, p)), extends: mcp_devices::extends },
+    family(mcp_gpu::tools, |_, a, p| json_answer(mcp_gpu::call(a, p))),
+    family(mcp_translator::tools, |_, a, p| json_answer(mcp_translator::call(a, p))),
+    family(mcp_capture::tools, |_, a, p| json_answer(mcp_capture::call(a, p))),
+    family(mcp_documents::tools, |_, a, p| json_answer(mcp_documents::call(a, p))),
+    family(|_| mcp_hostcheck::tools(), |_, a, _| json_answer(mcp_hostcheck::call(a))),
+    family(mcp_flow::tools, |n, a, p| json_answer(mcp_flow::call(n, a, p))),
+];
+
+/// The family that answers this call: the one listing the tool, else one extending it
+fn family_of(name: &str, a: &Value) -> Option<&'static Family> {
+    static LISTED: std::sync::OnceLock<std::collections::HashMap<String, usize>> = std::sync::OnceLock::new();
+    let listed = LISTED.get_or_init(|| FAMILIES.iter().enumerate().flat_map(|(i, f)| (f.tools)(&Value::Null).into_iter().filter_map(move |t| Some((t["name"].as_str()?.to_string(), i)))).collect());
+    listed.get(name).map(|&i| &FAMILIES[i]).or_else(|| FAMILIES.iter().find(|f| (f.extends)(name, a)))
 }
 
 /// Every tool as tools/list gives it (made once)
@@ -494,60 +529,11 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
     let after = ax::After::parse(a["after"].as_str());
     let cfg = aot::Paths::new(&aot::Paths::default_jc()).load_config();
     let phone = || phone_of(a, &cfg);
-    // ---- simctl parity ----
-    if let Some(r) = mcp_simctl::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_xctest::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_axinspect::call(name, a, &phone) {
-        return r.map(|(t, v)| Answer::Text(t, v));
-    }
-    if let Some(r) = mcp_web::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_debug::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_profile::call(name, a, &phone) {
-        return r.map(|(t, v)| Answer::Text(t, v));
-    }
-    if let Some(r) = mcp_services::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_net::call(name, a, &phone) {
-        return r.map(|(t, v)| Answer::Text(t, v));
-    }
-    if let Some(r) = mcp_testkit::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_devices::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_gpu::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_capture::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_translator::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_documents::call(name, a, &phone) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_hostcheck::call(name, a) {
-        return r.map(Answer::Json);
-    }
-    if let Some(r) = mcp_flow::call(name, a, &phone) {
-        return r.map(Answer::Json);
+    if let Some(r) = family_of(name, a).and_then(|f| (f.call)(name, a, &phone)) {
+        return r;
     }
     if name == "batch" {
         return mcp_actions::batch(a, &|n, args| call(n, args).map(parts_of), &phone).map(Answer::Parts);
-    }
-    if let Some(r) = mcp_actions::call(name, a, &phone) {
-        return r.map(|t| Answer::Text(t, None));
     }
     if matches!(name, "phones_list" | "sim_status") {
         return Ok(Answer::Json(x86sim_core::json::value(&instance::Phones::now())?));

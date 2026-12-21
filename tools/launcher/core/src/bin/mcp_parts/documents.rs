@@ -12,11 +12,8 @@ pub fn tools(phone: &Value) -> Vec<Value> {
                "path": {"type": "string", "description": "remove: the file or folder inside the storage"}}}})]
 }
 
-/// Some(json) for sim_documents, None for other tools
-pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
-    if name != "sim_documents" {
-        return None;
-    }
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
+pub fn call(a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
     Some((|| -> anyhow::Result<Value> {
         let inst = phone()?;
         let folder = a["folder"].as_str().unwrap_or("");

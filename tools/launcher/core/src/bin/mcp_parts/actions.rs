@@ -1,6 +1,6 @@
 //! x86sim mcp: the agent tools' actions of round 2 (x86sim_core::axact): fill, drag, set_value, expect; wait_for with expect's conditions;
 //! wait (time passing, or until the screen stands still); batch (steps of the other tools, run through mcp.rs's dispatch). Kept apart from mcp.rs's own tools so
-//! the two merge easily; mcp.rs adds `tools()` to its list and asks `call()` first.
+//! the two merge easily; mcp_parts/mod.rs's FAMILIES lists them.
 use serde_json::{json, Value};
 use x86sim_core::{ax, axact, instance};
 
@@ -39,19 +39,15 @@ pub fn tools(phone: &Value) -> Vec<Value> {
     ]
 }
 
-fn is_ours(name: &str, a: &Value) -> bool {
-    matches!(name, "fill" | "drag" | "set_value" | "expect" | "wait")
-        // wait_for with a condition beyond "on screen" / "gone" is expect with a timeout
-        || (name == "wait_for" && axact::Expect::of(a).conditions())
+/// wait_for with a condition beyond "on screen" / "gone" is this module's: expect with a timeout
+pub fn extends(name: &str, a: &Value) -> bool {
+    name == "wait_for" && axact::Expect::of(a).conditions()
 }
 
-/// Some(text) for the tools of this module, None for others.
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<String>> {
     if name == "wait" && a["still"] != true && !a["seconds"].is_null() {
         return Some(wait(&a["seconds"]));
-    }
-    if !is_ours(name, a) {
-        return None;
     }
     let inst = match phone() {
         Ok(i) => i,

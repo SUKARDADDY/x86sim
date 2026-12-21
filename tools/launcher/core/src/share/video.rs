@@ -77,34 +77,50 @@ pub fn out_size(fw: u32, fh: u32, rot: u32, max_w: u32) -> (u32, u32) {
     (w & !1, (h & !1).max(2))
 }
 
+/// Where an area filter of the frame upright at `ow` x `oh` samples it: up to `kx` x `ky` samples an output pixel, as
+/// byte offsets in the framebuffer of each output column's samples (`col`) and each row's (`row`)
+struct Samples {
+    kx: usize,
+    ky: usize,
+    col: Vec<usize>,
+    row: Vec<usize>,
+}
+
+impl Samples {
+    fn of(f: &Frame, rot: u32, ow: u32, oh: u32) -> Samples {
+        let (fw, fh, stride) = (f.w as usize, f.h as usize, f.stride as usize);
+        let (ow, oh) = (ow as usize, oh as usize);
+        // upright width / height in framebuffer pixels
+        let (uw, uh) = if rot % 180 == 90 { (fh, fw) } else { (fw, fh) };
+        let kx = uw.div_ceil(ow).clamp(1, 4);
+        let ky = uh.div_ceil(oh).clamp(1, 4);
+        // the upright sample positions along each axis (pixel indices in the upright picture)
+        let axis = |n_out: usize, n_up: usize, k: usize| -> Vec<usize> {
+            let mut v = Vec::with_capacity(n_out * k);
+            for o in 0..n_out {
+                for s in 0..k {
+                    let p = ((o as f64 + (s as f64 + 0.5) / k as f64) * n_up as f64 / n_out as f64) as usize;
+                    v.push(p.min(n_up - 1));
+                }
+            }
+            v
+        };
+        let (ux, uy) = (axis(ow, uw, kx), axis(oh, uh, ky));
+        // byte offsets: an upright x / y becomes a framebuffer column or row depending on the turn (Frame::png's mapping)
+        let (col, row) = match rot % 360 {
+            270 => (ux.iter().map(|&x| (fh - 1 - x) * stride).collect(), uy.iter().map(|&y| y * 4).collect()),
+            90 => (ux.iter().map(|&x| x * stride).collect(), uy.iter().map(|&y| (fw - 1 - y) * 4).collect()),
+            180 => (ux.iter().map(|&x| (fw - 1 - x) * 4).collect(), uy.iter().map(|&y| (fh - 1 - y) * stride).collect()),
+            _ => (ux.iter().map(|&x| x * 4).collect(), uy.iter().map(|&y| y * stride).collect()),
+        };
+        Samples { kx, ky, col, row }
+    }
+}
+
 /// The frame upright, scaled to `ow` x `oh` with an area filter (up to 4 x 4 samples a pixel: small text stays legible)
 pub fn scale(f: &Frame, px: &[u8], rot: u32, ow: u32, oh: u32) -> Rgb {
-    let (fw, fh, stride) = (f.w as usize, f.h as usize, f.stride as usize);
     let (ow_, oh_) = (ow as usize, oh as usize);
-    // upright width / height in framebuffer pixels
-    let (uw, uh) = if rot % 180 == 90 { (fh, fw) } else { (fw, fh) };
-    let kx = uw.div_ceil(ow_).clamp(1, 4);
-    let ky = uh.div_ceil(oh_).clamp(1, 4);
-    // the upright sample positions along each axis (pixel indices in the upright picture)
-    let axis = |n_out: usize, n_up: usize, k: usize| -> Vec<usize> {
-        let mut v = Vec::with_capacity(n_out * k);
-        for o in 0..n_out {
-            for s in 0..k {
-                let p = ((o as f64 + (s as f64 + 0.5) / k as f64) * n_up as f64 / n_out as f64) as usize;
-                v.push(p.min(n_up - 1));
-            }
-        }
-        v
-    };
-    let ux = axis(ow_, uw, kx);
-    let uy = axis(oh_, uh, ky);
-    // byte offsets: an upright x / y becomes a framebuffer column or row depending on the turn (Frame::png's mapping)
-    let (col, row): (Vec<usize>, Vec<usize>) = match rot % 360 {
-        270 => (ux.iter().map(|&x| (fh - 1 - x) * stride).collect(), uy.iter().map(|&y| y * 4).collect()),
-        90 => (ux.iter().map(|&x| x * stride).collect(), uy.iter().map(|&y| (fw - 1 - y) * 4).collect()),
-        180 => (ux.iter().map(|&x| (fw - 1 - x) * 4).collect(), uy.iter().map(|&y| (fh - 1 - y) * stride).collect()),
-        _ => (ux.iter().map(|&x| x * 4).collect(), uy.iter().map(|&y| y * stride).collect()),
-    };
+    let Samples { kx, ky, col, row } = Samples::of(f, rot, ow, oh);
     let n = (kx * ky) as u32;
     let mut out = vec![0u8; ow_ * oh_ * 3];
     let sample = |rows: &[usize], cols: &[usize], dst: &mut [u8]| {
@@ -209,29 +225,8 @@ impl I420Scaler {
         if self.key == key {
             return;
         }
-        let (fw, fh, stride) = (f.w as usize, f.h as usize, f.stride as usize);
         let (ow_, oh_) = (ow as usize, oh as usize);
-        let (uw, uh) = if rot % 180 == 90 { (fh, fw) } else { (fw, fh) };
-        let kx = uw.div_ceil(ow_).clamp(1, 4);
-        let ky = uh.div_ceil(oh_).clamp(1, 4);
-        let axis = |n_out: usize, n_up: usize, k: usize| -> Vec<usize> {
-            let mut v = Vec::with_capacity(n_out * k);
-            for o in 0..n_out {
-                for s in 0..k {
-                    let p = ((o as f64 + (s as f64 + 0.5) / k as f64) * n_up as f64 / n_out as f64) as usize;
-                    v.push(p.min(n_up - 1));
-                }
-            }
-            v
-        };
-        let ux = axis(ow_, uw, kx);
-        let uy = axis(oh_, uh, ky);
-        let (col, row) = match rot % 360 {
-            270 => (ux.iter().map(|&x| (fh - 1 - x) * stride).collect(), uy.iter().map(|&y| y * 4).collect()),
-            90 => (ux.iter().map(|&x| x * stride).collect(), uy.iter().map(|&y| (fw - 1 - y) * 4).collect()),
-            180 => (ux.iter().map(|&x| (fw - 1 - x) * 4).collect(), uy.iter().map(|&y| (fh - 1 - y) * stride).collect()),
-            _ => (ux.iter().map(|&x| x * 4).collect(), uy.iter().map(|&y| y * stride).collect()),
-        };
+        let Samples { kx, ky, col, row } = Samples::of(f, rot, ow, oh);
         self.key = key;
         self.kx = kx;
         self.ky = ky;

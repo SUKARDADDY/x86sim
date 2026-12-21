@@ -7,11 +7,8 @@ pub fn tools() -> Vec<Value> {
            "inputSchema": {"type": "object", "properties": {"aot": {"type": "boolean", "description": "read each runtime's AOT image state (default true; a second or two per runtime)"}}}})]
 }
 
-/// Some(json) for host_check, None for other tools
-pub fn call(name: &str, a: &Value) -> Option<anyhow::Result<Value>> {
-    if name != "host_check" {
-        return None;
-    }
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
+pub fn call(a: &Value) -> Option<anyhow::Result<Value>> {
     let r = x86sim_core::hostcheck::run(a["aot"].as_bool().unwrap_or(true));
     let text = x86sim_core::hostcheck::text(&r);
     Some(serde_json::to_value(&r).map_err(Into::into).map(|mut v| {

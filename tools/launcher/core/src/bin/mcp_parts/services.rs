@@ -1,6 +1,6 @@
 //! x86sim mcp: the device services simctl offers besides apps and the screen: simulated location, app permissions
 //! (privacy), remote notifications (push) and the Photos library (addmedia). Kept apart from mcp.rs's own tools so
-//! the two merge easily; mcp.rs adds `tools()` to its list and asks `call()` first.
+//! the two merge easily; mcp_parts/mod.rs's FAMILIES lists them.
 //! Each calls x86sim_core::simctl, as the CLI's commands of the same names (x86sim ctl simctl) do.
 use serde_json::{json, Value};
 use x86sim_core::instance;
@@ -96,15 +96,8 @@ pub fn push_args(a: &Value) -> anyhow::Result<(String, Value)> {
     Ok((bid.to_string(), p))
 }
 
-fn is_ours(name: &str) -> bool {
-    matches!(name, "sim_location" | "sim_privacy" | "sim_push" | "sim_addmedia")
-}
-
-/// Some(result) for the tools of this module, None for others.
+/// A call of one of its tools (mod.rs FAMILIES asks it for no other)
 pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::Instance>) -> Option<anyhow::Result<Value>> {
-    if !is_ours(name) {
-        return None;
-    }
     Some((|| {
         let inst = phone()?;
         let d = Dev::of(&inst);
