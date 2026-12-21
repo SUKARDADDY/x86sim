@@ -98,7 +98,7 @@ pub fn tools(phone: &Value) -> Vec<Value> {
 /// The flow a call names: `file`, or the flow inline (`flow`)
 fn flow_of(a: &Value) -> Result<(flow::Flow, Option<PathBuf>)> {
     match (a["file"].as_str().filter(|f| !f.is_empty()), a.get("flow").filter(|f| !f.is_null())) {
-        (Some(f), None) => Ok((flow::Flow::load(Path::new(f))?, Some(PathBuf::from(f)))),
+        (Some(f), None) => Ok((flow::Flow::load(&flow::named(f))?, Some(flow::named(f)))),
         (None, Some(v)) => Ok((flow::Flow::parse(&v.to_string(), false)?, None)),
         _ => bail!("file (a flow file) or flow (the flow itself), one of them"),
     }
@@ -155,8 +155,9 @@ fn record(inst: &instance::Instance, action: &str, out: Option<&str>, app: Optio
         }
         "stop" => {
             let out = out.filter(|o| !o.is_empty()).ok_or_else(|| anyhow!("stop: out, the flow file to write (.toml or .json)"))?;
-            let f = flow::record_stop(&inst.dir, Path::new(out))?;
-            Ok(json!({"phone": inst.name, "recording": false, "out": out, "steps": f.steps.len(), "flow": f.text(true)?}))
+            let path = flow::named(out);
+            let f = flow::record_stop(&inst.dir, &path)?;
+            Ok(json!({"phone": inst.name, "recording": false, "out": path, "steps": f.steps.len(), "flow": f.text(true)?}))
         }
         "status" => {
             let on = flow::recording(&inst.dir);
@@ -184,7 +185,7 @@ pub fn main(mut a: Vec<String>) -> Result<i32> {
     let usage = "x86sim flow run FILE [--junit F] [--json] | shrink FILE [-o OUT] [--check CMD] [--max-tries N] [--json] | record start [--app BUNDLEID] | record stop OUT | record status";
     match (a.first().map(String::as_str), a.get(1)) {
         (Some("run"), Some(file)) => {
-            let f = flow::Flow::load(Path::new(file))?;
+            let f = flow::Flow::load(&flow::named(file))?;
             let r = flow::run(&f, None, &mut Phone(inst));
             if let Some(j) = junit {
                 std::fs::write(&j, r.junit())?;
@@ -197,8 +198,9 @@ pub fn main(mut a: Vec<String>) -> Result<i32> {
             Ok(i32::from(!r.ok))
         }
         (Some("shrink"), Some(file)) => {
-            let f = flow::Flow::load(Path::new(file))?;
-            let (s, min) = shrink(&f, Some(Path::new(file)), out.as_deref(), check.as_deref(), max_tries, &mut Phone(inst), &mut |l: &str| eprintln!("{l}"))?;
+            let file = flow::named(file);
+            let f = flow::Flow::load(&file)?;
+            let (s, min) = shrink(&f, Some(&file), out.as_deref(), check.as_deref(), max_tries, &mut Phone(inst), &mut |l: &str| eprintln!("{l}"))?;
             if json {
                 x86sim_core::json::print(&s)?;
             } else {

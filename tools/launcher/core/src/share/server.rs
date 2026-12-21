@@ -379,7 +379,7 @@ fn answer(s: &mut TcpStream, r: super::device::Answer) {
 }
 
 /// A file: URL's path decoded ('+' stays a '+')
-pub(super) fn pct_decode_path(s: &str) -> String {
+pub(crate) fn pct_decode_path(s: &str) -> String {
     pct_decode(&s.replace('+', "%2B"))
 }
 

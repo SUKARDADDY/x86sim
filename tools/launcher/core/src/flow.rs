@@ -324,6 +324,28 @@ fn toml_inline(v: &Value) -> Result<String> {
     })
 }
 
+/// Where flows are kept by name: var/flows (`flow run NAME`, `flow record stop NAME`; MCP resources x86sim://flow/NAME)
+pub fn flows_dir() -> PathBuf {
+    crate::aot::repo_root().join("var/flows")
+}
+
+/// The kept flows (.toml and .json files in [`flows_dir`]), by name
+pub fn kept() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(flows_dir()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "toml" || e == "json")).collect();
+    v.sort();
+    v
+}
+
+/// The flow file an argument names: a path (one with a folder in it, or a file that is there), else a flow kept by
+/// that name in [`flows_dir`] (".toml" added when the name has no extension)
+pub fn named(arg: &str) -> PathBuf {
+    let p = Path::new(arg);
+    if p.components().count() > 1 || p.exists() {
+        return p.to_path_buf();
+    }
+    flows_dir().join(if p.extension().is_some() { arg.to_string() } else { format!("{arg}.toml") })
+}
+
 fn is_toml(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("toml"))
 }
@@ -752,6 +774,9 @@ pub fn record_flow(dev: &Path, name: &str) -> Result<Flow> {
 pub fn record_stop(dev: &Path, out: &Path) -> Result<Flow> {
     let name = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let f = record_flow(dev, &name)?;
+    if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(d)?;
+    }
     f.write(out)?;
     std::fs::remove_file(record_file(dev))?;
     Ok(f)
@@ -1012,6 +1037,14 @@ mod tests {
         let seen: HashSet<_> = std::fs::read_dir(&dev).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(seen.len(), 1);
         std::fs::remove_dir_all(&dev).unwrap();
+    }
+
+    #[test]
+    fn names_and_paths() {
+        assert_eq!(named("login"), flows_dir().join("login.toml"));
+        assert_eq!(named("login.json"), flows_dir().join("login.json"));
+        assert_eq!(named("./login.toml"), Path::new("./login.toml"));
+        assert_eq!(named("a/b.toml"), Path::new("a/b.toml"));
     }
 
     #[test]

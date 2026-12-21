@@ -173,6 +173,8 @@ x86sim --phone qa flow run settings.toml [--junit report.xml] [--json]
 x86sim --phone qa flow shrink failing.toml [-o min.toml] [--check CMD] [--max-tries N] [--json]
 x86sim --phone qa flow record start [--app com.example.app]   # ... act on the phone ...
 x86sim --phone qa flow record stop recorded.toml
+x86sim --phone qa flow record stop login              # a bare name: kept as var/flows/login.toml
+x86sim --phone qa flow run login                      # a kept flow, by its name
 ```
 
 - **`flow run`** checks every step's tool and arguments first (a bad one fails the run with nothing run), runs the
@@ -313,6 +315,40 @@ turns. A call with a `progressToken` gets a progress note every 5 s; `notificati
 and the commands it started (a build, a test run). `initialize` answers how to use the tools (`instructions`), and every
 tool says whether it only reads, destroys something or can be repeated safely (`annotations`), so a client can
 approve the read-only ones by itself.
+
+### Resources and prompts
+
+Besides tools, the server offers **resources**: what an agent (or a person, in a client that shows them) can read
+without a tool call, read-only and cheap (`tools/launcher/core/src/mcpres.rs`). `resources/list` gives each running
+device's snapshot, screenshot and state, a recording under way and the kept flows; `resources/templates/list` the
+forms; `resources/read` reads one. Each device resource is read through the tool that answers the same question, so it
+says what that tool says; a resource that needs the device running (the screen, the screenshot) answers at once that
+it is off.
+
+| URI | What | As the tool |
+|---|---|---|
+| `x86sim://devices` | every device and its state (JSON) | `phones_list` |
+| `x86sim://device/{phone}/snapshot` | the screen as text | `snapshot` |
+| `x86sim://device/{phone}/screenshot` | the newest frame as a PNG, one pixel per point, no settle wait | `screenshot` |
+| `x86sim://device/{phone}/state` | the device's entry and, while it runs, its apps (JSON) | `phones_list`, `app_state` |
+| `x86sim://device/{phone}/app/{bundle_id}/log` | the app's last crash report, why it aborted, its recent log | `app_logs` |
+| `x86sim://device/{phone}/recording` | the flow being recorded (TOML) | `flow_record status` |
+| `x86sim://flow/{name}` | a flow kept in `var/flows` | |
+
+`{phone}` is a device's name or folder, percent-encoded (`iPhone%2017`). A flow is kept by name when `flow record
+stop`, `flow run` or `flow shrink` is given a bare name (`login`: `var/flows/login.toml`).
+
+**Prompts** are ready task descriptions that steer an agent to these tools (`prompts/list`, `prompts/get` with the
+arguments filled in):
+
+| Prompt | Arguments | What it has the agent do |
+|---|---|---|
+| `qa_audit` | `app`, `phone`, `screens` | `ax_audit` each screen, then again in dark mode and at the largest Dynamic Type (`sim_env`), with screenshots; a table of findings by severity |
+| `crash_triage` | `app`, `phone`, `steps` | `app_logs` for the crash report and log, a flow that reproduces the crash (`flow_run`, kind `crash`), `flow_shrink` to the steps it needs, a report |
+| `explore_and_record` | `app`, `phone`, `goal`, `name` | `flow_record` an exploratory pass with `expect` checks after each change, then `flow_run` the kept flow to check it replays |
+
+Over HTTP (below) a devices-only link reads only devices' resources (its own device's, when it is limited to one),
+not kept flows; the prompts are the same for every link.
 
 ### From another machine (MCP over HTTP)
 

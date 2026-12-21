@@ -105,6 +105,30 @@ impl Scope {
         Ok(())
     }
 
+    /// May this session read the resource `uri` (crate::mcpres): a devices-only link reads devices' resources (only
+    /// its own device's when it is limited to one), not kept flows (files of this machine)
+    pub fn resource(&self, uri: &str) -> Result<(), String> {
+        let Scope::Devices { phone } = self else { return Ok(()) };
+        let Some(u) = crate::mcpres::parse(uri) else { return Ok(()) };
+        match (&u, u.device(), phone) {
+            (crate::mcpres::Uri::Flow(_), _, _) => Err(format!("{uri}: not for this link (kept flows are files of this machine)")),
+            (_, Some(d), Some(p)) => check_phone(p, &mut json!({"phone": d})),
+            _ => Ok(()),
+        }
+    }
+
+    /// The resources (or resource templates) a session sees: only those it may read
+    pub fn resources(&self, items: &mut Vec<Value>) {
+        if matches!(self, Scope::Full) {
+            return;
+        }
+        items.retain(|r| match (r["uri"].as_str(), r["uriTemplate"].as_str()) {
+            (Some(u), _) => self.resource(u).is_ok(),
+            (None, Some(t)) => !t.starts_with("x86sim://flow/"),
+            _ => false,
+        });
+    }
+
     /// The list a session sees: only its tools
     pub fn list(&self, tools: &mut Vec<Value>) {
         tools.push(super::files::upload_tool());
@@ -232,6 +256,21 @@ mod tests {
                 assert!(t["inputSchema"].get("required").is_none_or(Value::is_array), "{}", t["name"]);
             }
         }
+    }
+
+    #[test]
+    fn devices_scope_reads_devices_resources() {
+        let full = Scope::Full;
+        assert!(full.resource("x86sim://flow/a.toml").is_ok());
+        let s = Scope::Devices { phone: None };
+        assert!(s.resource("x86sim://device/qa/snapshot").is_ok() && s.resource("x86sim://devices").is_ok());
+        assert!(s.resource("x86sim://flow/a.toml").is_err());
+        let mut l = vec![json!({"uri": "x86sim://devices"}), json!({"uri": "x86sim://flow/a.toml"}), json!({"uriTemplate": "x86sim://flow/{name}"}), json!({"uriTemplate": "x86sim://device/{phone}/state"})];
+        s.resources(&mut l);
+        assert_eq!(l, vec![json!({"uri": "x86sim://devices"}), json!({"uriTemplate": "x86sim://device/{phone}/state"})]);
+        // a link for one device: another device's resources are not its (no such device here: refused too)
+        let one = Scope::Devices { phone: Some("device-a64-no-such-phone".into()) };
+        assert!(one.resource("x86sim://device/someone-else/screenshot").is_err());
     }
 
     #[test]
