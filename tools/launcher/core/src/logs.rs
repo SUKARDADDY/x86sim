@@ -15,8 +15,6 @@ pub struct Line {
     /// the process or file the line came from
     pub source: String,
     pub text: String,
-    /// counts up across the tail's life: a line keeps its number while older ones scroll out (a selection holds)
-    pub seq: u64,
 }
 
 /// A dir of per-process logs, or one file, and the group its lines belong to.
@@ -37,7 +35,6 @@ pub struct Tail {
     pub generation: u64,
     /// unix seconds: files last modified before this are skipped (a past boot's)
     pub since: Option<f64>,
-    next_seq: u64,
 }
 
 /// "com.apple.SpringBoard.log" -> "SpringBoard", "AegirPoster.1338.log" -> "AegirPoster", "lsim.out" -> "lsim"
@@ -101,7 +98,7 @@ pub fn read_appended(path: &Path, follow: bool, mut out: impl FnMut(&[u8]) -> st
 
 impl Tail {
     pub fn new(srcs: Vec<Src>) -> Tail {
-        Tail { srcs, offs: HashMap::new(), lines: VecDeque::new(), cap: 6000, generation: 0, since: None, next_seq: 0 }
+        Tail { srcs, offs: HashMap::new(), lines: VecDeque::new(), cap: 6000, generation: 0, since: None }
     }
 
     /// Reads what is new; returns the number of lines added.
@@ -151,8 +148,7 @@ impl Tail {
                         let s = String::from_utf8_lossy(&buf[..end]);
                         // on first sight, skip the tail's partial first line
                         for l in s.lines().skip(first_sight as usize).filter(|l| !l.trim().is_empty()) {
-                            self.next_seq += 1;
-                            self.lines.push_back(Line { group, source: t.clone(), text: l.to_string(), seq: self.next_seq });
+                            self.lines.push_back(Line { group, source: t.clone(), text: l.to_string() });
                             added += 1;
                         }
                     }

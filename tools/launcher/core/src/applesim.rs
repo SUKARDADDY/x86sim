@@ -35,11 +35,6 @@ pub fn dir() -> PathBuf {
     data.join("x86sim/applesim")
 }
 
-/// A platform's dir of them ("ios": .../Platforms/iphoneos)
-pub fn platform_dir(platform: &str) -> PathBuf {
-    dir().join("Platforms").join(platform_name(platform))
-}
-
 fn platform_name(platform: &str) -> &str {
     PLATFORMS.iter().find(|p| p.0 == platform).map_or(platform, |p| p.1)
 }

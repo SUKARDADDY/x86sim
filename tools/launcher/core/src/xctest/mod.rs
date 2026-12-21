@@ -28,7 +28,7 @@ pub mod xcrt;
 
 use std::path::{Path, PathBuf};
 
-pub use args::{main, run_json, Args, Xcodebuild};
+pub use args::{main, run_json, Xcodebuild};
 
 pub(crate) fn work_root(data: &Path) -> PathBuf {
     data.join("tmp/x86sim-xctest")

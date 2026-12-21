@@ -2694,7 +2694,7 @@ mod tests {
             build: 0,
             image_name: "i.aot".into(),
             chunks: vec![c.clone()],
-            hot: Hot { blocks: vec![], files: 0, total: 0, live: vec![], sampled: 0 },
+            hot: Hot { blocks: vec![], files: 0, total: 0, live: vec![] },
         };
         assert_eq!(chunk_state(&p, &p.load_manifest(), &c).0, "missing");
         let why: BTreeMap<String, String> = [(c.src.name.clone(), "entries".to_string())].into();

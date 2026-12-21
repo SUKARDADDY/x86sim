@@ -448,9 +448,6 @@ impl Ring {
     }
 }
 
-/// The names of [`Ring::stats`]'s values
-pub const STATS: [&str; 10] = ["submits", "superseded", "watchdog", "copied", "ready_at_submit", "wait_ns", "wait_max_ns", "copy_ns", "copy_max_ns", "pid"];
-
 /// The ring a tool reads when not given one: $SIMFB_RING_LINUX, which cli/lib/config.sh
 /// and `x86sim --phone` set to the device's ring, else the main phone's old fixed path
 pub fn default_path() -> PathBuf {

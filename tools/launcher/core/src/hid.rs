@@ -383,10 +383,6 @@ impl Hid {
         self.send(&format!("gamepad stick {} {x:.3} {y:.3}", if right { "right" } else { "left" }));
     }
 
-    pub fn press(&mut self, name: &str) {
-        self.press_for(name, 80);
-    }
-
     /// Holds a button for `ms` without blocking the caller: its own connection on a thread (the side button held
     /// 2.5 s is Siri, as tests/arm64/gate/gate.sh presses it).
     pub fn hold(&self, name: &str, ms: u64) {

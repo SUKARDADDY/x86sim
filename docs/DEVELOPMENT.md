@@ -185,10 +185,6 @@ in system processes reach them this way:
   one-argument methods).
 - `X86SIM_STATEDUMP=<guest dir>` keeps the job's state-capture handlers; creating `<dir>/req` writes them to
   `<dir>/<pid>.<n>` (simshim.c has the details).
-- The diagnostic shims for `X86SIM_INSERT` (`host/simshim/diag`) pick their processes by name: `X86SIM_ATTRDIAG`
-  (getattrlist calls; without it the names in the device's `data/oslog.filter`), `X86SIM_CACHEDIAG` (dyld shared-cache
-  lookups by CFBundle's paths, default `com.apple.WebKit.WebContent`), `X86SIM_NILDICT` (dictionaries given a nil
-  object, default `Spotlight`); logs in the device's `var/log/`.
 
 ### FoundationModels through a Mac
 

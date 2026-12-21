@@ -59,8 +59,6 @@ pub fn is_setting(x: &str) -> bool {
 
 #[derive(Clone, Debug, Default)]
 pub struct Args {
-    /// the command line as given
-    pub argv: Vec<String>,
     pub actions: Vec<String>,
     pub opts: HashMap<String, String>,
     pub destinations: Vec<String>,
@@ -75,7 +73,7 @@ pub struct Args {
 }
 
 pub fn parse(argv: &[String]) -> Result<Args> {
-    let mut a = Args { argv: argv.to_vec(), ..Default::default() };
+    let mut a = Args::default();
     let mut it = argv.iter();
     while let Some(x) = it.next() {
         if ACTIONS.contains(&x.as_str()) {

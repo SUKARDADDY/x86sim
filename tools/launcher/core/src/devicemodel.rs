@@ -154,7 +154,6 @@ pub struct Tex {
 /// phone's picture)
 #[derive(Clone, Debug, Default)]
 pub struct Mat {
-    pub name: String,
     pub base: [f32; 3],
     pub base_tex: Option<Tex>,
     pub metallic: f32,
@@ -463,7 +462,7 @@ impl Package {
 
 /// A material prim's UsdPreviewSurface
 fn material(stage: &usd::Stage, path: &sdf::Path, images: &mut Vec<Image>, pkg: &mut Package) -> Mat {
-    let mut m = Mat { name: path.name().unwrap_or_default().to_string(), base: [0.18; 3], metallic: 0.0, roughness: 0.5, opacity: 1.0, clearcoat_roughness: 0.01, ..Default::default() };
+    let mut m = Mat { base: [0.18; 3], metallic: 0.0, roughness: 0.5, opacity: 1.0, clearcoat_roughness: 0.01, ..Default::default() };
     let Ok(prim) = stage.prim(path.clone()) else { return m };
     let Ok(children) = prim.children() else { return m };
     let Some(surf) = children.into_iter().find(|c| matches!(val(c, "info:id"), Some(vt::Value::Token(t)) if t.as_str() == "UsdPreviewSurface")) else { return m };
@@ -568,7 +567,7 @@ pub fn load(path: &Path) -> Result<Model> {
             None => {
                 let mm = match &mpath {
                     Some(p) => material(&stage, p, &mut images, &mut pkg),
-                    None => Mat { name: "none".into(), base: [0.1; 3], roughness: 0.5, opacity: 1.0, ..Default::default() },
+                    None => Mat { base: [0.1; 3], roughness: 0.5, opacity: 1.0, ..Default::default() },
                 };
                 mat_list.push(mm);
                 mat_of.insert(key, mat_list.len() - 1);

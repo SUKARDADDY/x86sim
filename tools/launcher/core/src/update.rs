@@ -257,12 +257,6 @@ pub fn restart_note() -> Option<String> {
     })
 }
 
-/// Starts the given AppImage detached (the caller then quits).
-pub fn relaunch(app: &Path) -> Result<()> {
-    Command::new(app).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().with_context(|| format!("starting {}", app.display()))?;
-    Ok(())
-}
-
 /// Why a running device should be restarted after an update, from the program its boot (crate::boot, which lives as
 /// long as the phone) runs: from a payload that is gone, or from another version's (AppRun's app/<version>). None: it
 /// runs this version, or it is not known (no boot found, a checkout).
