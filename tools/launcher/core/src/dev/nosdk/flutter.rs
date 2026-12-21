@@ -287,7 +287,10 @@ pub fn build(app: &Path, debug: bool) -> Result<i32> {
     f.extend(super::glob(&asm.join("native_assets"), "", ".framework").into_iter().filter(|p| p.is_dir()));
     run_cmd(Command::new("cp").arg("-a").args(&f).arg(fws.join("")))?;
     setmin(&fws, MIN)?;
-    let _ = std::fs::copy(app.join("ios/Flutter/AppFrameworkInfo.plist"), bundle.join("AppFrameworkInfo.plist"));
+    // binary, as Xcode's Copy Bundle Resources writes it
+    if let Ok(v) = plist::Value::from_file(app.join("ios/Flutter/AppFrameworkInfo.plist")) {
+        crate::mksimdevice::write_binary(&bundle.join("AppFrameworkInfo.plist"), v)?;
+    }
     std::fs::write(bundle.join("PkgInfo"), "APPL????")?;
     std::fs::create_dir_all(out.join("ipa/Payload"))?;
     cp(&["-a".as_ref(), bundle.as_os_str(), out.join("ipa/Payload/").as_os_str()])?;
