@@ -401,6 +401,43 @@ again with the sRGB transfer gone from every sample site. Points to know:
   WSL 2 / Dozen against main's CI AppImage with only mtlvk swapped (boot time and Settings-scroll frame rate the same,
   #765's cold-cache launch, WebGL).
 
+### Other forks' upstream sync 2026-12-21
+
+The forks outside the Darling and metal2vulkan trees, brought up to their upstreams:
+- Fast-forwarded (no commits of ours): `xbyak` `master` (herumi, 14 commits, `4efdccf26bc0`), `fmt` `main` (fmtlib, 12,
+  `0dc52999e668`), `Catch2` `devel` (catchorg, 1, `a249cd6dbc9a`), `biscuit` `main` (lioncash, 2, `b4bb89a324f7`),
+  `darwin-tools-linux-llvm` `main` (xtool-org, 1, `4ba804b8c77c`) and `iDroid` `main` (tiann, 34, `409148180bd8`).
+- Merged (`--no-ff`): `llvm-project` `xtool` took xtool-org's `xtool` at `9d5585fbf052` (444 commits; merge
+  `70ade89a4fae`). Our one commit there, `97e187f63532` (lld: support Apple platforms), was Kabir Oberai's first
+  version of upstream's `[lld][Darwin] Support Apple platforms`: the merged tree is upstream's.
+- dynarmic (x86sim/dynarmic#16, pin `7943ef156` -> `a5fb17ab1`) pins the new xbyak, fmt, Catch2 and biscuit heads.
+  Its submodules point at the upstreams, not at these forks (darlinghq/dynarmic's `.gitmodules` names the forks), and
+  its pins were far behind them: xbyak v7.33.2 -> v7.48+ (359 commits), fmt 11.1.4 -> 12.2.0+ (742), Catch2 v3.8.0
+  -> v3.16.1+ (295), biscuit 71 (RISC-V only, not built). xbyak (libarm64jit's emitter) and fmt (assert and log
+  messages) reach the phone; Catch2 is dynarmic's tests only. xbyak's `Cpu` detects the features dynarmic uses as
+  before, so `key.rs`' copy of those conditions still matches, and the translation caches keep their key
+  (`kCodegenVersion` unchanged): none of xbyak's encoding fixes is a form dynarmic emits.
+
+Checked by dynarmic's A64 tests and unicorn fuzzers with CPU feature detection on and off (the same results as the
+old pins, assertion for assertion, with the fuzzers' seed and order fixed), `tests/arm64` (fastmem, frint,
+fastdispatch, liveprofile), and an iPhone 18 Pro (iOS 27.2, WSL 2) against main's CI AppImage with only libarm64jit
+swapped, both built the same way (Ubuntu 24.04, clang 23): the same boot time to the home screen with empty
+translation caches (main 51.5 / 46.9 / 46.9 s, the new pins 46.3 / 46.4 / 47.3 s, alternating), Settings scrolls,
+an app installs and launches, #765's cold-Metal-cache launch of opentennis draws with no trap, a WebGL page draws.
+
+Points to know:
+- Nothing pins the iDroid, darwin-tools-linux-llvm or llvm-project branches. iDroid's `x86sim` branch (the retail
+  iPhone gitlink, x86sim `t3/retail-iphone`, parked) was left as it is. `x86sim dev` installs xtool
+  (`tools/dev/pins.toml`), which downloads our `v1.2.0-x86sim.1` toolset release of darwin-tools-linux-llvm, a tag
+  on no branch. That tag and `v1.1.0-x86sim.*` pin llvm-project commits (`71b333ea`, `2a0358b3`: arm64_32 chained
+  fixups in lld, the overflow-index check) that are on no branch of x86sim/llvm-project and that GitHub no longer
+  serves. A new toolset release on upstream's LLVM (its `lld -r`) needs those lld changes written again (the check:
+  `tests/dev/watchos-chained-fixups`), then a tag, a release build, xtool's `darwinToolsVersion` and the
+  `sdk_stamp` in pins.toml.
+- A libarm64jit built on CachyOS doesn't run on a CPU without AVX-512: `-static-libstdc++` links CachyOS's
+  `libstdc++.a`, which is built for x86-64-v4 (`launchd_sim killed by signal 4`). Build it for another machine in
+  Ubuntu 24.04, as CI does.
+
 ### metal2vulkan fetch order 2026-12-14
 
 x86sim/metal2vulkan's `x86sim-fetch-order` (on `x86sim` after #5's merge and its two follow-ups: the linear
