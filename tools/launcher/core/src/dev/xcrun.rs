@@ -123,18 +123,6 @@ fn log_call(var: &str, args: &[String]) {
     }
 }
 
-const PLATFORMS: [(&str, &str, &str); 9] = [
-    ("iphonesimulator", "iPhoneSimulator", "ios-simulator"),
-    ("iphoneos", "iPhoneOS", "ios"),
-    ("appletvsimulator", "AppleTVSimulator", "tvos-simulator"),
-    ("appletvos", "AppleTVOS", "tvos"),
-    ("watchsimulator", "WatchSimulator", "watchos-simulator"),
-    ("watchos", "WatchOS", "watchos"),
-    ("xrsimulator", "XRSimulator", "xros-simulator"),
-    ("xros", "XROS", "xros"),
-    ("macosx", "MacOSX", "macos"),
-];
-
 /// clang's `-target ARCH-apple-OS` for arguments with no target and an -isysroot in an Apple SDK, as Apple's clang reads
 /// the platform from the SDK (`$(xcrun -find cc) -arch arm64 -isysroot .../iPhoneOS.sdk`, RN's ios-configure-glog.sh);
 /// the deployment target stays clang's (-m*-version-min, else the SDK's)
@@ -144,14 +132,9 @@ pub(crate) fn sysroot_target(args: &[String]) -> Option<[String; 2]> {
     }
     let root = args.windows(2).filter(|w| w[0] == "-isysroot").map(|w| w[1].as_str()).next_back()?;
     let sdk = Path::new(root).file_name()?.to_str()?;
-    let os = PLATFORMS.iter().find(|p| sdk.starts_with(p.1))?.2;
+    let os = super::platform::of_dir(sdk)?.triple_os();
     let arch = args.windows(2).filter(|w| w[0] == "-arch").map(|w| w[1].as_str()).next_back().unwrap_or("arm64");
     Some(["-target".into(), format!("{arch}-apple-{os}")])
-}
-
-/// SDK name (or a name it starts with: iphonesimulator27.2) -> (platform dir, clang's OS)
-fn platform_of(sdk: &str) -> Option<(&'static str, &'static str)> {
-    PLATFORMS.iter().find(|p| sdk.starts_with(p.0)).map(|p| (p.1, p.2))
 }
 
 fn exec_do(d: Do) -> Result<i32> {
@@ -216,7 +199,7 @@ fn general(args: &[String], l: &dyn Look) -> Do {
         return Do::Simctl(args[1..].to_vec());
     }
     let bundle = l.bundle();
-    let path_of = |sdk: &str| sdk_path(&bundle, platform_of(sdk).map_or("iPhoneOS", |p| p.0));
+    let path_of = |sdk: &str| sdk_path(&bundle, super::platform::of_sdk(sdk).map_or("iPhoneOS", |p| p.dir));
     // inside a build (Xcode sets SDKROOT to the SDK's path or name) xcrun follows it
     let mut sdk = match l.env("SDKROOT") {
         Some(r) if r.starts_with('/') => {
@@ -280,7 +263,7 @@ fn general(args: &[String], l: &dyn Look) -> Do {
             let mut a = vec![];
             if !rest.iter().any(|x| matches!(x.as_str(), "-target" | "--target") || x.starts_with("--target=") || x.starts_with("-target=")) {
                 let arch = rest.windows(2).filter(|w| w[0] == "-arch").map(|w| w[1].as_str()).next_back().unwrap_or("arm64");
-                a.extend(["-target".to_string(), format!("{arch}-apple-{}", platform_of(&sdk).map_or("macos", |p| p.1))]);
+                a.extend(["-target".to_string(), format!("{arch}-apple-{}", super::platform::of_sdk(&sdk).map_or("macos".into(), |p| p.triple_os()))]);
             }
             if !rest.iter().any(|x| x == "-isysroot") {
                 a.extend(["-isysroot".to_string(), path_of(&sdk).display().to_string()]);
@@ -459,7 +442,7 @@ pub fn run_dotnet(argv: Vec<OsString>) -> Result<i32> {
 
 fn dotnet(args: &[String], l: &dyn Look) -> Do {
     let b = l.bundle();
-    let plat = |sdk: &str| platform_of(sdk).map_or("MacOSX", |p| p.0);
+    let plat = |sdk: &str| super::platform::of_sdk(sdk).map_or("MacOSX", |p| p.dir);
     let version = |p: &str| match l.version(&sdk_path(&b, p).join("SDKSettings.plist")) {
         Some(v) => Do::Out(v, 0),
         None => Do::Err(format!("xcrun: no SDKSettings.plist in {}", sdk_path(&b, p).display()), 1),

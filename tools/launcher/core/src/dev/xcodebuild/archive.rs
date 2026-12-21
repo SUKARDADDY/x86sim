@@ -1,6 +1,7 @@
 //! archive, -exportArchive, -create-xcframework, and what the Darwin SDK bundle answers (-version, -showsdks).
-use super::args::{glob, sim_platform};
+use super::args::glob;
 use super::{die, out, say, sweetpad, Ctx};
+use crate::dev::platform::sim_dir;
 use anyhow::{Context, Result};
 use plist::{Dictionary, Value};
 use serde_json::json;
@@ -9,7 +10,7 @@ use std::process::Command;
 
 /// The SDK's version as Xcode names .xctestrun files (iPhoneSimulator27.2.sdk -> 27.2)
 pub fn sdk_version(sdk: &str) -> String {
-    let vs: Vec<String> = sim_platform(sdk)
+    let vs: Vec<String> = sim_dir(sdk)
         .and_then(|plat| {
             let d = crate::dev::sdks_dir(&sweetpad::sdk_bundle().ok()?, plat);
             Some(
@@ -45,17 +46,8 @@ pub struct Sdk {
 pub fn sdks() -> Vec<Sdk> {
     let Ok(b) = sweetpad::sdk_bundle() else { return vec![] };
     let mut found = vec![];
-    for (plat, title, sdk) in [
-        ("iPhoneOS", "iOS", "iphoneos"),
-        ("iPhoneSimulator", "Simulator - iOS", "iphonesimulator"),
-        ("AppleTVOS", "tvOS", "appletvos"),
-        ("AppleTVSimulator", "Simulator - tvOS", "appletvsimulator"),
-        ("WatchOS", "watchOS", "watchos"),
-        ("WatchSimulator", "Simulator - watchOS", "watchsimulator"),
-        ("XROS", "visionOS", "xros"),
-        ("XRSimulator", "Simulator - visionOS", "xrsimulator"),
-        ("MacOSX", "macOS", "macosx"),
-    ] {
+    for p in &crate::dev::platform::ALL {
+        let (plat, title, sdk) = (p.dir, p.title(), p.sdk);
         let pp = crate::dev::platform_dir(&b, plat);
         for s in glob(pp.join(format!("Developer/SDKs/{plat}*.sdk"))) {
             let n = s.file_name().unwrap().to_string_lossy();

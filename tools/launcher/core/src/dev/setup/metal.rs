@@ -131,24 +131,19 @@ fn find_tool(names: &[&str]) -> Option<PathBuf> {
 }
 
 fn macos_sdk() -> Option<PathBuf> {
-    let sdks_dir = crate::dev::sdks_dir(&sdk_bundle(), "MacOSX");
-    let direct = sdks_dir.join("MacOSX.sdk");
+    find_sdk(&sdk_bundle(), "MacOSX")
+}
+
+/// A platform's SDK in `bundle`: PLAT.sdk, else the newest PLAT<version>.sdk, else the repo's sdks/PLAT.sdk
+fn find_sdk(bundle: &Path, plat: &str) -> Option<PathBuf> {
+    let sdks_dir = crate::dev::sdks_dir(bundle, plat);
+    let direct = sdks_dir.join(format!("{plat}.sdk"));
     if direct.is_dir() {
         return Some(direct);
     }
-    if let Ok(rd) = std::fs::read_dir(&sdks_dir) {
-        let mut cands: Vec<PathBuf> = rd
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("MacOSX") && n.to_string_lossy().ends_with(".sdk")))
-            .collect();
-        cands.sort();
-        if let Some(p) = cands.pop() {
-            return Some(p);
-        }
-    }
-    let repo_sdk = repo_root().join("sdks/MacOSX.sdk");
-    repo_sdk.is_dir().then_some(repo_sdk)
+    let versioned = std::fs::read_dir(&sdks_dir).into_iter().flatten().flatten().map(|e| e.path());
+    let newest = versioned.filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(plat) && n.to_string_lossy().ends_with(".sdk"))).max();
+    newest.or_else(|| Some(repo_root().join("sdks").join(format!("{plat}.sdk"))).filter(|p| p.is_dir()))
 }
 
 /// Compiles `build/metal-shim.c` into `<dst>/libmetalshim.dylib` (macOS x86_64) using clang + ld64.lld + MacOSX.sdk.
@@ -409,46 +404,7 @@ fn sh_quote(s: &str) -> String {
 }
 
 fn resolve_sdk_name(name: &str) -> Option<PathBuf> {
-    let lower = name.to_ascii_lowercase();
-    let plat = if lower.starts_with("iphonesimulator") {
-        "iPhoneSimulator"
-    } else if lower.starts_with("iphoneos") {
-        "iPhoneOS"
-    } else if lower.starts_with("appletvsimulator") {
-        "AppleTVSimulator"
-    } else if lower.starts_with("appletvos") {
-        "AppleTVOS"
-    } else if lower.starts_with("watchsimulator") {
-        "WatchSimulator"
-    } else if lower.starts_with("watchos") {
-        "WatchOS"
-    } else if lower.starts_with("xrsimulator") {
-        "XRSimulator"
-    } else if lower.starts_with("xros") {
-        "XROS"
-    } else if lower.starts_with("macosx") {
-        "MacOSX"
-    } else {
-        return None;
-    };
-    let sdks_dir = crate::dev::sdks_dir(&crate::dev::darwin_bundle(), plat);
-    let direct = sdks_dir.join(format!("{plat}.sdk"));
-    if direct.is_dir() {
-        return Some(direct);
-    }
-    if let Ok(rd) = std::fs::read_dir(&sdks_dir) {
-        let mut cands: Vec<PathBuf> = rd
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(plat) && n.to_string_lossy().ends_with(".sdk")))
-            .collect();
-        cands.sort();
-        if let Some(p) = cands.pop() {
-            return Some(p);
-        }
-    }
-    let repo_sdk = repo_root().join("sdks").join(format!("{plat}.sdk"));
-    repo_sdk.is_dir().then_some(repo_sdk)
+    find_sdk(&crate::dev::darwin_bundle(), crate::dev::platform::of_sdk(&name.to_ascii_lowercase())?.dir)
 }
 
 #[derive(Debug, PartialEq)]

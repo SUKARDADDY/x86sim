@@ -84,7 +84,7 @@ fn swiftbuild(x: &mut Ctx, name: &str, phones: Vec<String>) -> Result<i32> {
     x.temp_events.push(events.clone());
     x.last = super::LastBuild { started: Some(crate::now()), events: Some(events.clone()), ..Default::default() };
     let settings = sweetpad::passthrough(x)?;
-    let rc = match build(&std::env::current_dir()?, &dd, x.a.destination(), &sweetpad::sweetpad()?, &env, &events, &settings, &config) {
+    let rc = match build(&std::env::current_dir()?, &dd, &x.a.destination(), &sweetpad::sweetpad()?, &env, &events, &settings, &config) {
         Ok(rc) => rc,
         Err(e) => {
             say(&format!("{e:#}"));
