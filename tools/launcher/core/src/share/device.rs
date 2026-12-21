@@ -212,20 +212,7 @@ impl Devices {
     /// One change: `{"appearance": "light"}`, `{"content_size": "large"}`, `{"increase_contrast": true}`,
     /// `{"fidelity": "fast"}` or `{"hw_keyboard": false}`
     pub fn set_simulate(&self, inst: &Instance, b: &Value) -> Answer {
-        const SIZES: [&str; 12] = [
-            "extra-small",
-            "small",
-            "medium",
-            "large",
-            "extra-large",
-            "extra-extra-large",
-            "extra-extra-extra-large",
-            "accessibility-medium",
-            "accessibility-large",
-            "accessibility-extra-large",
-            "accessibility-extra-extra-large",
-            "accessibility-extra-extra-extra-large",
-        ];
+        use crate::devctl::SIZES;
         let phase = self.status(&inst.id).map(|s| s.phase).unwrap_or(Phase::Off);
         if matches!(phase, Phase::Starting | Phase::Stopping) {
             return Err(bad(409, "wait until the device has started or stopped"));
