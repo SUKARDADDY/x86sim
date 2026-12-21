@@ -5,12 +5,14 @@
 crates.io.
 
 Changes for x86Sim:
-- The workspace-inherited dependency versions (dioxus, dioxus-rsx, tracing) are written out.
-- A `focus-trap` feature, off here, gates `FOCUS_TRAP_JS` and the components that load it (dialog, alert dialog,
-  popover, and the date picker and calendar, which use the popover). Its `asset!()` bakes the absolute path of its source file into the WebAssembly, so the page's bytes would
-  depend on where cargo keeps the sources, and CI's `build/web.sh --check` couldn't match the committed build. The
-  hub uses native dialogs and popovers anyway: these components run `document::eval`, which the page's CSP refuses.
-- `[lints.rust]` allows dead code and deprecations: with those components left out, some helpers go unused.
-- `dioxus` without its default features, and `dioxus-sdk-time` optional behind a `time` feature (off here, with the
-  context menu, select, combobox and toast that need it): otherwise they turn dioxus' defaults back on for the whole
-  page (its logger, manganis, devtools), about 115 KB of WebAssembly the hub doesn't use.
+- Only the two components the hub uses are kept: the radio group (`radio_group.rs`, ui.rs `Seg`) and the collapsible
+  (`collapsible.rs`, ui.rs `Fold`), with what they need: `collection.rs` (roving focus) less the parts only other
+  components called, and in `lib.rs` the id, controlled-state, cleanup and `merge_attributes` helpers. The other
+  components run JavaScript strings through `document::eval` or set an inline style, which the page's CSP refuses;
+  the hub uses native dialogs, popovers, `<select>` and range inputs instead. Take a component back from the commit
+  above when one is needed.
+- The workspace-inherited dependency versions (dioxus) are written out, and `dioxus` has no default features:
+  otherwise they turn on the logger, manganis, devtools and more for the whole page.
+- Nothing may use manganis `asset!()`: it bakes the absolute path of its source file into the WebAssembly, so the
+  page's bytes would depend on where cargo keeps the sources, and CI's `build/web.sh --check` couldn't match the
+  committed build (upstream's focus-trap script was one).

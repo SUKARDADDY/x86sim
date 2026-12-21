@@ -29,13 +29,6 @@ impl CollectionItemState {
     }
 }
 
-/// A requested initial focus placement.
-#[derive(Clone, Copy)]
-pub(crate) enum CollectionPlacement {
-    First,
-    Last,
-}
-
 /// Group-level options for a collection.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CollectionOptions {
@@ -70,12 +63,6 @@ impl CollectionState {
     /// Whether arrow navigation wraps around the ends of the collection.
     pub(crate) fn loops(&self) -> bool {
         (self.roving_loop)()
-    }
-
-    /// The backing loop signal, for nested collections that inherit the parent's
-    /// looping behavior.
-    pub(crate) fn loop_signal(&self) -> ReadSignal<bool> {
-        self.roving_loop
     }
 
     fn register_item(&mut self, item: CollectionItemState) {
@@ -135,19 +122,6 @@ impl CollectionState {
         }
     }
 
-    pub(crate) fn set_focus_key(&mut self, key: Option<String>) {
-        let index = key.as_deref().and_then(|key| self.index_for_key(key));
-        if let Some(index) = index {
-            self.recent.set(Some(index));
-        }
-        if *self.focused.peek() != index {
-            self.focused.set(index);
-        }
-        if *self.focus_key.peek() != key {
-            self.focus_key.set(key);
-        }
-    }
-
     pub(crate) fn clear_focus(&mut self) {
         self.set_focus(None);
     }
@@ -158,34 +132,6 @@ impl CollectionState {
 
     pub(crate) fn recent_focus(&self) -> Option<usize> {
         (self.recent)()
-    }
-
-    pub(crate) fn recent_focus_or_default(&self) -> usize {
-        self.recent_focus()
-            .filter(|&index| self.is_available(index))
-            .or_else(|| self.selected_available_index())
-            .or_else(|| self.first_available_index())
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn focused_key(&self) -> Option<String> {
-        let focused = self.focused_index()?;
-        let key = (self.focus_key)();
-        let items = self.items.read();
-        match key {
-            Some(key) => items
-                .iter()
-                .find(|item| item.available() && item.key.as_deref() == Some(key.as_str()))
-                .and_then(|item| item.key.clone()),
-            None => items
-                .iter()
-                .find(|item| item.index == focused && item.available())
-                .and_then(|item| item.key.clone()),
-        }
-    }
-
-    pub(crate) fn any_focused(&self) -> bool {
-        self.focused.read().is_some()
     }
 
     pub(crate) fn is_focused(&self, index: usize) -> bool {
@@ -280,42 +226,6 @@ impl CollectionState {
         ));
     }
 
-    /// Move focus to the next available item matching `predicate`, starting from
-    /// the currently focused item. The collection owns the ordering; callers only
-    /// describe which items qualify.
-    pub(crate) fn focus_next_matching(&mut self, predicate: impl Fn(usize) -> bool) {
-        let indices = self.available_indices_matching(predicate);
-        self.set_focus(next_index_after(
-            &indices,
-            self.focused_index(),
-            self.loops(),
-        ));
-    }
-
-    /// Move focus to the previous available item matching `predicate`, starting
-    /// from the currently focused item.
-    pub(crate) fn focus_prev_matching(&mut self, predicate: impl Fn(usize) -> bool) {
-        let indices = self.available_indices_matching(predicate);
-        self.set_focus(prev_index_before(
-            &indices,
-            self.focused_index(),
-            self.loops(),
-        ));
-    }
-
-    pub(crate) fn try_focus_placement(&mut self, placement: CollectionPlacement) -> bool {
-        let index = match placement {
-            CollectionPlacement::First => self.first_available_index(),
-            CollectionPlacement::Last => self.last_available_index(),
-        };
-        if let Some(index) = index {
-            self.set_focus(Some(index));
-            true
-        } else {
-            false
-        }
-    }
-
     fn control_mount_focus(&self, index: usize, controlled_ref: Signal<Option<Rc<MountedData>>>) {
         let controlled_ref = controlled_ref();
         if self.is_focused(index) && self.is_available(index) {
@@ -363,14 +273,6 @@ impl CollectionState {
             .find(|item| item.index == index && item.available())
             .or_else(|| items.iter().find(|item| item.index == index))
             .and_then(|item| item.key.clone())
-    }
-
-    fn index_for_key(&self, key: &str) -> Option<usize> {
-        self.items
-            .peek()
-            .iter()
-            .find(|item| item.key.as_deref() == Some(key) && item.available())
-            .map(|item| item.index)
     }
 
     fn clear_focus_if_unavailable(&mut self, index: usize, key: Option<&str>, available: bool) {
@@ -424,10 +326,6 @@ impl CollectionState {
     }
 }
 
-pub(crate) fn use_collection_provider(roving_loop: ReadSignal<bool>) -> CollectionState {
-    use_collection_provider_with(roving_loop, CollectionOptions::default())
-}
-
 pub(crate) fn use_collection_provider_with(
     roving_loop: ReadSignal<bool>,
     options: CollectionOptions,
@@ -443,16 +341,10 @@ pub(crate) fn use_collection_provider_with(
 pub(crate) struct CollectionItem {
     /// Roving `tabindex` for the item's focusable element (`"0"` or `"-1"`).
     pub(crate) tabindex: Memo<&'static str>,
-    focused: Memo<bool>,
     controlled_ref: Signal<Option<Rc<MountedData>>>,
 }
 
 impl CollectionItem {
-    /// Whether this item is the currently focused one.
-    pub(crate) fn focused(&self) -> bool {
-        (self.focused)()
-    }
-
     /// A mounted handler that lets the collection drive DOM focus for this item.
     /// Attach it to the focusable element.
     pub(crate) fn onmounted(self) -> impl FnMut(MountedEvent) {
@@ -462,7 +354,7 @@ impl CollectionItem {
 }
 
 /// Begin registering one collection item. Chain only the optional inputs the
-/// component actually has — `key`, `disabled`, `hidden`, `selected` — then pass
+/// component actually has — `disabled`, `selected` — then pass
 /// the builder to [`use_item`]. Unset inputs default to "none".
 ///
 /// This is a plain constructor and runs no hooks; the hook is [`use_item`].
@@ -499,18 +391,6 @@ impl CollectionItemBuilder {
         self
     }
 
-    /// The item key, used for focus identity and `focused_key()` lookups.
-    pub(crate) fn key(mut self, key: impl Fn() -> Option<String> + 'static) -> Self {
-        self.key = Rc::new(key);
-        self
-    }
-
-    /// Whether the item is currently hidden (e.g. filtered out or removed).
-    pub(crate) fn hidden(mut self, hidden: impl Fn() -> bool + 'static) -> Self {
-        self.hidden = Rc::new(hidden);
-        self
-    }
-
     /// Whether this item is the selected one. When nothing is focused yet, the
     /// selected item becomes the roving tab stop — mirrors React Aria seeding
     /// `focusedKey` from `firstSelectedKey`.
@@ -520,8 +400,8 @@ impl CollectionItemBuilder {
     }
 }
 
-/// Register an item builder and return its handle: a roving `tabindex`,
-/// `focused()` state, and an `onmounted()` focus handler. This is the hook — it
+/// Register an item builder and return its handle: a roving `tabindex` and an
+/// `onmounted()` focus handler. This is the hook — it
 /// calls `use_effect`/`use_signal`/`use_memo`, so call it unconditionally, once
 /// per render.
 pub(crate) fn use_item(builder: CollectionItemBuilder) -> CollectionItem {
@@ -582,32 +462,11 @@ pub(crate) fn use_item(builder: CollectionItemBuilder) -> CollectionItem {
         let index = index.clone();
         move || collection.roving_tabindex(index())
     });
-    let focused = use_memo(move || collection.is_focused(index()));
 
     CollectionItem {
         tabindex,
-        focused,
         controlled_ref,
     }
-}
-
-pub(crate) fn use_deferred_collection_focus(
-    mut collection: CollectionState,
-    mut placement: Signal<Option<CollectionPlacement>>,
-    active: impl Fn() -> bool + Copy + 'static,
-) {
-    use_effect(move || {
-        if !active() {
-            placement.set(None);
-            return;
-        }
-        let Some(placement_value) = placement() else {
-            return;
-        };
-        if collection.try_focus_placement(placement_value) {
-            placement.set(None);
-        }
-    });
 }
 
 fn sync_item(items: &mut Vec<CollectionItemState>, item: CollectionItemState) {
