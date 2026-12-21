@@ -328,6 +328,68 @@ __attribute__((constructor)) static void shim_prefs_init(void)
 	shim_prefs_group_lookup = (uintptr_t) dlsym(RTLD_DEFAULT, "_CFCreateContainerURLForSecurityApplicationIdentifierGroupIdentifierAndUser");
 }
 
+// x86Sim: FileProvider's +[NSURL(FPAdditions) fp_homeDirectory] and +[NSURL(FPAdditions) fp_personaSharedDirectory]
+// check `geteuid() == 0` and return nil for root, while the underlying `...ForUserID:` methods ignore the uid on the
+// simulator and read SIMULATOR_SHARED_RESOURCES_DIRECTORY. On Apple's simulator every process runs as the Mac user
+// (non-zero uid); under Darling every process is uid 0. Without this, ResolverService
+// (com.apple.FileProviderResolver.Service) hits "Fatal error: Unable to retrieve home URL" (SIGTRAP) on every
+// URLForItemID:reply: call, launchd_sim throttles its respawn by 10 s, and callers such as Settings -> Apps ->
+// Safari (DOCDownloadSettings) freeze on the main thread for ~10 s per retry. When geteuid() == 0 and the original
+// returns nil, forward to the simulator's mobile user (501).
+static id (*shim_fp_home_orig)(id, SEL);
+static id (*shim_fp_persona_orig)(id, SEL);
+static bool shim_fp_home_done;
+static id shim_fp_home(id self, SEL sel)
+{
+	id r = shim_fp_home_orig(self, sel);
+	if (!r && geteuid() == 0) {
+		SEL s = sel_registerName("fp_homeDirectoryForUserID:");
+		if (class_getClassMethod((Class) self, s))
+			return ((id (*)(id, SEL, uid_t)) objc_msgSend)(self, s, (uid_t) 501);
+	}
+	return r;
+}
+static id shim_fp_persona(id self, SEL sel)
+{
+	id r = shim_fp_persona_orig(self, sel);
+	if (!r && geteuid() == 0) {
+		SEL s = sel_registerName("fp_personaSharedDirectoryPathForUserID:");
+		if (class_getClassMethod((Class) self, s)) {
+			id path = ((id (*)(id, SEL, uid_t)) objc_msgSend)(self, s, (uid_t) 501);
+			if (path)
+				return ((id (*)(id, SEL, id, BOOL)) objc_msgSend)(self, sel_registerName("fileURLWithPath:isDirectory:"), path, YES);
+		}
+	}
+	return r;
+}
+static void shim_fp_home_added(const struct mach_header* mh, intptr_t slide)
+{
+	(void) mh; (void) slide;
+	if (__atomic_load_n(&shim_fp_home_done, __ATOMIC_ACQUIRE))
+		return;
+	Class c = objc_getClass("NSURL");
+	if (!c)
+		return;
+	Method m1 = class_getClassMethod(c, sel_registerName("fp_homeDirectory"));
+	Method m2 = class_getClassMethod(c, sel_registerName("fp_personaSharedDirectory"));
+	if (!m1 && !m2)
+		return;
+	if (__atomic_exchange_n(&shim_fp_home_done, true, __ATOMIC_ACQ_REL))
+		return;
+	if (m1) {
+		shim_fp_home_orig = (id (*)(id, SEL)) method_getImplementation(m1);
+		method_setImplementation(m1, (IMP) shim_fp_home);
+	}
+	if (m2) {
+		shim_fp_persona_orig = (id (*)(id, SEL)) method_getImplementation(m2);
+		method_setImplementation(m2, (IMP) shim_fp_persona);
+	}
+}
+__attribute__((constructor)) static void shim_fp_home_init(void)
+{
+	_dyld_register_func_for_add_image(shim_fp_home_added);
+}
+
 // Diagnostics: print every Objective-C exception's name and reason to stderr (os_log may be
 // off), then throw it as usual
 extern void objc_exception_throw(id exception) __attribute__((noreturn));
@@ -1097,6 +1159,8 @@ static void* shim_metal_dlopen(const char* path, int mode)
 		shim_mtllib_added(NULL, 0);
 	if (h && shim_mtlerr_on && !__atomic_load_n(&shim_mtlerr_done, __ATOMIC_ACQUIRE))
 		shim_mtlerr_added(NULL, 0);
+	if (h && !__atomic_load_n(&shim_fp_home_done, __ATOMIC_ACQUIRE))
+		shim_fp_home_added(NULL, 0);
 	if (h) {
 		shim_applibs_load();
 		shim_arkit_load();
