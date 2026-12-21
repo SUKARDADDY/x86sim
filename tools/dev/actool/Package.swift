@@ -31,7 +31,10 @@ let package = Package(
         // extended-gray colors (x86sim/AssetKit#3-#7).
         // An Icon Composer bitmap layer without a fill keeps its pixels in dark, and a gray one is stored as GA8,
         // as actool 27.3 (x86sim/AssetKit#8).
-        .package(url: "https://github.com/x86sim/AssetKit", revision: "5823414263f5b4c2dee92a9a70158ba0f14baede"),
+        // Icon Composer as actool 27.3: fill-specializations and preset fills in dark, "appearance" entries, automatic
+        // gradients, a layer's image and glass per appearance, a color's lightness as written, a group's defaults per
+        // appearance, SVG layers that are light, and the flat icon's color, shading and geometry (x86sim/AssetKit#9-#19).
+        .package(url: "https://github.com/x86sim/AssetKit", revision: "89c669a98f4326f85ae054f721f72e7b29754ba0"),
         .package(url: "https://github.com/tayloraswift/swift-png", from: "4.5.0"),
     ],
     targets: [
