@@ -1158,9 +1158,9 @@
     "func:CreateMLComponents.p28-protocol-generics"
    ],
    "gaps": [
-    "[b: on Dozen, iPad (t3box1, WSL 2, main 4a876fef, r31; the full run, not rerun alone unless marked; these pass on this host's RADV iPhone): p27-trees-networks-metrics: hung: no answer in 211 s; p28-media-readers-poses-detection: differs from Apple's simulator in [\"featureprint err Vision.V...; Apple PASS each]"
+    "[b: slow host (t3box1: WSL 2, Core Ultra 7 155U at 15 W; 2026-12-22, #733 round 3): p27-trees-networks-metrics: over the check's 90 s (no answer in 211 s) on Espresso's CPU engine, no GPU work; 11-18 s on cachy (Ryzen 7 9800X3D, RTX 5090), 45 s there with the device capped to 150% CPU; Apple PASS each]"
    ],
-   "note": "scalers + regressor fit, LogisticRegressionClassifier fit/apply and export to Core ML whose prediction matches (watchOS: no export/compiler). r23: MinMaxScaler appending StandardScaler fitted, written with Estimator.write and read back: same outputs (-1.4031, 0.2339, 1.8708) (Apple and x86Sim PASS, 2026-11-18).",
+   "note": "scalers + regressor fit, LogisticRegressionClassifier fit/apply and export to Core ML whose prediction matches (watchOS: no export/compiler). r23: MinMaxScaler appending StandardScaler fitted, written with Estimator.write and read back: same outputs (-1.4031, 0.2339, 1.8708) (Apple and x86Sim PASS, 2026-11-18). #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
    "r23": true,
    "r31": true,
@@ -2241,10 +2241,8 @@
     "func:MetalKit.mesh-asset-custom-vertex-descriptor",
     "func:MetalKit.p28-mesh-buffers-submeshes"
    ],
-   "gaps": [
-    "[b: on Dozen, iPad (t3box1, WSL 2, main 4a876fef, r31; the full run, not rerun alone unless marked; these pass on this host's RADV iPhone): mtkview-draw-loop-on-screen: MTKView drew 9.2 frames/s; Apple PASS each]"
-   ],
-   "note": "r17: MTKMesh.newMeshes(asset:) with a 24-byte position + normal descriptor, MTKMetalVertexDescriptorFromModelIO, vertex data checked (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "r17: MTKMesh.newMeshes(asset:) with a 24-byte position + normal descriptor, MTKMetalVertexDescriptorFromModelIO, vertex data checked (Apple and x86Sim PASS, 2026-11-18). #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P2 Graphics, 3D, AR & games",
    "r17": true,
    "r31": true,
@@ -2378,10 +2376,8 @@
     "func:MusicUnderstanding.click-track-loudness-rhythm",
     "func:MusicUnderstanding.p28av-key-pace-structure"
    ],
-   "gaps": [
-    "[b: on Dozen, iPad (t3box1, WSL 2, main 4a876fef, r31; the full run, not rerun alone unless marked; these pass on this host's RADV iPhone): p28av-key-pace-structure: process died during this check (crash, or the hang watchdog); Apple PASS each]"
-   ],
-   "note": "120 BPM click track loudness (LUFS) and rhythm on all platforms; rhythm ~120 s under translation. r17: asserts 8 beats ~0.5 s apart, ~120 bpm (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "120 BPM click track loudness (LUFS) and rhythm on all platforms; rhythm ~120 s under translation. r17: asserts 8 beats ~0.5 s apart, ~120 bpm (Apple and x86Sim PASS, 2026-11-18). #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P1 Media & AV",
    "r17": true,
    "r31": true,
@@ -3216,13 +3212,12 @@
     "func:SwiftUICore.p28-foreach-sections-subviews",
     "func:SwiftUICore.p28-text-formatting-hierarchy"
    ],
-   "gaps": [
-    "[b: on Dozen, iPad (t3box1, WSL 2, main 4a876fef, r31; the full run, not rerun alone unless marked; these pass on this host's RADV iPhone): p27-text-renderer-symbols: renderer: lines 5 runs 5 glyphs 48, 0 dark pixels in 80x84; Apple PASS each]"
-   ],
+   "gaps": [],
    "package": "P6 UI frameworks depth & platform UI",
    "r31": true,
    "rejudged": false,
-   "status": "covered"
+   "status": "covered",
+   "note": "#733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank). SwiftUICore.p27-text-renderer-symbols: the check read its images through p6Px, one draw of the whole IOSurface-backed image per pixel (~10k draws, each a round trip to the IOSurface service): over its 20 s on t3box1 (40 s). It draws each image once now; Apple PASS (xrOS 739 ms, iPad 512 ms), the same counts."
   },
   "Symbols": {
    "existing_checks": [
@@ -3573,10 +3568,9 @@
     "func:Vision.p28-vn-coreml-text-video"
    ],
    "gaps": [
-    "[c] faces/landmarks/body/hand/classify/saliency: Apple sim has no inference context - checks accept the error (done)",
-    "[b: on Dozen, iPad (t3box1, WSL 2, main 4a876fef, r31; the full run, not rerun alone unless marked; these pass on this host's RADV iPhone): p27-swift-performall-observations: timed out after 90 s; p27-vn-request-classes: requests differ from Apple's simulator: faceRects:0 faceLandm...; Apple PASS each]"
+    "[c] faces/landmarks/body/hand/classify/saliency: Apple sim has no inference context - checks accept the error (done)"
    ],
-   "note": "rectangles/contours, translational registration recovers the shift, horizon; NN requests complete-or-error like Apple (saliency NSOSStatus -1). P11: identity homography for the test pair, VNGenerateOpticalFlowRequest fails com.apple.Vision 9 (Apple and x86Sim PASS, 2026-11-18).",
+   "note": "rectangles/contours, translational registration recovers the shift, horizon; NN requests complete-or-error like Apple (saliency NSOSStatus -1). P11: identity homography for the test pair, VNGenerateOpticalFlowRequest fails com.apple.Vision 9 (Apple and x86Sim PASS, 2026-11-18). #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
    "r15": true,
    "r31": true,
@@ -9077,10 +9071,8 @@
     "func:Charts.axis-label-positions-pixels",
     "func:Charts.chart3d-points-render"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): bar-scale-sector-pie-pixels: sectors right [255, 255, 255, 255] bottom-left [255, 255, 255... (alone too); Apple PASS each; 2026-12-22, main ec393553 with x86sim/mesa#6: p27-vectorized-plots-pixels, p28-marks-axes-scroll and p28-scale-range-conditional pass, this one still fails: bar top at y -1 of 200]"
-   ],
-   "note": "BarMark scale and SectorMark pie sectors asserted by pixel colour on all four platforms. r20: a RuleMark at x 7.5 of 0...10 drawn at 0.749 of the plot width (ImageRenderer, chartXSelection set); a scrollable chart is a ScrollView ImageRenderer leaves blank (Apple too) (Apple and x86Sim PASS, 2026-11-18). r21: a 100-unit chart with chartScrollableAxes, chartXVisibleDomain(length: 10) and chartScrollPosition(initialX: 50) is all red (x 50..<60) in a window; ImageRenderer draws a scrollable chart empty (both simulators) (Apple and x86Sim PASS, 2026-11-18). r22: x axis value labels at 0, 50 and 100 drawn by ImageRenderer: \"100\" at the trailing edge is dropped, the dark-pixel runs of \"0\" / \"50\" are asserted per platform (iOS/visionOS 5-9,205-216, tvOS 5-16,206-230, watchOS 3-6,203-211) (Apple and x86Sim PASS, 2026-11-18). r23: a Chart3D of points drawn by ImageRenderer (200x200, fully inked) (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "BarMark scale and SectorMark pie sectors asserted by pixel colour on all four platforms. r20: a RuleMark at x 7.5 of 0...10 drawn at 0.749 of the plot width (ImageRenderer, chartXSelection set); a scrollable chart is a ScrollView ImageRenderer leaves blank (Apple too) (Apple and x86Sim PASS, 2026-11-18). r21: a 100-unit chart with chartScrollableAxes, chartXVisibleDomain(length: 10) and chartScrollPosition(initialX: 50) is all red (x 50..<60) in a window; ImageRenderer draws a scrollable chart empty (both simulators) (Apple and x86Sim PASS, 2026-11-18). r22: x axis value labels at 0, 50 and 100 drawn by ImageRenderer: \"100\" at the trailing edge is dropped, the dark-pixel runs of \"0\" / \"50\" are asserted per platform (iOS/visionOS 5-9,205-216, tvOS 5-16,206-230, watchOS 3-6,203-211) (Apple and x86Sim PASS, 2026-11-18). r23: a Chart3D of points drawn by ImageRenderer (200x200, fully inked) (Apple and x86Sim PASS, 2026-11-18). #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P6 UI frameworks depth & platform UI",
    "r20": true,
    "r21": true,
@@ -9469,9 +9461,9 @@
     "func:CreateMLComponents.pipeline-append-write-read"
    ],
    "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): p27-trees-networks-metrics: timed out after 90 s (alone too); p28-media-readers-poses-detection: no result (process dies or hangs) (alone too); p28-protocol-generics: own image feature extractor [0.0, 0.0, 0.0]; p28-time-series: timed out after 90 s (alone too); Apple PASS each]"
+    "[b: slow host (t3box1: WSL 2, Core Ultra 7 155U at 15 W; 2026-12-22, #733 round 3): p27-trees-networks-metrics, p28-time-series: over the check's 90 s (146-164 s) on Espresso's CPU engine, no GPU work; 11-18 s on cachy (Ryzen 7 9800X3D, RTX 5090), 45 s there with the device capped to 150% CPU; Apple PASS each]"
    ],
-   "note": "scalers + regressor fit, LogisticRegressionClassifier fit/apply and export to Core ML whose prediction matches (watchOS: no export/compiler). r23: MinMaxScaler appending StandardScaler fitted, written with Estimator.write and read back: same outputs (-1.4031, 0.2339, 1.8708) (Apple and x86Sim PASS, 2026-11-18).",
+   "note": "scalers + regressor fit, LogisticRegressionClassifier fit/apply and export to Core ML whose prediction matches (watchOS: no export/compiler). r23: MinMaxScaler appending StandardScaler fitted, written with Estimator.write and read back: same outputs (-1.4031, 0.2339, 1.8708) (Apple and x86Sim PASS, 2026-11-18). #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
    "r23": true,
    "r31": true,
@@ -10387,10 +10379,8 @@
    "existing_checks": [
     "func:MusicUnderstanding.click-track-loudness-rhythm"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): p28av-key-pace-structure: timed out after 240 s (alone too); Apple PASS each]"
-   ],
-   "note": "120 BPM click track loudness (LUFS) and rhythm on all platforms; rhythm ~120 s under translation. r17: asserts 8 beats ~0.5 s apart, ~120 bpm (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "120 BPM click track loudness (LUFS) and rhythm on all platforms; rhythm ~120 s under translation. r17: asserts 8 beats ~0.5 s apart, ~120 bpm (Apple and x86Sim PASS, 2026-11-18). #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P1 Media & AV",
    "r17": true,
    "r31": true,
@@ -10842,10 +10832,8 @@
     "func:SoundAnalysis.file-analyzer-windows",
     "func:SoundAnalysis.custom-mlmodel-classifier"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): classify-sound: no classification; custom-mlmodel-classifier: no classification (tone); file-analyzer-windows: analyze true, error Optional(Error Domain=com.apple.SoundAnal...; p28av-classify-window-constraint: classifications 0; Apple PASS each]"
-   ],
-   "note": "stream classification (303 classes) + SNAudioFileAnalyzer windows/overlap. r18: an MLSoundClassifier (sine vs noise) in SNClassifySoundRequest(mlModel:): a generated sine is tone, noise is noise (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "stream classification (303 classes) + SNAudioFileAnalyzer windows/overlap. r18: an MLSoundClassifier (sine vs noise) in SNClassifySoundRequest(mlModel:): a generated sine is tone, noise is noise (Apple and x86Sim PASS, 2026-11-18). #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
    "r18": true,
    "r31": true,
@@ -10875,10 +10863,8 @@
     "func:SpriteKit.scene-physics-actions",
     "func:SpriteKit.skview-shader-emitter-tilemap-atlas"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): skview-shader-emitter-tilemap-atlas: tile map pixels [0, 255, 0, 255] [0, 255, 0, 255] (64x64); Apple PASS each]"
-   ],
-   "note": "SKView frame loop, SKShader pixels, atlas, tile map, emitter samples, scene physics/actions.",
+   "gaps": [],
+   "note": "SKView frame loop, SKShader pixels, atlas, tile map, emitter samples, scene physics/actions. #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P2 Graphics, 3D, AR & games",
    "r31": true,
    "rejudged": true,
@@ -10977,13 +10963,12 @@
    "existing_checks": [
     "func:SwiftUICore.color-path-spring-geometry"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): p27-text-renderer-symbols: timed out after 20 s (alone too); Apple PASS each]"
-   ],
+   "gaps": [],
    "package": "P6 UI frameworks depth & platform UI",
    "r31": true,
    "rejudged": false,
-   "status": "covered"
+   "status": "covered",
+   "note": "#733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank). SwiftUICore.p27-text-renderer-symbols: the check read its images through p6Px, one draw of the whole IOSurface-backed image per pixel (~10k draws, each a round trip to the IOSurface service): over its 20 s on t3box1 (40 s). It draws each image once now; Apple PASS (xrOS 739 ms, iPad 512 ms), the same counts."
   },
   "Symbols": {
    "existing_checks": [
@@ -11213,10 +11198,9 @@
     "func:Vision.optical-flow-homographic"
    ],
    "gaps": [
-    "[c] faces/landmarks/body/hand/classify/saliency: Apple sim has no inference context - checks accept the error (done)",
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): ocr-rectangles-featureprint: rectangle not found; optical-flow-homographic: optical flow NSOSStatusErrorDomain -108; p27-swift-performall-observations: no result (process dies or hangs) (alone too); p27-vn-request-classes: no result (process dies or hangs) (alone too); p28-swift-detectors: no result (process dies or hangs) (alone too); saliency-faces-poses-classify: no result (process dies or hangs) (alone too); swift-requests-rectangles-contours: no rectangle; translational-registration-horizon: alignment -0.0, 0.0; Apple PASS each]"
+    "[c] faces/landmarks/body/hand/classify/saliency: Apple sim has no inference context - checks accept the error (done)"
    ],
-   "note": "rectangles/contours, translational registration recovers the shift, horizon; NN requests complete-or-error like Apple (saliency NSOSStatus -1). P11: identity homography for the test pair (Apple too), optical flow computed (2597 moving px, mean 6.8, 3.8); x86Sim's zero field was CoreImage's stitchable VNCIMultiplicationFilter kernel failing to compile (libComposeFilters not found through the symlinked GPUCompiler Libraries directory), fixed in arm64jit r16 (Apple and x86Sim PASS, 2026-11-18).",
+   "note": "rectangles/contours, translational registration recovers the shift, horizon; NN requests complete-or-error like Apple (saliency NSOSStatus -1). P11: identity homography for the test pair (Apple too), optical flow computed (2597 moving px, mean 6.8, 3.8); x86Sim's zero field was CoreImage's stitchable VNCIMultiplicationFilter kernel failing to compile (libComposeFilters not found through the symlinked GPUCompiler Libraries directory), fixed in arm64jit r16 (Apple and x86Sim PASS, 2026-11-18). #733 round 3 (2026-12-22, t3box1: WSL 2, Dozen): the Dozen gap's checks pass there, one launch each, with darling-xnu#26 (a simulator process reads kern.hv_vmm_present 0; under WSL 2 Espresso saw a VM, ran Vision's face networks on its CPU engine and the app died there; SoundAnalysis classified nothing) and #841 (mtlvk: a mirror's copy to the GPU keeps an earlier command buffer's writes: a 4:2:0 surface's planes came back blank).",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
    "r15": true,
    "r16": true,
