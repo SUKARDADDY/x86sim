@@ -10869,10 +10869,8 @@
     "func:Speech.speech-analyzer-transcribe-file",
     "func:Speech.audio-buffer-request"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): recognize-synthesized-file: no result in 90 s (task state 0) (alone too); x86Sim shows the speech recognition prompt (left up, over later checks: pr-assets sdkcov-p30/x86-xros-speech-prompt.png) where Apple answers kLSRErrorDomain 300 at once; Apple PASS each; r32: the iPad's cause (its synthesis never finished: #726) is fixed, visionOS not rerun since]"
-   ],
-   "note": "done: recognize-synthesized-file asserts fox transcript or kLSRErrorDomain 300; SpeechAnalyzer reports assets unsupported on iOS/tvOS/visionOS like Apple. r16: the buffer path answers kLSRErrorDomain 300 like the URL request (Apple's iOS simulator: no answer within 60 s; both accepted) (Apple and x86Sim PASS, 2026-11-18). r17: asserts AssetInventory unsupported and SpeechTranscriber unavailable (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "done: recognize-synthesized-file asserts fox transcript or kLSRErrorDomain 300; SpeechAnalyzer reports assets unsupported on iOS/tvOS/visionOS like Apple. r16: the buffer path answers kLSRErrorDomain 300 like the URL request (Apple's iOS simulator: no answer within 60 s; both accepted) (Apple and x86Sim PASS, 2026-11-18). r17: asserts AssetInventory unsupported and SpeechTranscriber unavailable (Apple and x86Sim PASS, 2026-11-18). r33 (#730): recognize-synthesized-file answers kLSRErrorDomain 300 with a TCC preflight only, no prompt, as Apple, on a fresh Vision Pro once its Siri asset set is installed (corespeechd, siriknowledged, assistant_cdmd in the job list; decmpfs files read back their data: libsimshim) (t3box1, WSL 2).",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
    "r16": true,
    "r17": true,
