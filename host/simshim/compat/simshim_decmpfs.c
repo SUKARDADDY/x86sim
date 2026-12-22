@@ -23,10 +23,6 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
-#define DYLD_INTERPOSE(_replacement, _replacee) \
-	__attribute__((used)) static struct { const void* replacement; const void* replacee; } _interpose_##_replacee \
-	__attribute__((section("__DATA,__interpose"))) = { (const void*) (unsigned long) &_replacement, (const void*) (unsigned long) &_replacee };
-
 enum { CHUNK = 65536 };
 enum { NONE, EXPANDED, OTHER };  // decmpfs_expand: no header, decompressed into the data fork, a type not handled here
 static const compression_algorithm kLZVN = (compression_algorithm) 0x900;  // libcompression's LZVN (not in its header)
