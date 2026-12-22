@@ -9316,10 +9316,8 @@
     "func:CoreImage.heif-raw-text-detector",
     "func:CoreImage.cikernel-metal-library"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): color-kernel-processor-kernel: inverted pixel [0, 0, 0, 0]; detector-rectangle-face: rectangles []; heif-raw-text-detector: HEIF back (64.0, 48.0) left [0, 0, 0, 0] right [0, 0, 0, 0]; metal-vs-software-filter-chain: area average [0, 0, 0] vs CPU mean [127, 0, 127] (alone too); p27-barcode-descriptors-kernels-destinations: regenerated QR reads nil; Apple PASS each]"
-   ],
-   "note": "P11: CIColorKernel from source, CIImageProcessorKernel CPU buffer path (Apple and x86Sim PASS, 2026-11-18). r16: CoreImage [[stitchable]] kernels (composeImageFilterFunctionsFromModules) compile on x86Sim since the libComposeFilters dlopen fix (Vision optical flow on visionOS). r17: CIDetector rectangle bounds on a drawn rectangle, no face in it (Apple and x86Sim PASS, 2026-11-18). r24: HEIF written and read back by pixels, DNG not writable by ImageIO, junk RAW data still gets a filter, camera models (tvOS 0), CIDetector text: 1 feature with 8 sub-features (CIKernel from a Metal library and a face image still open) (Apple and x86Sim PASS, 2026-11-18). r26: CIColorKernel / CIWarpKernel from a compiled Metal library (stitchable kernels built per platform with the Metal Toolchain, res/sdkcovCI.sh) read back by pixels (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "P11: CIColorKernel from source, CIImageProcessorKernel CPU buffer path (Apple and x86Sim PASS, 2026-11-18). r16: CoreImage [[stitchable]] kernels (composeImageFilterFunctionsFromModules) compile on x86Sim since the libComposeFilters dlopen fix (Vision optical flow on visionOS). r17: CIDetector rectangle bounds on a drawn rectangle, no face in it (Apple and x86Sim PASS, 2026-11-18). r24: HEIF written and read back by pixels, DNG not writable by ImageIO, junk RAW data still gets a filter, camera models (tvOS 0), CIDetector text: 1 feature with 8 sub-features (CIKernel from a Metal library and a face image still open) (Apple and x86Sim PASS, 2026-11-18). r26: CIColorKernel / CIWarpKernel from a compiled Metal library (stitchable kernels built per platform with the Metal Toolchain, res/sdkcovCI.sh) read back by pixels (Apple and x86Sim PASS, 2026-11-18). r33 (#733): passes on Dozen (t3box1, WSL 2) with the visionOS metalhostd rebuilt from the current vkmtl.m; the stale one (2026-11-27) made mtlvk copy every mirror around every command buffer and missed #309 frame fixes.",
    "package": "P2 Graphics, 3D, AR & games",
    "r15": true,
    "r16": true,
@@ -10249,10 +10247,8 @@
     "func:Metal.texture-view-swizzle-fence",
     "func:Metal.parallel-encoder-stencil"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): p27-reflection-types-function-descriptors: kernel results v0 [0.0, 1.0, 2.0, 3.0] v1 [10.0, 10.0, 10.0, ...; Apple PASS each; 2026-12-22, main ec393553 with x86sim/mesa#6: parallel-encoder-stencil passes, this one still fails]"
-   ],
-   "note": "Strong render/compute checks plus asserted Apple-sim answers: feature set, no Metal 4/MTLIO/tensor classes, binary archive not serialized, dynamic libraries refused, no function pointers/raytracing/mesh/tile/ICB, residency set nil, capture refused, log state refused, no rate map. P11: a swizzled texture view read by a kernel, an MTLFence between two compute encoders (Apple and x86Sim PASS, 2026-11-18). r17: two sub-encoders of a parallel render encoder in creation order, the first marking stencil, the second drawing where stencil == 1 (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "Strong render/compute checks plus asserted Apple-sim answers: feature set, no Metal 4/MTLIO/tensor classes, binary archive not serialized, dynamic libraries refused, no function pointers/raytracing/mesh/tile/ICB, residency set nil, capture refused, log state refused, no rate map. P11: a swizzled texture view read by a kernel, an MTLFence between two compute encoders (Apple and x86Sim PASS, 2026-11-18). r17: two sub-encoders of a parallel render encoder in creation order, the first marking stencil, the second drawing where stencil == 1 (Apple and x86Sim PASS, 2026-11-18). r33 (#733): passes on Dozen (t3box1, WSL 2) with the visionOS metalhostd rebuilt from the current vkmtl.m; the stale one (2026-11-27) made mtlvk copy every mirror around every command buffer and missed #309 frame fixes.",
    "package": "P2 Graphics, 3D, AR & games",
    "r15": true,
    "r17": true,
@@ -10266,10 +10262,8 @@
     "func:MetalKit.mesh-asset-custom-vertex-descriptor",
     "func:MetalKit.mtkview-draw-loop-on-screen"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): mtkview-draw-loop-on-screen: on-screen pixel [0, 0, 0, 0] (expected the cleared red) (alone too); Apple PASS each]"
-   ],
-   "note": "r17: MTKMesh.newMeshes(asset:) with a 24-byte position + normal descriptor, MTKMetalVertexDescriptorFromModelIO, vertex data checked (Apple and x86Sim PASS, 2026-11-18). r17: the iOS MTKView draw-loop check ported (tvOS 60 fps, visionOS 30 fps on both, screen pixel red) (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "r17: MTKMesh.newMeshes(asset:) with a 24-byte position + normal descriptor, MTKMetalVertexDescriptorFromModelIO, vertex data checked (Apple and x86Sim PASS, 2026-11-18). r17: the iOS MTKView draw-loop check ported (tvOS 60 fps, visionOS 30 fps on both, screen pixel red) (Apple and x86Sim PASS, 2026-11-18). r33 (#733): passes on Dozen (t3box1, WSL 2) with the visionOS metalhostd rebuilt from the current vkmtl.m; the stale one (2026-11-27) made mtlvk copy every mirror around every command buffer and missed #309 frame fixes.",
    "package": "P2 Graphics, 3D, AR & games",
    "r17": true,
    "r31": true,
@@ -10757,10 +10751,8 @@
     "func:SceneKit.renderer-shadows-particles",
     "func:SceneKit.audio-source-player"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): animation-player-morpher-skinner: animation after 0.5 s on screen: x 0.0; Apple PASS each]"
-   ],
-   "note": "Offscreen pixels, physics contact + hit tests, .scn/usdz load, animation player/morpher/skinner, shader modifier/SCNProgram/technique; watchOS: scene graph here, physics via _SceneKit_SwiftUI. P11: SCNRenderer snapshots: a shadow-casting light darkens the scene, a particle system is visible (Apple and x86Sim PASS, 2026-11-18). r17: SCNAudioSource from a WAV loaded, an SCNAudioPlayer on a node (AVAudioPlayerNode), removed (Apple and x86Sim PASS, 2026-11-18).",
+   "gaps": [],
+   "note": "Offscreen pixels, physics contact + hit tests, .scn/usdz load, animation player/morpher/skinner, shader modifier/SCNProgram/technique; watchOS: scene graph here, physics via _SceneKit_SwiftUI. P11: SCNRenderer snapshots: a shadow-casting light darkens the scene, a particle system is visible (Apple and x86Sim PASS, 2026-11-18). r17: SCNAudioSource from a WAV loaded, an SCNAudioPlayer on a node (AVAudioPlayerNode), removed (Apple and x86Sim PASS, 2026-11-18). r33 (#733): passes on Dozen (t3box1, WSL 2) with the visionOS metalhostd rebuilt from the current vkmtl.m; the stale one (2026-11-27) made mtlvk copy every mirror around every command buffer and missed #309 frame fixes.",
    "package": "P2 Graphics, 3D, AR & games",
    "r15": true,
    "r17": true,
