@@ -71,15 +71,22 @@ pub fn repo_root() -> PathBuf {
     if let Ok(r) = std::env::var("X86SIM_ROOT") {
         return PathBuf::from(r);
     }
-    // a build in place (<root>/tools/launcher/target/release/<exe>, as in the AppImage's data dir): that root
-    if let Some(r) = std::env::current_exe().ok().and_then(|e| e.ancestors().nth(5).map(Path::to_path_buf)) {
-        if r.join("cli/lib/config.sh").exists() {
-            return r;
-        }
+    if let Some(r) = std::env::current_exe().ok().and_then(|e| in_place_root(&e)) {
+        return r;
     }
     // tools/launcher/core -> repo
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     here.ancestors().nth(3).map(Path::to_path_buf).unwrap_or(here)
+}
+
+/// The root of a build in place (<root>/tools/launcher/target/release/<exe>). In the AppImage's data dir the exe's
+/// real path (/proc/self/exe) is the payload copy, <data>/app/<version>/tools/...: the root is the data dir, as AppRun
+/// sets it, which holds var/ and runtimes/ (the payload copy's own var/ is empty). A wrapper from `x86sim dev setup`
+/// runs this exe without AppRun (#809).
+fn in_place_root(exe: &Path) -> Option<PathBuf> {
+    let r = exe.ancestors().nth(5).filter(|r| r.join("cli/lib/config.sh").exists())?;
+    let data = r.parent().filter(|a| a.file_name().is_some_and(|n| n == "app") && r.join(".complete").exists()).and_then(Path::parent);
+    Some(data.unwrap_or(r).to_path_buf())
 }
 
 /// $X86SIM_SCRATCH as config.sh settles it (an AppImage install: its cache dir; a checkout: ~/scratch/x86sim)
@@ -2515,6 +2522,26 @@ fn first_worker_error(work: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_place_root_of_an_appimage_payload_is_its_data_dir() {
+        let t = crate::dev::testutil::tmp("in-place-root");
+        let exe = "tools/launcher/target/release/x86sim";
+        // a checkout: its own root
+        let co = t.join("checkout");
+        std::fs::create_dir_all(co.join("cli/lib")).unwrap();
+        std::fs::write(co.join("cli/lib/config.sh"), "").unwrap();
+        assert_eq!(in_place_root(&co.join(exe)), Some(co.clone()));
+        // AppRun's data dir: tools -> app/<version>/tools, the exe's real path is in the payload copy (#809)
+        let app = t.join("data/app/1.2.3");
+        std::fs::create_dir_all(app.join("cli/lib")).unwrap();
+        std::fs::write(app.join("cli/lib/config.sh"), "").unwrap();
+        std::fs::write(app.join(".complete"), "").unwrap();
+        assert_eq!(in_place_root(&app.join(exe)), Some(t.join("data")));
+        // a build outside any root
+        assert_eq!(in_place_root(&t.join("elsewhere").join(exe)), None);
+        let _ = std::fs::remove_dir_all(&t);
+    }
 
     #[test]
     fn image_cleanup_leaves_a_publishing_layout_for_its_readers() {
