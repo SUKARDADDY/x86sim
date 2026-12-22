@@ -452,7 +452,15 @@ The simulator resolves names through the host's mDNSResponder socket (`/var/run/
 Resolve, so apps on one device can advertise and connect; and, as the Mac's daemon does for Apple's simulator, Browse,
 Resolve, QueryRecord and GetAddrInfo of `.local` also ask the host's network by multicast DNS (services/mdnsnet.rs:
 port 5353 shared with avahi, a TTL cache of every record heard), so a phone finds the host's and the LAN's services
-(an Expo Metro's `_expo._tcp`). The phone's own registrations are not advertised to the LAN.
+(an Expo Metro's `_expo._tcp`). The other way, as the Mac's daemon announces what Apple's simulator registers, a
+registration (not a local-only one) is announced on that socket (RFC 6762/6763: probed, renamed on a conflict, queries
+answered, goodbyes when its app ends or the phone stops) as PTR, SRV, TXT and the host name `<host>-<phone>.local.`
+(the boot passes the phone's name; each phone probes its own, so phones on one host never share it) with the addresses
+multicast goes out from. Darling makes no network namespace, so an app's listener is on the host's address and port,
+in userns and system mode alike. `X86SIM_MDNS_ANNOUNCE`: `auto` (default; off on WSL 2 without mirrored networking,
+whose LAN neither hears its multicast nor reaches its ports), `1`, `0`. The responder drops the packets it sent itself
+when the multicast loop brings them back, so a phone neither finds its own services twice nor conflicts with itself;
+another phone on the host is a peer like any on the LAN.
 Network state (what a Mac's configd publishes) comes from core `mksimdevice.rs` (the Linux default-route
 interface as Setup:/State: keys), loaded by `host/netconfig` into a second `configd_sim` registered as
 `com.apple.SystemConfiguration.configd` (`com.x86sim.host-configd`), which the simulator's configd_sim mirrors

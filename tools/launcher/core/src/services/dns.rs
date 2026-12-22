@@ -238,7 +238,7 @@ fn parse_reply(m: &[u8], id: u16, qname: &[u8], qtype: u16, tcp: bool) -> Option
     }
 }
 
-fn rand16() -> u16 {
+pub fn rand16() -> u16 {
     std::collections::hash_map::RandomState::new().build_hasher().finish() as u16
 }
 
@@ -312,39 +312,80 @@ pub fn resolve(conf: &Conf, name: &str, qtype: u16) -> Lookup {
     }
 }
 
-/// A multicast DNS query (RFC 6762: id 0, no flags) for each (name, type), class IN, QM; None if a name is invalid
-pub fn mdns_query(questions: &[(&str, u16)]) -> Option<Vec<u8>> {
-    let mut m = [[0u8, 0], [0, 0], (questions.len() as u16).to_be_bytes(), [0, 0], [0, 0], [0, 0]].concat();
-    for (name, t) in questions {
-        m.extend([&name_to_wire(name)?[..], &t.to_be_bytes(), &[0, 1]].concat());
-    }
-    Some(m)
+/// A record this host sends by multicast DNS: owner and rdata in wire form, the cache-flush bit (RFC 6762 10.2: set
+/// on the records of a name only this host holds)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rr {
+    pub owner: Vec<u8>,
+    pub rtype: u16,
+    pub flush: bool,
+    pub ttl: u32,
+    pub rdata: Vec<u8>,
 }
 
-/// Every record of a multicast DNS response (answers and additional records alike, as mDNS caches them): owner as
-/// text, rdata with names expanded, TTL (0: a goodbye); the cache-flush bit dropped. None: not a response, or garbled.
-pub fn mdns_records(m: &[u8]) -> Option<Vec<Record>> {
-    if u16_at(m, 2)? & 0x8000 == 0 {
-        return None;
+/// A multicast DNS question: name in wire form, type, the unicast-response bit (QU)
+pub type Question = (Vec<u8>, u16, bool);
+
+/// A multicast DNS message (RFC 6762: id 0; a response is authoritative): the questions, then the answer, authority
+/// and additional records, class IN, names uncompressed
+pub fn mdns_message(response: bool, questions: &[Question], sections: [&[Rr]; 3]) -> Vec<u8> {
+    let class = |top: bool| (1u16 | if top { 0x8000 } else { 0 }).to_be_bytes();
+    let flags: u16 = if response { 0x8400 } else { 0 };
+    let mut m = [[0u8, 0], flags.to_be_bytes(), (questions.len() as u16).to_be_bytes()].concat();
+    for s in sections {
+        m.extend((s.len() as u16).to_be_bytes());
     }
-    let n = (6..=10).step_by(2).map(|o| u16_at(m, o).map(usize::from)).sum::<Option<usize>>()?;
+    for (name, t, qu) in questions {
+        m.extend([&name[..], &t.to_be_bytes(), &class(*qu)].concat());
+    }
+    for r in sections.iter().flat_map(|s| s.iter()) {
+        m.extend([&r.owner[..], &r.rtype.to_be_bytes(), &class(r.flush), &r.ttl.to_be_bytes(), &(r.rdata.len() as u16).to_be_bytes(), &r.rdata].concat());
+    }
+    m
+}
+
+/// A multicast DNS query for each (name, type), QM; None if a name is invalid
+pub fn mdns_query(questions: &[(&str, u16)]) -> Option<Vec<u8>> {
+    let q = questions.iter().map(|(name, t)| Some((name_to_wire(name)?, *t, false))).collect::<Option<Vec<_>>>()?;
+    Some(mdns_message(false, &q, [&[], &[], &[]]))
+}
+
+/// A multicast DNS message as received: its questions and the records of each section (owner as text, rdata with
+/// names expanded, TTL 0: a goodbye; the cache-flush bit dropped)
+pub struct Mdns {
+    pub response: bool,
+    pub questions: Vec<Question>,
+    pub answers: Vec<Record>,
+    pub authority: Vec<Record>,
+    pub additional: Vec<Record>,
+}
+
+/// None: garbled
+pub fn mdns_parse(m: &[u8]) -> Option<Mdns> {
+    let count = |o: usize| u16_at(m, o).map(usize::from);
     let mut o = 12;
-    for _ in 0..u16_at(m, 4)? {
-        o = read_name(m, o)?.1 + 4;
-    }
-    let mut out = vec![];
-    for _ in 0..n {
+    let mut questions = vec![];
+    for _ in 0..count(4)? {
         let (l, e) = read_name(m, o)?;
-        let (t, ttl, len) = (u16_at(m, e)?, u32::from_be_bytes(m.get(e + 4..e + 8)?.try_into().ok()?), u16_at(m, e + 8)? as usize);
-        if e + 10 + len > m.len() {
-            return None;
-        }
-        if u16_at(m, e + 2)? & 0x7FFF == 1 {
-            out.push(Record { owner: name_text(&l), rtype: t, rdata: rdata_expanded(m, e + 10, len, t)?, ttl });
-        }
-        o = e + 10 + len;
+        questions.push((labels_wire(&l), u16_at(m, e)?, u16_at(m, e + 2)? & 0x8000 != 0));
+        o = e + 4;
     }
-    Some(out)
+    let mut sections: [Vec<Record>; 3] = Default::default();
+    for (i, out) in sections.iter_mut().enumerate() {
+        for _ in 0..count(6 + 2 * i)? {
+            let (l, e) = read_name(m, o)?;
+            let (t, ttl, len) = (u16_at(m, e)?, u32::from_be_bytes(m.get(e + 4..e + 8)?.try_into().ok()?), u16_at(m, e + 8)? as usize);
+            if e + 10 + len > m.len() {
+                return None;
+            }
+            if u16_at(m, e + 2)? & 0x7FFF == 1 {
+                out.push(Record { owner: name_text(&l), rtype: t, rdata: rdata_expanded(m, e + 10, len, t)?, ttl });
+            }
+            o = e + 10 + len;
+        }
+    }
+    let [answers, authority, additional] = sections;
+    Some(Mdns { response: u16_at(m, 2)? & 0x8000 != 0, questions, answers, authority, additional })
 }
 
 /// A wire name's labels (rdata of a PTR, the target of an SRV after its 6 fixed bytes)
@@ -364,14 +405,29 @@ mod tests {
         let mut r = vec![0, 0, 0x84, 0, 0, 0, 0, 2, 0, 0, 0, 0];
         r.extend(b"\x05_expo\x04_tcp\x05local\x00\x00\x0c\x00\x01\x00\x00\x11\x94\x00\x0a\x07Bluesky\xc0\x0c");
         r.extend(b"\xc0\x28\x00\x21\x80\x01\x00\x00\x00\x78\x00\x0d\x00\x00\x00\x00\x1f\x91\x04host\xc0\x17");
-        let recs = mdns_records(&r).unwrap();
+        let m = mdns_parse(&r).unwrap();
+        assert!(m.response && m.questions.is_empty() && m.authority.is_empty());
+        let recs = [m.answers, m.additional].concat();
         assert_eq!(recs.len(), 2);
         assert_eq!((recs[0].owner.as_str(), recs[0].rtype, recs[0].ttl), ("_expo._tcp.local.", 12, 4500));
         assert_eq!(name_text(&wire_labels(&recs[0].rdata).unwrap()), "Bluesky._expo._tcp.local.");
         assert_eq!((recs[1].owner.as_str(), recs[1].rtype), ("Bluesky._expo._tcp.local.", 33));
         assert_eq!(&recs[1].rdata[4..6], &8081u16.to_be_bytes());
         assert_eq!(name_text(&wire_labels(&recs[1].rdata[6..]).unwrap()), "host.local.");
-        assert!(mdns_records(&q).is_none());
+        let q = mdns_parse(&q).unwrap();
+        assert!(!q.response);
+        assert_eq!(q.questions, vec![(name_to_wire("_expo._tcp.local.").unwrap(), 12, false)]);
+    }
+
+    #[test]
+    fn mdns_probe_round_trip() {
+        // a probe: QU question for the name, the proposed SRV in the authority section; parsed back as sent
+        let name = name_to_wire("Game (2)._g._tcp.local.").unwrap();
+        let srv = Rr { owner: name.clone(), rtype: 33, flush: true, ttl: 120, rdata: [&[0, 0, 0, 0, 0x1f, 0x90][..], &name_to_wire("h.local.").unwrap()].concat() };
+        let m = mdns_parse(&mdns_message(false, &[(name.clone(), 255, true)], [&[], &[srv.clone()], &[]])).unwrap();
+        assert_eq!(m.questions, vec![(name, 255, true)]);
+        assert_eq!(m.authority, vec![Record { owner: "Game\\032\\(2\\)._g._tcp.local.".into(), rtype: 33, rdata: srv.rdata, ttl: 120 }]);
+        assert!(m.answers.is_empty() && m.additional.is_empty());
     }
 
     #[test]

@@ -425,7 +425,8 @@ fn service_of(args: &[String], st: &Path, state: impl FnOnce() -> Option<String>
     match (tool.as_str(), rest) {
         ("jetsam", []) => state().is_some_and(|s| !s.is_empty() && same_path(Path::new(&s), st)),
         ("simaudio", [s]) => socket(s, "simaudio.sock"),
-        ("mdnsresponder", [s]) => socket(s, "mDNSResponder"),
+        // (--phone NAME; without it: a boot from before #719)
+        ("mdnsresponder", [s] | [s, _, _]) => socket(s, "mDNSResponder"),
         ("fmrelay", [s, _]) => socket(s, "fmrelay.sock"),
         ("simcam", [s, _]) => socket(s, "simcam.sock"),
         _ => false,
@@ -1103,9 +1104,10 @@ impl Boot {
     /// tap lets x86sim serve play the phone in a browser; X86SIM_AUDIO=1 also plays it on PipeWire and records the host's
     /// microphone), jetsam (Speed 23: reclaims extensions and older background apps RunningBoard keeps suspended, as a
     /// device's memorystatus does; X86SIM_JETSAM=0 off), simcam (the virtual camera's frames, with the device feature
-    /// "camera": x86sim camera), mDNSResponder (Speed 26: the host's DNS the simulator's libsystem_dnssd talks to;
-    /// X86SIM_MDNS=0 none), and the FoundationModels relay (X86SIM_FM_RELAY: a Mac with Apple Intelligence runs the
-    /// model, as Apple's simulators run it on theirs)
+    /// "camera": x86sim camera), mDNSResponder (Speed 26: the host's DNS the simulator's libsystem_dnssd talks to, and
+    /// the Bonjour its apps register, announced on the LAN unless X86SIM_MDNS_ANNOUNCE=0; X86SIM_MDNS=0 none), and the
+    /// FoundationModels relay (X86SIM_FM_RELAY: a Mac with Apple Intelligence runs the model, as Apple's simulators run
+    /// it on theirs)
     fn start_services(&self, st: &Path, prefix: &Path, fm_mac: &str, dev: &Path) {
         let os = |s: &Path| s.as_os_str().to_owned();
         let sk = crate::rundir::sockets(st);
@@ -1119,7 +1121,10 @@ impl Boot {
             service(&self.cfg, st, "simcam", &["simcam".as_ref(), &os(&crate::camera::socket(st)), dev.as_os_str()], &[]);
         }
         if self.cfg.var("X86SIM_MDNS") != "0" {
-            service(&self.cfg, st, "mdnsresponder", &["mdnsresponder".as_ref(), &os(&sk.join("mDNSResponder"))], &[]);
+            // the phone's name: its host name on the network, for the services it announces (X86SIM_MDNS_ANNOUNCE)
+            let phone = crate::fsx::read(&dev.join("name"));
+            let args: [&std::ffi::OsStr; 4] = ["mdnsresponder".as_ref(), &os(&sk.join("mDNSResponder")), "--phone".as_ref(), phone.trim().as_ref()];
+            service(&self.cfg, st, "mdnsresponder", &args, &[]);
         }
         // generativeexperiencesd keeps the host model's availability in /var/mobile/Library/AppleIntelligencePlatform by
         // absolute path (on a Mac the host's, which it may not write): here it outlived the boot, and apps saw the model
@@ -1574,6 +1579,7 @@ mod tests {
             match tool {
                 "fmrelay" => args.push("host".into()),
                 "simcam" => args.push("/devices/a64".into()),
+                "mdnsresponder" => args.extend(["--phone".into(), "iPhone 18 Pro".into()]),
                 _ => {}
             }
             assert!(service_of(&args, &other, || None));

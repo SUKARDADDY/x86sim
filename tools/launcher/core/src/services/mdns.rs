@@ -8,9 +8,10 @@
 //! Bonjour on the device itself: registered services are found by Browse, Resolve and QueryRecord SRV/TXT, the
 //! registering host's "<hostname>.local." is loopback; and, as the Mac's daemon answers Apple's simulator, the host's
 //! network by multicast DNS (services::mdnsnet): its services in Browse / Resolve, its `.local` names in QueryRecord
-//! and GetAddrInfo. Record operations, Reconfirm, SetDomain, NAT port
-//! mapping (unsupported) and EnumerateDomains ("local.") are accepted. Every request is logged at debug
-//! (X86SIM_LOG=x86sim_core::services::mdns=debug).
+//! and GetAddrInfo. A registration is also announced there (X86SIM_MDNS_ANNOUNCE; not a local-only one), probed and
+//! renamed on a conflict, its reply carrying the name it got; a TXT update (DNSServiceUpdateRecord) is announced again.
+//! Other record operations, Reconfirm, SetDomain, NAT port mapping (unsupported) and EnumerateDomains ("local.") are
+//! accepted. Every request is logged at debug (X86SIM_LOG=x86sim_core::services::mdns=debug).
 use super::dns::{self, Lookup, Record};
 use super::mdnsnet;
 use std::collections::HashSet;
@@ -59,6 +60,12 @@ fn reply_op(op: u32) -> u32 {
 }
 const F_ADD: u32 = 0x2;
 const F_DEFAULT: u32 = 0x4;
+const F_NO_AUTO_RENAME: u32 = 0x8;
+/// kDNSServiceInterfaceIndexLocalOnly: a registration for this device only
+const IF_LOCAL_ONLY: u32 = u32::MAX;
+/// an update_record_request's reg_index for a service's own TXT record
+const TXT_RECORD_INDEX: u32 = u32::MAX;
+const ERR_NAMECONFLICT: i32 = -65548;
 const F_RETURN_INTERMEDIATES: u32 = 0x1000;
 const F_TIMEOUT: u32 = 0x10000;
 const ERR_NONE: i32 = 0;
@@ -163,6 +170,16 @@ fn local_host() -> String {
     short_host() + ".local."
 }
 
+/// The phone's host name on the network (before ".local."): the host's, then the phone's name ("cachy-iPhone-18-Pro"),
+/// letters, digits and hyphens, at most 63 bytes
+pub fn host_label(phone: &str) -> String {
+    let p: String = phone.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let p = p.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+    let mut l = [short_host(), p].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+    l.truncate(63);
+    l.trim_end_matches('-').to_string()
+}
+
 type Ctx = [u8; 8];
 type Key = (u64, Ctx);
 
@@ -176,6 +193,16 @@ struct Reg {
     txt: Vec<u8>,
     ifindex: u32,
     live: bool,
+    /// the type and domain as the client gave them, for its replies
+    asked: (String, String),
+    /// its handle on the network (services::mdnsnet), when announced there
+    published: Option<u64>,
+}
+
+impl Reg {
+    fn reply_body(&self) -> Vec<u8> {
+        [s(&self.name), s(&self.asked.0), s(&self.asked.1)].concat()
+    }
 }
 
 /// A client connection (the write side; its reader runs on its own thread)
@@ -218,6 +245,8 @@ pub struct Server {
     ifindex: u32,
     reg: Mutex<Registry>,
     next: AtomicU64,
+    /// the phone's host name on the network (host_label)
+    net_host: String,
 }
 
 fn browse_body(r: &Reg) -> Vec<u8> {
@@ -242,25 +271,101 @@ impl Server {
         }
     }
 
-    fn register(self: &Arc<Self>, conn: &Arc<Conn>, ctx: Ctx, reg: Reg) {
+    /// A registration: announced on the host's network (mdnsnet::announcing) when it is for every interface, in
+    /// `local.` and on this host; else on the device only, after the time probing would take. Either way, once its
+    /// name is settled, browsers hear of it and the client gets the reply (`reply`).
+    fn register(self: &Arc<Self>, conn: &Arc<Conn>, ctx: Ctx, flags: u32, reg: Reg, reply: bool) {
         let key = (conn.id, ctx);
-        {
+        let own_host = reg.host.eq_ignore_ascii_case(&local_host());
+        let net = mdnsnet::announcing().filter(|_| reg.ifindex != IF_LOCAL_ONLY && reg.domain == "local." && own_host);
+        let svc = net.map(|_| mdnsnet::Service {
+            name: reg.name.clone(),
+            rtype: reg.rtype.clone(),
+            port: u16::from_be_bytes([reg.port.first().copied().unwrap_or(0), reg.port.get(1).copied().unwrap_or(0)]),
+            txt: reg.txt.clone(),
+            rename: flags & F_NO_AUTO_RENAME == 0,
+        });
+        let old = {
             let mut rg = self.reg.lock().unwrap();
             match rg.regs.iter_mut().find(|r| r.0 == key) {
-                Some(r) => r.1 = reg,
-                None => rg.regs.push((key, reg)),
+                Some(r) => std::mem::replace(&mut r.1, reg).published,
+                None => {
+                    rg.regs.push((key, reg));
+                    None
+                }
+            }
+        };
+        if let (Some(id), Some(n)) = (old, mdnsnet::opened()) {
+            n.withdraw(id);
+        }
+        let (me, c) = (self.clone(), conn.clone());
+        let named = move |name: Option<&str>| me.named(&c, ctx, name, reply);
+        let net = net.zip(svc);
+        match net {
+            Some((n, svc)) => {
+                let id = n.publish(&self.net_host, svc, Arc::new(named));
+                let mut rg = self.reg.lock().unwrap();
+                match rg.regs.iter_mut().find(|r| r.0 == key) {
+                    Some(r) => r.1.published = Some(id),
+                    // (cancelled meanwhile)
+                    None => n.withdraw(id),
+                }
+            }
+            None => {
+                let name = self.reg.lock().unwrap().regs.iter().find(|r| r.0 == key).map(|r| r.1.name.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(REG_PROBE);
+                    named(name.as_deref());
+                });
             }
         }
-        // browsers hear of it once it would have been probed, as with the real daemon
-        let me = self.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(REG_PROBE);
-            let mut rg = me.reg.lock().unwrap();
-            let Some(i) = rg.regs.iter().position(|r| r.0 == key) else { return };
-            rg.regs[i].1.live = true;
-            let reg = rg.regs[i].1.clone();
-            me.notify(&rg, &reg, true);
-        });
+    }
+
+    /// A registration's name is settled (probed, or renamed after a conflict on the network): browsers hear of it and
+    /// the client gets its reply with the name. None: a conflict it may not be renamed out of (kDNSServiceFlagsNoAutoRename):
+    /// it goes, with kDNSServiceErr_NameConflict.
+    fn named(&self, conn: &Conn, ctx: Ctx, name: Option<&str>, reply: bool) {
+        let mut rg = self.reg.lock().unwrap();
+        let Some(i) = rg.regs.iter().position(|r| r.0 == (conn.id, ctx)) else { return };
+        let old = rg.regs[i].1.clone();
+        let Some(name) = name else {
+            rg.regs.remove(i);
+            if old.live {
+                self.notify(&rg, &old, false);
+            }
+            drop(rg);
+            conn.reply(reply_op(REG_SERVICE), &ctx, 0, old.ifindex, ERR_NAMECONFLICT, &old.reply_body());
+            return;
+        };
+        if old.live && old.name == name {
+            return;
+        }
+        if old.live {
+            self.notify(&rg, &old, false);
+        }
+        let reg = &mut rg.regs[i].1;
+        (reg.name, reg.live) = (name.to_string(), true);
+        let reg = reg.clone();
+        self.notify(&rg, &reg, true);
+        drop(rg);
+        if reply {
+            // after probing, as mDNSResponder: an immediate reply to a register + cancel crashed libsystem_dnssd (NULL
+            // callback); reply() drops it once the client cancelled or closed
+            conn.reply(reply_op(REG_SERVICE), &ctx, F_ADD, reg.ifindex, ERR_NONE, &reg.reply_body());
+        }
+    }
+
+    /// DNSServiceUpdateRecord of a registration's own TXT record
+    fn update_txt(&self, conn: &Conn, ctx: Ctx, txt: Vec<u8>) {
+        let txt = if txt.is_empty() { vec![0] } else { txt };
+        let mut rg = self.reg.lock().unwrap();
+        let Some((_, reg)) = rg.regs.iter_mut().find(|r| r.0 == (conn.id, ctx)) else { return };
+        reg.txt = txt.clone();
+        let id = reg.published;
+        drop(rg);
+        if let (Some(id), Some(n)) = (id, mdnsnet::opened()) {
+            n.update_txt(id, txt);
+        }
     }
 
     fn browse(&self, conn: &Arc<Conn>, ctx: Ctx, regtype: String, domain: String) {
@@ -277,16 +382,20 @@ impl Server {
         }
     }
 
-    /// a cancelled operation (ctx) or a closed connection (ctx None): its registrations go, browsers hear it
+    /// a cancelled operation (ctx) or a closed connection (ctx None): its registrations go (goodbyes on the network),
+    /// browsers hear it
     fn forget(&self, conn: &Conn, ctx: Option<Ctx>) {
         let mut rg = self.reg.lock().unwrap();
         let hit = |k: &Key| k.0 == conn.id && ctx.is_none_or(|c| k.1 == c);
-        for (_, reg) in rg.regs.extract_if(.., |r| hit(&r.0)).collect::<Vec<_>>() {
-            if reg.live {
-                self.notify(&rg, &reg, false);
-            }
+        let gone = rg.regs.extract_if(.., |r| hit(&r.0)).map(|r| r.1).collect::<Vec<_>>();
+        for reg in gone.iter().filter(|r| r.live) {
+            self.notify(&rg, reg, false);
         }
         rg.browses.retain(|b| !hit(&b.0));
+        drop(rg);
+        if let Some(n) = mdnsnet::opened() {
+            gone.iter().filter_map(|r| r.published).for_each(|id| n.withdraw(id));
+        }
     }
 
     fn find(&self, name: &str, regtype: &str, domain: &str) -> Option<Reg> {
@@ -495,6 +604,8 @@ struct Request {
     op: u32,
     ipc_flags: u32,
     ctx: Ctx,
+    /// the record a record operation is about (TXT_RECORD_INDEX: a service's own TXT)
+    reg_index: u32,
     data: Vec<u8>,
     fds: Vec<OwnedFd>,
 }
@@ -529,14 +640,14 @@ impl Session {
                 None => drop(conn.send(&err.to_be_bytes())),
             }
         };
-        if let Err(Short) = self.dispatch(op, req.ipc_flags, req.ctx, &mut r, &answer_error) {
+        if let Err(Short) = self.dispatch((op, req.ipc_flags, req.ctx, req.reg_index), &mut r, &answer_error) {
             debug!("bad request op {op} (too short)");
             answer_error(ERR_BADPARAM);
         }
         Ok(())
     }
 
-    fn dispatch(&mut self, op: u32, ipc_flags: u32, ctx: Ctx, r: &mut Reader, answer_error: &dyn Fn(i32)) -> Result<(), Short> {
+    fn dispatch(&mut self, (op, ipc_flags, ctx, reg_index): (u32, u32, Ctx, u32), r: &mut Reader, answer_error: &dyn Fn(i32)) -> Result<(), Short> {
         let (srv, conn) = (self.srv.clone(), self.conn.clone());
         match op {
             CONNECTION | CONNECTION_DELEGATE => {
@@ -579,7 +690,7 @@ impl Session {
                 conn.send(&0i32.to_ne_bytes());
             }
             REG_SERVICE => {
-                let (_flags, ifindex) = (r.u32()?, r.u32()?);
+                let (flags, ifindex) = (r.u32()?, r.u32()?);
                 let (name, regtype, domain, host) = (r.string()?, r.string()?, r.string()?, r.string()?);
                 // network byte order, as the client stub copies it
                 let port = r.raw(2);
@@ -593,29 +704,19 @@ impl Session {
                 debug!("register {name:?} {regtype} {domain} {host} {port_n} {}", txt.len());
                 answer_error(ERR_NONE);
                 let name = if name.is_empty() { short_host() } else { name };
-                srv.register(
-                    &conn,
-                    ctx,
-                    Reg {
-                        name: name.clone(),
-                        rtype: norm_type(&regtype),
-                        domain: norm_domain(&domain),
-                        host: if host.is_empty() { local_host() } else { dotted(&host) },
-                        port,
-                        txt: if txt.is_empty() { vec![0] } else { txt },
-                        ifindex,
-                        live: false,
-                    },
-                );
-                if ipc_flags & IPC_FLAGS_NOREPLY == 0 {
-                    // after probing, as mDNSResponder: an immediate reply to a register + cancel crashed libsystem_dnssd
-                    // (NULL callback); reply() drops it once the client cancelled or closed
-                    let body = [s(&name), s(&dotted(&regtype)), s(if domain.is_empty() { "local." } else { &domain })].concat();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(REG_PROBE);
-                        conn.reply(reply_op(REG_SERVICE), &ctx, F_ADD, ifindex, ERR_NONE, &body);
-                    });
-                }
+                let reg = Reg {
+                    name,
+                    rtype: norm_type(&regtype),
+                    domain: norm_domain(&domain),
+                    host: if host.is_empty() { local_host() } else { dotted(&host) },
+                    port,
+                    txt: if txt.is_empty() { vec![0] } else { txt },
+                    ifindex,
+                    live: false,
+                    asked: (dotted(&regtype), if domain.is_empty() { "local.".into() } else { domain }),
+                    published: None,
+                };
+                srv.register(&conn, ctx, flags, reg, ipc_flags & IPC_FLAGS_NOREPLY == 0);
             }
             REG_RECORD => {
                 debug!("register record");
@@ -625,7 +726,16 @@ impl Session {
                     conn.reply(reply_op(REG_RECORD), &ctx, 0, 0, ERR_NONE, &[]);
                 }
             }
-            ADD_RECORD | UPDATE_RECORD | REMOVE_RECORD | RECONFIRM | SETDOMAIN | RELEASE => {
+            UPDATE_RECORD => {
+                let (_flags, len) = (r.u32()?, r.u16()? as usize);
+                let rdata = r.raw(len);
+                debug!("update record {reg_index:#x} {len}");
+                answer_error(ERR_NONE);
+                if reg_index == TXT_RECORD_INDEX {
+                    srv.update_txt(&conn, ctx, rdata);
+                }
+            }
+            ADD_RECORD | REMOVE_RECORD | RECONFIRM | SETDOMAIN | RELEASE => {
                 debug!("record/domain op {op}");
                 answer_error(ERR_NONE);
             }
@@ -696,7 +806,7 @@ impl Session {
             let mut fds = Vec::new();
             let Some(hdr) = recv_exact(&sock, 28, &mut fds) else { break };
             let be = |i: usize| u32::from_be_bytes([hdr[i], hdr[i + 1], hdr[i + 2], hdr[i + 3]]);
-            let (version, datalen, ipc_flags, op) = (be(0), be(4), be(8), be(12));
+            let (version, datalen, ipc_flags, op, reg_index) = (be(0), be(4), be(8), be(12), be(24));
             let mut ctx = [0u8; 8];
             ctx.copy_from_slice(&hdr[16..24]);
             if version != VERSION || datalen > 70000 {
@@ -704,7 +814,7 @@ impl Session {
                 break;
             }
             let Some(data) = (if datalen > 0 { recv_exact(&sock, datalen as usize, &mut fds) } else { Some(vec![]) }) else { break };
-            if self.handle(Request { op, ipc_flags, ctx, data, fds }).is_err() {
+            if self.handle(Request { op, ipc_flags, ctx, reg_index, data, fds }).is_err() {
                 break;
             }
         }
@@ -714,8 +824,33 @@ impl Session {
     }
 }
 
-/// `x86sim ctl mdnsresponder PATH`: serves until killed
-pub fn run(path: &Path) -> std::io::Result<()> {
+/// SIGTERM (the phone's stop), SIGINT and SIGHUP: goodbyes for what the phone announced, then exit. Before any
+/// thread starts, so that every thread leaves these signals to this one.
+fn goodbye_on_signals() {
+    // SAFETY: a sigset this function owns; sigwait in a thread of its own
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaddset(&mut set, s);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        std::thread::spawn(move || {
+            let mut sig = 0;
+            libc::sigwait(&set, &mut sig);
+            debug!("signal {sig}: goodbye");
+            if let Some(n) = mdnsnet::opened() {
+                n.withdraw_all();
+            }
+            std::process::exit(0);
+        });
+    }
+}
+
+/// `x86sim ctl mdnsresponder PATH [--phone NAME]`: serves until stopped; NAME is the phone's, for its host name on the
+/// network (host_label)
+pub fn run(path: &Path, phone: &str) -> std::io::Result<()> {
+    goodbye_on_signals();
     let ifindex = default_ifindex();
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -726,7 +861,7 @@ pub fn run(path: &Path) -> std::io::Result<()> {
     }
     let l = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
-    let srv = Arc::new(Server { ifindex, reg: Mutex::new(Registry::default()), next: AtomicU64::new(1) });
+    let srv = Arc::new(Server { ifindex, reg: Mutex::new(Registry::default()), next: AtomicU64::new(1), net_host: host_label(phone) });
     debug!("listening on {} default interface {ifindex}", path.display());
     for c in l.incoming() {
         let Ok(c) = c else { continue };
@@ -750,6 +885,11 @@ mod tests {
         assert_eq!(norm_domain("Local"), "local.");
         assert_eq!(escape_label("My.Svc\\x"), "My\\.Svc\\\\x");
         assert_eq!(wire_name("host.local."), b"\x04host\x05local\x00".to_vec());
+        // the phone's network host name: a DNS label of the host's and the phone's names
+        let h = short_host();
+        assert_eq!(host_label("iPhone 18 Pro (2)"), format!("{h}-iPhone-18-Pro-2"));
+        assert_eq!(host_label(""), h);
+        assert!(host_label(&"x".repeat(80)).len() == 63);
     }
 
     #[test]
