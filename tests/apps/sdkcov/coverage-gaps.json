@@ -6876,9 +6876,7 @@
     "func:AppIntents.p28-shortcuts-schemas",
     "func:AppIntents.p28-focus-filter"
    ],
-   "gaps": [
-    "[run] ControlWidget toggles / SetValueIntent: x86Sim reads the placed sdkcov toggle's value and runs no SetValueIntent when it is tapped in Control Center (func:WidgetKit.input-watch-placed-toggle; Apple's iOS simulator never runs a placed control's intent either); Apple's watch answer needs its side button (WidgetKit row, r31)"
-   ],
+   "gaps": [],
    "note": "EntityQuery by id/string/all/suggested, AppEnum, display reps, OpenIntent parameters + perform, AppDependencyManager, donations donate/delete by identifier. r25: the provider's phrases (with the ${applicationName} placeholder), short titles and images read back by reflection (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
    "r25": true,
@@ -8379,7 +8377,7 @@
    ],
    "gaps": [
     "[b: watch widget configurations: Apple's fresh watch lists sdkcov.static in currentConfigurations (the Smart Stack's suggestion), x86Sim's none, and reloadAllTimelines asks the extension for no timeline (func:WidgetKit.watch-current-configurations asserts Apple's answer, r31)]",
-    "[run] Apple's answer for a placed control (func:WidgetKit.input-watch-placed-toggle): Apple's watch opens Control Center with its side button, which ref-mac.sh does not reach yet: mac/indigo.m `button 1` and HID consumer 0x0c/0x30 leave Apple's watch face unchanged (ref-mac PRE= with PRESHOTS, r31); x86Sim: placed by inputs.sh wcontrol, in currentControls, its value read, drawn with its symbol (a grey placeholder until siriactionsd ran on watchOS, #735), a tap runs no SetValueIntent"
+    "[a] placed control intents (func:WidgetKit.input-watch-placed-toggle asserts Apple's answer, #735): on Apple's watchOS 27.2 simulator (Control Center by its side button, Indigo button 3000: mac/indigo.m `button 3000`) and on x86Sim the tap reaches the placed sdkcov toggle (\"Asked to perform control action\"), but no SetValueIntent runs: siriactionsd finds no metadata for SDKCovToggleIntent (LNMetadataProviderErrorDomain 9004), as the Linux-built app's App Intents metadata lacks the widget extension's intents. Extracting them in build.sh would test a real perform (likely iOS's func:WidgetKit.input-placed-control-perform answer too)"
    ],
    "note": "widget extension registered and run by chronod (launch/placeholder/recommendations) on iOS/watchOS; x86sim needs feature \"widgets\" (chronod). r31: the sdkcov toggle control (ext/Widget.swift ControlWidgetToggle + SetValueIntent) placed in Control Center by touches (inputs.sh wcontrol: the side button, Edit, +, All Controls, sdkcov) is among currentControls and its value provider is read; Control Center draws it as a placeholder and a tap on it runs no SetValueIntent (x86Sim (2026-12-17, r31)).",
    "package": "P3 App extensions, system services, communication & parental controls",

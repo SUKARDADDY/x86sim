@@ -90,7 +90,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 		sendm(btn(0, 1, 0x33)); usleep(100000); sendm(btn(0, 2, 0x33));
 	} else if (!strcmp(c, "button") && argc > 3) {
 		// button <code> [ms]: a hardware button by its Indigo button code (as "home" sends 0), held for ms (default 100);
-		// e.g. the Watch side button
+		// e.g. the Watch side button, 3000 (opens Control Center; 1 is lock / power)
 		void *(*btn)(int, int, int) = dlsym(sk, "IndigoHIDMessageForButton");
 		int code = (int)strtol(argv[3], NULL, 0);
 		sendm(btn(code, 1, 0x33)); usleep((argc > 4 ? atoi(argv[4]) : 100) * 1000); sendm(btn(code, 2, 0x33));
