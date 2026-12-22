@@ -41,7 +41,10 @@ if ! p=$(holder); then
 	# the holder outlives this command: it must not keep what it inherited open. From the AppImage that is an fd on
 	# its FUSE mount (and the runtime's pipe), so the AppImage process and its /tmp/.mount_* stayed for as long as
 	# the holder lived. bash (cli/x86sim needs it anyway): sh may be dash, which cannot name fds above 9.
-	setsid unshare -r -m bash -c 'for f in /proc/$$/fd/*; do f=${f##*/}; [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+	# Nor what it inherited in its environment: it starts from the first boot that needs it, and with that phone's
+	# A64_DEVICE it counted as one of the phone's processes after every stop (devlife::boot_processes), so erase, clone,
+	# upgrade and a pool's re-clone refused or waited on a phone that was off. It needs no more than PATH.
+	env -i PATH="$PATH" setsid unshare -r -m bash -c 'for f in /proc/$$/fd/*; do f=${f##*/}; [ "$f" -gt 2 ] && eval "exec $f>&-"; done
 		mount --bind "$1" /opt && echo $$ > "$2" && exec sleep 2147483647' sh "$O" "$PIDF" \
 		< /dev/null > "$C/userns-$ID.log" 2>&1 &
 	i=0
