@@ -1142,8 +1142,11 @@ extension Registry {
             }
             guard let img, let sym, let mono else { throw Fail("ImageRenderer gave no image") }
             let lines = log.all.last ?? "none"
+            // the image drawn once (p6Px draws it again for every pixel: ~10k draws of an IOSurface-backed image, each a
+            // round trip to the IOSurface service, took this check past its 20 s on x86Sim's slower hosts, #733)
             func count(_ i: CGImage, _ f: ([Int]) -> Bool) -> Int {
-                var n = 0; for y in stride(from: 0, to: i.height, by: 1) { for x in stride(from: 0, to: i.width, by: 1) where f(p6Px(i, x, y)) { n += 1 } }; return n
+                let ctx = bitmap(i.width, i.height); ctx.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height))
+                var n = 0; for y in 0..<i.height { for x in 0..<i.width where f(pixel(ctx, x, y).map(Int.init)) { n += 1 } }; return n
             }
             let dark = count(img) { $0[3] > 200 && $0[0] < 100 }
             let filledRed = count(sym) { $0[3] > 200 && $0[0] > 200 && $0[2] < 80 }, outlineRed = count(mono) { $0[3] > 200 && $0[0] > 200 && $0[2] < 80 }
