@@ -4063,10 +4063,8 @@
     "func:_PhotosUI_SwiftUI.photos-picker-binding-transferable",
     "func:_PhotosUI_SwiftUI.input-photos-picker-transferable"
    ],
-   "gaps": [
-    "[b: PhotosPicker photo grid: the SwiftUI PhotosPicker sheet shows \"Loading...\" for the whole 60 s and never its photos, so the tap picks nothing (func:_PhotosUI_SwiftUI.input-photos-picker-transferable FAIL no item picked, t3box1 (WSL 2, main 4a876fef, Dozen), r31; screenshots: pr-assets sdkcov-p30/x86-ios-photospicker-loading.png); Apple's sheet shows \"Loading...\", then the grid, and the tap loads 4.1 MB of image data]"
-   ],
-   "note": "PhotosPicker shown with a selection binding; identifier-made item loads nil as on Apple.",
+   "gaps": [],
+   "note": "PhotosPicker shown with a selection binding; identifier-made item loads nil as on Apple. r32 (#729): main aec96fae showed the grid (the 'Loading...' sheet no longer stuck) but the picked photo did not load (TransferableSupportError 0): PhotosFileProvider's HEIC -> JPEG conversion asked com.apple.photos.ImageConversionService / VideoConversionService, which the boot did not load; with them (on demand, as on Apple) x86Sim = Apple: item id nil, 4127524 B, 4032x3024 (cachy iPhone 17 Pro, iPad Air 11 M3).",
    "package": "P1 Media & AV",
    "r29": true,
    "r31": true,
