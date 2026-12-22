@@ -222,7 +222,8 @@ pub fn host_daemons(lower: &Path, prefix: &Path) -> Result<()> {
 /// - the LinguisticData catalog: DataDeliveryServices (kbd) reads the UAF locales of the linguistic assets from
 ///   /System/Library/LinguisticData/Info.plist; without it no locale was supported, the mBERT asset was never downloaded
 ///   and NLContextualEmbedding.hasAvailableAssets stayed false where Apple's visionOS 27.2 simulator answers true.
-/// - TextToSpeechMauiSupport (the built-in voices): without it AVSpeechSynthesisVoice.speechVoices() was empty.
+/// - TextToSpeechMauiSupport (the built-in voices): without it AVSpeechSynthesisVoice.speechVoices() was empty
+///   ([`maui_voices`]: a copy shaped as a Mac's, not a link).
 /// - the SF Symbols catalogs (CoreGlyphs*.bundle): without them CLLocationButton.sizeThatFits was 1x1 (Apple: 204x51).
 /// - AuthKitUI: the Sign in with Apple button's logo PDF and strings (+[AKUIBundleProvider bundle]). Darling's own tree
 ///   has a macOS stub there (its x86_64 binary stays): the runtime copy's entries it lacks are linked into a real
@@ -254,7 +255,7 @@ pub fn host_bundles(runtime: &Path, prefix: &Path, lower: &Path, root: &Path) ->
             link(dv(&sl(p)), &prefix.join("System/Library").join(p));
         }
     }
-    link(dv(&sl("PrivateFrameworks/TextToSpeechMauiSupport.framework")), &prefix.join("System/Library/PrivateFrameworks/TextToSpeechMauiSupport.framework"));
+    maui_voices(&sl("PrivateFrameworks/TextToSpeechMauiSupport.framework"), &prefix.join("System/Library/PrivateFrameworks/TextToSpeechMauiSupport.framework"))?;
     // CoreTypes.bundle's ErrnoErrors tables (above)
     let ct = "CoreServices/CoreTypes.bundle/Contents";
     if sl(ct).join("Resources").is_dir() && !lower.join("System/Library").join(ct).join("Resources").exists() {
@@ -293,6 +294,35 @@ pub fn host_bundles(runtime: &Path, prefix: &Path, lower: &Path, root: &Path) ->
         std::fs::write(g.join("ResourceManifest.json"), "{\"tileGroup\": [{\"identifier\": 2611252}], \"resource\": []}\n")?;
     }
     link(dv(&g), &prefix.join("System/Library/GeoServicesData"));
+    Ok(())
+}
+
+/// The built-in voices where a Mac host has them: TextToSpeech opens /System/Library/PrivateFrameworks/
+/// TextToSpeechMauiSupport.framework by absolute path and finds each voice's folder in its Resources/TTSResources (on
+/// a Mac, the host's own macOS framework). Here a bundle of that shape (Versions/A/Resources, the Current and Resources
+/// links) holding the runtime framework's Info.plist and TTSResources, hard-linked (copied across filesystems), made
+/// again when the runtime's Info.plist changes. Not a link to the runtime's copy: TextToSpeech takes a voice folder's
+/// resolved path through a URL and back with the space of "iOS 27.2.simruntime" left percent-encoded, so the voice had
+/// no path (MauiAUSP "Voice path is nil") and speech failed until a downloaded voice asset landed (#726). A Mac's /System
+/// path has no space.
+fn maui_voices(src: &Path, fw: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let res = fw.join("Versions/A/Resources");
+    let stamp = |p: &Path| std::fs::metadata(p.join("Info.plist")).ok().map(|m| (m.len(), m.mtime()));
+    if !src.join("TTSResources").is_dir() || (fw.is_dir() && !fw.is_symlink() && stamp(&res).is_some() && stamp(&res) == stamp(src)) {
+        return Ok(());
+    }
+    if fw.is_symlink() {
+        std::fs::remove_file(fw)?;
+    } else if fw.exists() {
+        std::fs::remove_dir_all(fw)?;
+    }
+    let how = crate::fsx::How { hard_link: true, ..Default::default() };
+    // Info.plist last: a copy cut short is made again at the next boot
+    crate::fsx::copy_tree(&src.join("TTSResources"), &res.join("TTSResources"), how)?;
+    crate::fsx::copy_tree(&src.join("Info.plist"), &res.join("Info.plist"), how)?;
+    std::os::unix::fs::symlink("A", fw.join("Versions/Current"))?;
+    std::os::unix::fs::symlink("Versions/Current/Resources", fw.join("Resources"))?;
     Ok(())
 }
 

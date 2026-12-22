@@ -13,6 +13,9 @@ pub struct How<'a> {
     pub writable: bool,
     /// names left out, at any depth
     pub skip: &'a [&'a str],
+    /// files hard-linked to their source where the filesystem allows (one inode: no copy, nothing changed on it),
+    /// copied otherwise
+    pub hard_link: bool,
 }
 
 /// `src` (a file, link or folder) copied to `dst` as `cp -a` does: modes and times kept, a folder merged into one
@@ -47,6 +50,9 @@ fn copy_in(src: &Path, dst: &Path, how: How) -> Result<u64> {
     } else if m.is_file() {
         // (a read-only copy, CocoaPods' 0444 sources, is replaced)
         let _ = std::fs::remove_file(dst);
+        if how.hard_link && std::fs::hard_link(src, dst).is_ok() {
+            return Ok(1);
+        }
         std::fs::copy(src, dst).with_context(at)?;
         n = 1;
     } else {
@@ -129,8 +135,14 @@ mod tests {
         assert_eq!(mtime(&dst.join("sub/f")), Some(old));
         assert!(dst.join("keep").exists());
         let w = t.0.join("w");
-        assert_eq!(copy_tree(&src, &w, How { follow: true, writable: true, skip: &["sub"] }).unwrap(), 1);
+        assert_eq!(copy_tree(&src, &w, How { follow: true, writable: true, skip: &["sub"], ..Default::default() }).unwrap(), 1);
         assert!(!w.join("sub").exists() && !w.join("l").is_symlink());
         assert_eq!(std::fs::metadata(w.join("l")).unwrap().permissions().mode() & 0o777, 0o644);
+        // hard links: the source's own inode, its mode untouched
+        use std::os::unix::fs::MetadataExt;
+        let h = t.0.join("h");
+        assert_eq!(copy_tree(&src, &h, How { hard_link: true, ..Default::default() }).unwrap(), 1);
+        let (a, b) = (std::fs::metadata(src.join("sub/f")).unwrap(), std::fs::metadata(h.join("sub/f")).unwrap());
+        assert_eq!((a.ino(), a.mode()), (b.ino(), b.mode()));
     }
 }
