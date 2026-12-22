@@ -8911,9 +8911,7 @@
     "func:AppTrackingTransparency.status",
     "func:AppTrackingTransparency.input-tracking-granted"
    ],
-   "gaps": [
-    "[b: fresh-install status: trackingAuthorizationStatus 1 (restricted) on x86Sim's visionOS where Apple answers 0 (not determined) (func:AppTrackingTransparency.not-determined-on-fresh-install, t3box1 (WSL 2, main 4a876fef, Dozen), r31: full run and alone)]"
-   ],
+   "gaps": [],
    "note": "not-determined-on-fresh-install; input-tracking-granted (inputs.sh tracking / ref-mac.sh TRACKING=1): the host writes the app's kTCCServiceUserTracking row, requestTrackingAuthorization answers authorized without a prompt, IDFA all-zero; the row is removed afterwards (Apple and x86Sim PASS, 2026-11-17)",
    "package": "P4 Data, cloud, contacts/calendars & commerce",
    "r12": true,

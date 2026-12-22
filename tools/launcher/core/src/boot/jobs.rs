@@ -136,10 +136,11 @@ const MIN: &str = "com.apple.cfprefsd.xpc.daemon com.apple.cfprefsd.xpc.daemon.s
 // DeviceActivityCenter.startMonitoring and STWebHistory.fetchAllHistory 4099, where Apple's iOS 27.2 simulator takes the
 // calls, answers unauthorized and 0 URLs (P3_Services.swift, P3_Family.swift); on watchOS / visionOS callservicesd
 // refuses both calls as Apple's does (incoming error 0, transaction unentitled 1).
-// managedconfiguration.profiled (iOS, tvOS; on demand): ManagedConfiguration's restrictions. Without it ATTrackingManager's
-// trackingAuthorizationStatus was restricted (1: MC's check-in with com.apple.managedconfiguration.profiled.public failed,
-// "No XPC connection in Simulator"), where Apple's simulator answers notDetermined (0); on tvOS too (sdkcov P4 data:
-// func:AppTrackingTransparency.not-determined-on-fresh-install, Apple's tvOS 27.2 simulator 0).
+// managedconfiguration.profiled (iOS, tvOS, visionOS; on demand): ManagedConfiguration's restrictions. Without it
+// ATTrackingManager's trackingAuthorizationStatus was restricted (1: MC's check-in with
+// com.apple.managedconfiguration.profiled.public failed, "No XPC connection in Simulator"), where Apple's simulator
+// answers notDetermined (0); on tvOS too (sdkcov P4 data: func:AppTrackingTransparency.not-determined-on-fresh-install,
+// Apple's tvOS 27.2 simulator 0); on visionOS too (#732, Apple's visionOS 27.2 simulator 0).
 // videosubscriptionsd (iOS, tvOS, visionOS; on demand, sdkcov P9): VideoSubscriberAccount's daemon
 // (com.apple.VideoSubscriberAccount.videosubscriptionsd), in Apple's simulators. Without it VSUserAccountManager's
 // updateUserAccount failed at lookup (NSCocoaErrorDomain 4099), where Apple's simulator connects (4097).
@@ -385,8 +386,8 @@ const TV_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd co
 // visionOS also: locationd (feature "location": CLLocationManager.locationServicesEnabled() was false, Apple's true),
 // FileProvider (on demand: NSFileProviderManager answered NSCocoaErrorDomain 4099, no fileproviderd; Apple's
 // NSFileProviderErrorDomain -2001) and devicemanagementclient.managedappsd (on demand: ManagedApp's configuration stream
-// yielded nil at once for lack of it; Apple's yields nothing for an unmanaged app). With these ATTrackingManager's
-// status read notDetermined (0) as on Apple's, not restricted (1).
+// yielded nil at once for lack of it; Apple's yields nothing for an unmanaged app). ATTrackingManager's status needs
+// managedconfiguration.profiled (iOS above, #732).
 // itunescloudd (on demand, pressured exit): watchOS MusicKit asks its cloud service status monitor
 // (com.apple.itunescloudd.xpc) for the Apple Music privacy acknowledgement before anything else; without it
 // MusicSubscription.current failed .permissionDenied (ICError -7010, no listener endpoint) where Apple's watchOS 27.2
@@ -442,8 +443,8 @@ const XR_UI: &str = "com.apple.togetherd com.apple.installcoordinationd com.appl
     com.apple.midiserver-sim com.apple.pasteboard.pasted com.apple.wcd com.apple.voiced
     com.apple.accessibility.axassetsd com.apple.ctkd com.apple.syncdefaultsd com.apple.accountsd
     com.apple.amsaccountsd com.apple.locationd com.apple.FileProvider com.apple.revisiond
-    com.apple.devicemanagementclient.managedappsd com.apple.GameController.gamecontrollerd
-    com.apple.LocalAuthenticationUIService com.apple.devicecheckd
+    com.apple.devicemanagementclient.managedappsd com.apple.managedconfiguration.profiled
+    com.apple.GameController.gamecontrollerd com.apple.LocalAuthenticationUIService com.apple.devicecheckd
     com.apple.AuthenticationServicesCore.AuthenticationServicesAgent com.apple.contactsd com.apple.calaccessd
     com.apple.remindd com.apple.assetsd com.apple.mediaremoted com.apple.gamed com.apple.gamesaved com.apple.linkd
     com.apple.mediaanalysisd com.apple.mediaanalysisd.service com.apple.siriactionsd com.apple.managedassetsd
@@ -611,6 +612,10 @@ mod tests {
         // #735: App Intents' parameters (INAppIntent, control widgets' intent references) go through siriactionsd
         for p in ["ios", "watchos", "xros"] {
             assert!(list(p, "arm64", "std", false, false).contains(&"com.apple.siriactionsd".into()), "{p}");
+        }
+        // #732: App Tracking Transparency reads restricted without ManagedConfiguration's profiled
+        for p in ["ios", "tvos", "xros"] {
+            assert!(list(p, "arm64", "std", false, false).contains(&"com.apple.managedconfiguration.profiled".into()), "{p}");
         }
     }
 
