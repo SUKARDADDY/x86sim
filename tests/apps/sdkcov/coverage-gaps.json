@@ -3657,7 +3657,7 @@
     "func:WebKit.p28-content-world-config"
    ],
    "gaps": [
-    "[b: back-forward list: after a load, backForwardList.currentItem is nil on x86Sim's iPad (t3box1, WSL 2, Dozen, r31; full run and alone; func:WebKit.p27-history-find-handles-forms); this host's RADV iPhone and Apple: the current item B; r32 (main aec96fae): cachy's iPad passes too (2 of 2), so seen on t3box1 only, not rerun there]"
+    "[b: back-forward list: after a load, backForwardList.currentItem is nil on x86Sim's iPad (t3box1, WSL 2, Dozen, r31; full run and alone; func:WebKit.p27-history-find-handles-forms); this host's RADV iPhone and Apple: the current item B; r32 (main aec96fae, alone): fails on t3box1 (2 of 2) and on cachy's iPad under CPU load (2 of 2), passes on cachy idle (2 of 2): currentItem has /b but its title is still nil 14 ms after didFinishLoadForFrame, a race between the item's title update reaching the UI process and the load's end; whether WebKit orders them on Apple (an x86Sim IPC ordering bug) or not (a speed race) is open]"
    ],
    "note": "content rule list blocking, find, WKDownload, WKWebsiteDataStore records fetch/remove, navigation delegate order, UI panels, JS bridges, custom schemes, cookies. r17: IndexedDB in a page with an https origin: put, get, count (Apple and x86Sim PASS, 2026-11-18). r17: WKWebView's find navigator shown with 3 results, findNext moves the highlight, dismissed (Apple and x86Sim PASS, 2026-11-18). r24: a WKWebView outside app-bound domains has no navigator.serviceWorker even on http://localhost (asserted) (Apple and x86Sim PASS, 2026-11-18). r24: a manifest v3 WKWebExtension loaded into a WKWebExtensionController (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P6 UI frameworks depth & platform UI",
