@@ -1,0 +1,37 @@
+# x86sim #719: three responders on cachy (phones A, B, C). A and B register "Same Name" at the same moment; C browses
+# (as an app on a third phone would); avahi-browse on cachy and dns-sd -B on the Mac mini watch. Then B restarts with
+# A's phone name (a host-name conflict) and both register a service.
+
+[cachy] avahi: =;enp15s0;IPv4;Same\032Name\032\0402\041;_x86simtest._tcp;local;cachyos-x8664-Phone-A.local;192.168.1.98;35213;
+[cachy] avahi: =;enp15s0;IPv4;Same\032Name;_x86simtest._tcp;local;cachyos-x8664-Phone-B.local;192.168.1.98;37887;
+[cachy] A: register reply flags=0x2 err=0 name='Same Name (2)'
+[cachy] B: register reply flags=0x2 err=0 name='Same Name'
+[cachy] C:   add 'Same Name'
+[cachy] C:   add 'Same Name (2)'
+[cachy] C:   rmv 'Same Name (2)'
+[cachy] C:   rmv 'Same Name'
+[cachy] -- host name conflict: B restarted with phone name 'Phone A'
+[cachy] avahi: =;enp15s0;IPv4;Svc\032B;_x86simtest._tcp;local;cachyos-x8664-Phone-A-2.local;192.168.1.98;40119;
+[cachy] avahi: =;enp15s0;IPv4;Svc\032A;_x86simtest._tcp;local;cachyos-x8664-Phone-A.local;192.168.1.98;43617;
+[cachy] log: 22:15:42 mdnsresponder: DEBUG: lost the probe tie-break for "Same Name"
+[cachy] log: 22:15:45 mdnsresponder: name conflict for "Same Name": now "Same Name (2)"
+[cachy] log: 22:15:46 mdnsresponder: DEBUG: claimed "Same Name (2)"
+[cachy] log: 22:15:58 mdnsresponder: name conflict for "cachyos-x8664-Phone-A": now "cachyos-x8664-Phone-A-2"
+[cachy] log: 22:15:59 mdnsresponder: DEBUG: claimed "cachyos-x8664-Phone-A-2"
+
+[mac] $ dns-sd -B _x86simtest._tcp local.
+[mac] 22:15:43.683  Add        2  12 local.               _x86simtest._tcp.    Same Name
+[mac] 22:15:46.097  Add        2  12 local.               _x86simtest._tcp.    Same Name (2)
+[mac] 22:15:55.733  Rmv        0  12 local.               _x86simtest._tcp.    Same Name (2)
+[mac] 22:15:56.162  Rmv        0  12 local.               _x86simtest._tcp.    Same Name
+[mac] 22:15:58.648  Add        2  12 local.               _x86simtest._tcp.    Svc A
+[mac] 22:15:59.462  Add        2  12 local.               _x86simtest._tcp.    Svc B
+[mac] 22:16:07.067  Rmv        0  12 local.               _x86simtest._tcp.    Svc B
+[mac] 22:16:07.096  Rmv        0  12 local.               _x86simtest._tcp.    Svc A
+
+# WSL 2 (t3wsl, NAT networking): auto turns it off, 1 turns it on
+== X86SIM_MDNS_ANNOUNCE=<unset: config default>
+21:18:30 mdnsresponder: announcing registrations on the network: no (X86SIM_MDNS_ANNOUNCE=auto)
+== X86SIM_MDNS_ANNOUNCE=1
+21:18:33 mdnsresponder: announcing registrations on the network: yes (X86SIM_MDNS_ANNOUNCE=1)
+21:18:34 mdnsresponder: DEBUG: claimed "t3box1-WSL-Phone"

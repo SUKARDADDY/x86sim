@@ -1,0 +1,20 @@
+# x86sim #719, before: announcing off (X86SIM_MDNS_ANNOUNCE=0, what every phone did until now).
+# cachy (192.168.1.98, CachyOS) runs `x86sim ctl mdnsresponder` for a phone and a client registers
+# "Off Test" (_x86simtest._tcp) through it; the Mac mini on the same LAN browses for 13 s.
+
+[cachy] reg: listening on port 44719
+[cachy] reg: register request answered 0
+[cachy] reg: register reply flags=0x2 err=0 name='Off Test'
+[cachy] log: 22:18:09 mdnsresponder: announcing registrations on the network: no (X86SIM_MDNS_ANNOUNCE=0)
+
+[mac] $ dns-sd -B _x86simtest._tcp local.
+[mac] Browsing for _x86simtest._tcp.local.
+[mac] DATE: ---Mon 21 Dec 2026---
+[mac] 22:18:10.672  ...STARTING...
+[mac] (browse ended after 13 s: nothing found)
+
+# The phone itself still sees its own service, and still finds the LAN's (the Mac's ssh):
+[cachy] browse own: browse _x86simtest._tcp: request answered 0
+[cachy] browse own:   add 'Off Test'
+[cachy] browse LAN: browse _ssh._tcp: request answered 0
+[cachy] browse LAN:   add 'bobby’s Mac mini'

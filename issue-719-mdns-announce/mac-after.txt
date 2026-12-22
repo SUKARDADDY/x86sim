@@ -1,0 +1,36 @@
+# x86sim #719, after: announcing on (the default). cachy (192.168.1.98) runs `x86sim ctl mdnsresponder --phone
+# "Test Phone"`; a client registers "x86sim test" (_x86simtest._tcp, TXT hello=world) through it for 30 s, updates
+# its TXT at 15 s (DNSServiceUpdateRecord), then the responder is stopped (SIGTERM, as at a phone's stop).
+# The Mac mini on the same LAN browses, resolves, looks up the address, connects, asks by raw mDNS, resolves again.
+
+[cachy] client: listening on port 1750
+[cachy] client: register request answered 0
+[cachy] client: register reply flags=0x2 err=0 name='x86sim test'
+[cachy] client: connection from 192.168.1.217
+[cachy] client: updated TXT to hello=again (0)
+[cachy] responder stopped (0)
+
+[mac] $ dns-sd -B _x86simtest._tcp local.
+[mac] browse: 22:14:34.009  ...STARTING...
+[mac] browse: Timestamp     A/R    Flags  if Domain               Service Type         Instance Name
+[mac] browse: 22:14:34.014  Add        2  12 local.               _x86simtest._tcp.    x86sim test
+[mac] $ dns-sd -L "x86sim test" _x86simtest._tcp local.
+[mac] resolve: 22:14:39.038  x86sim\032test._x86simtest._tcp.local. can be reached at cachyos-x8664-Test-Phone.local.:1750 (interface 12)
+[mac] resolve:  hello=world
+[mac] $ dns-sd -G v4 cachyos-x8664-Test-Phone.local
+[mac] address: Timestamp     A/R  Flags         IF  Hostname                               Address                                      TTL
+[mac] address: 22:14:44.085  Add  40000002      12  cachyos-x8664-Test-Phone.local.        192.168.1.98                                 120
+[mac] $ nc -4 cachyos-x8664-Test-Phone.local 1750
+[mac] connect: hello from x86sim test
+[mac] $ mquery.py _x86simtest._tcp.local. PTR    (a raw QM query 12 s in, after the announcements: answered, not cached)
+[mac] query: asked _x86simtest._tcp.local. type 12
+[mac] query: 0.010s response from 192.168.1.98:
+[mac] query:   answer     _x86simtest._tcp.local. type 12 ttl 4500
+[mac] query:   additional x86sim test._x86simtest._tcp.local. type 33 ttl 120
+[mac] query:   additional x86sim test._x86simtest._tcp.local. type 16 ttl 4500
+[mac] query:   additional cachyos-x8664-Test-Phone.local. type 1 ttl 120
+[mac] query:   additional cachyos-x8664-Test-Phone.local. type 28 ttl 120
+[mac] $ dns-sd -L "x86sim test" _x86simtest._tcp local.    (after the TXT update)
+[mac] resolve again: 22:14:55.417  x86sim\032test._x86simtest._tcp.local. can be reached at cachyos-x8664-Test-Phone.local.:1750 (interface 12)
+[mac] resolve again:  hello=again
+[mac] browse: 22:15:04.308  Rmv        0  12 local.               _x86simtest._tcp.    x86sim test      <- goodbye at the stop
