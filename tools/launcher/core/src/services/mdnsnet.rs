@@ -267,12 +267,16 @@ impl Held {
             Kind::Svc(s, _) => {
                 let Some(host) = self.host().map(|h| self.owner(h)) else { return vec![] };
                 let ty = dns::name_to_wire(&(s.rtype.clone() + "local.")).unwrap_or(vec![0]);
-                vec![
+                let mut r = vec![
                     rr(own.clone(), T_SRV, true, TTL_HOST, [&[0, 0, 0, 0][..], &s.port.to_be_bytes(), &host].concat()),
                     rr(own.clone(), T_TXT, true, TTL_OTHER, if s.txt.is_empty() { vec![0] } else { s.txt.clone() }),
-                    rr(ty.clone(), T_PTR, false, TTL_OTHER, own),
-                    rr(dns::name_to_wire("_services._dns-sd._udp.local.").unwrap_or(vec![0]), T_PTR, false, TTL_OTHER, ty),
-                ]
+                ];
+                // port 0: a placeholder (dns_sd.h), its name held but not browsable
+                if s.port != 0 {
+                    r.push(rr(ty.clone(), T_PTR, false, TTL_OTHER, own));
+                    r.push(rr(dns::name_to_wire("_services._dns-sd._udp.local.").unwrap_or(vec![0]), T_PTR, false, TTL_OTHER, ty));
+                }
+                r
             }
         }
     }
@@ -790,5 +794,11 @@ mod tests {
         assert_eq!(h.records(&h.entries[0]), vec![Rr { owner: w("box-iPhone.local."), rtype: T_A, flush: true, ttl: TTL_HOST, rdata: vec![192, 168, 1, 9] }]);
         // names compare without case
         assert!(same(&w("MY\\032GAME._Game._tcp.local."), &r[0].owner));
+        // a placeholder (port 0) has no PTRs: browsers don't see it
+        let mut h = h;
+        if let Kind::Svc(s, _) = &mut h.entries[1].kind {
+            s.port = 0;
+        }
+        assert_eq!(h.records(&h.entries[1]).iter().map(|r| r.rtype).collect::<Vec<_>>(), vec![T_SRV, T_TXT]);
     }
 }
