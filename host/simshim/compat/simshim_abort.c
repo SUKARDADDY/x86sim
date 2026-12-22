@@ -17,10 +17,6 @@
 #include <unistd.h>
 #include "diagpath.h"
 
-#define DYLD_INTERPOSE(_replacement, _replacee) \
-	__attribute__((used)) static struct { const void* replacement; const void* replacee; } _interpose_##_replacee \
-	__attribute__((section("__DATA,__interpose"))) = { (const void*) (unsigned long) &_replacement, (const void*) (unsigned long) &_replacee };
-
 extern void abort_with_payload(uint32_t ns, uint64_t code, void* payload, uint32_t size, const char* reason, uint64_t flags) __attribute__((noreturn));
 extern void abort_with_reason(uint32_t ns, uint64_t code, const char* reason, uint64_t flags) __attribute__((noreturn));
 

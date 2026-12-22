@@ -78,10 +78,6 @@ void shim_logf(const char* fmt, ...)
 		shim_log(line, (size_t) n < sizeof(line) ? (size_t) n : sizeof(line) - 1);
 }
 
-#define DYLD_INTERPOSE(_replacement, _replacee) \
-	__attribute__((used)) static struct { const void* replacement; const void* replacee; } _interpose_##_replacee \
-	__attribute__((section("__DATA,__interpose"))) = { (const void*) (unsigned long) &_replacement, (const void*) (unsigned long) &_replacee };
-
 typedef void (*IOServiceInterestCallback)(void* refcon, io_service_t service, uint32_t messageType, void* messageArgument);
 extern io_connect_t IORegisterForSystemPower(void* refcon, IONotificationPortRef* thePortRef,
 	IOServiceInterestCallback callback, io_object_t* notifier);

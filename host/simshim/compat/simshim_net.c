@@ -29,10 +29,6 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-#define DYLD_INTERPOSE(_replacement, _replacee) \
-	__attribute__((used)) static struct { const void* replacement; const void* replacee; } _interpose_##_replacee \
-	__attribute__((section("__DATA,__interpose"))) = { (const void*) (unsigned long) &_replacement, (const void*) (unsigned long) &_replacee };
-
 static bool g_on;                // this process is a capturing app
 static char g_capfile[1024];     // its capture file (removed: capture off)
 static char g_connlog[1024];
