@@ -244,11 +244,12 @@ curl http://127.0.0.1:8100/status        # from the host, once the runner prints
   takes about 3 s, a terminate about 1 s.
   "Timed out attempting to launch app" (XCTDaemonErrorDomain 5) means SpringBoard did not answer within those 30 s.
   That happens when the host keeps evicting the phone's file pages (the runtime's dyld cache, the AOT image) from its
-  page cache: a cold Settings launch then reads 1.5-3 GB back from disk, which at a device's default disk cap
-  (`io_max` 40M, `io_iops` 4000, [LIMITS.md](LIMITS.md)) takes 40 s to minutes. Uncapped, the same reads took under a
-  second and the launch 5-12 s. So while a UI test (WebDriverAgent's runner too) runs on a phone, x86Sim raises
-  that phone's disk cap to `X86SIM_IO_TEST_MAX` / `X86SIM_IO_TEST_IOPS` (default 400M / 40000; with it a cold
-  Settings launch took 11-13 s) and puts it back when the run ends or is killed ([LIMITS.md](LIMITS.md#ui-tests)).
+  page cache: a cold Settings launch then reads 1.5-3 GB back from disk, which at the disk cap a device had by default
+  until #728 (`io_max` 40M, `io_iops` 4000, [LIMITS.md](LIMITS.md)) took 40 s to minutes. Uncapped, the same reads took
+  under a second and the launch 5-12 s. The default is 400M / 40000 now (a cold Settings launch took 11-13 s at it);
+  for a phone whose cap was set lower, x86Sim raises it to `X86SIM_IO_TEST_MAX` / `X86SIM_IO_TEST_IOPS` (default
+  400M / 40000) while a UI test (WebDriverAgent's runner too) runs on it and puts it back when the run ends or is
+  killed ([LIMITS.md](LIMITS.md#ui-tests)).
   Should it still happen: `x86sim limits` and `free` show the host's memory; `grep workingset_refault_file
   /sys/fs/cgroup/.../x86sim-<pid>.scope/memory.stat` growing by hundreds of MB a minute on an idle phone shows the
   eviction.

@@ -32,7 +32,7 @@ pub const GLOBAL: [(&str, &str, &str); 10] = [
     ("X86SIM_MEM_MAX", "12G", "Default memory cap of each device (MemoryMax)"),
     ("X86SIM_CPU_QUOTA", "", "Default CPU cap of each device (CPUQuota), e.g. 400% = four cores (empty = none)"),
     ("X86SIM_CPU_WEIGHT", "40", "Default CPU weight of each device (desktop apps: 100)"),
-    ("X86SIM_IO_MAX", "40M", "Default disk read/write cap of each device, bytes/s (0 = no scope at all)"),
+    ("X86SIM_IO_MAX", IO_MAX, "Default disk read/write cap of each device, bytes/s (0 = no scope at all)"),
     ("X86SIM_DEVICE_SWAP", "auto", "May devices swap: auto (only when every active swap is zram), on, off"),
 ];
 
@@ -41,6 +41,13 @@ pub const GLOBAL_KEYS: [&str; 6] = ["X86SIM_MAX_DEVICES", "X86SIM_COUNT_WATCHES"
 /// launcher.json field -> variable (the boot's scope / the boot)
 pub const DEVICE_KEYS: [(&str, &str); 5] =
     [("mem_max", "X86SIM_MEM_MAX"), ("cpu_quota", "X86SIM_CPU_QUOTA"), ("cpu_weight", "X86SIM_CPU_WEIGHT"), ("io_max", "X86SIM_IO_MAX"), ("io_iops", "X86SIM_IO_IOPS")];
+
+/// A device's default disk caps (X86SIM_IO_MAX bytes/s, X86SIM_IO_IOPS reads/s). 400M / 40000 since #728: a cold app
+/// launch on a host that evicted the phone's file pages reads ~0.7-3 GB back; at the earlier 40M / 4000 that took 18 s
+/// to minutes (SafariViewService's first page missed sdkcov's 12 s; Settings, testmanagerd's 30 s), uncapped 5-13 s.
+/// Apple's simulator caps no disk; the cap still keeps one phone from taking all of a disk's bandwidth.
+pub const IO_MAX: &str = "400M";
+pub const IO_IOPS: &str = "40000";
 
 /// What `x86sim limits set` takes: the GLOBAL names and the per-device default of io_iops
 fn settable(k: &str) -> bool {

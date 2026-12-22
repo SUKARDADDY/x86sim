@@ -61,7 +61,8 @@ fi
 : "${X86SIM_DPREFIX:=${DPREFIX:-$HOME/.darling}}"   # the Darling container prefix (DPREFIX)
 export X86SIM_ARCH X86SIM_ROOT X86SIM_PREFIX X86SIM_RUNTIME X86SIM_DEVICE X86SIM_STATE X86SIM_SCRATCH X86SIM_MTLVK X86SIM_MAC X86SIM_FM_RELAY \
 	X86SIM_MDNS_ANNOUNCE X86SIM_DPREFIX X86SIM_DARLING_BUILD
-# A boot's disk cap (X86SIM_IO_BOOT_MAX, docs/LIMITS.md) when the user set none: 400M on a host with no desktop session
+# A boot's disk cap (X86SIM_IO_BOOT_MAX, docs/LIMITS.md) when the user set none (it matters only when X86SIM_IO_MAX
+# is set under it: the default steady cap is 400M too since #728): 400M on a host with no desktop session
 # (no graphical session of this user in logind, no DISPLAY / WAYLAND_DISPLAY), where the steady X86SIM_IO_MAX has no
 # desktop to keep responsive. Measured on an iOS 27.2 phone (NVMe, a host short of page cache): at the steady 40M, 5 of
 # 6 boots had not reached home after 900 s (re-reading what reclaim took back, 37 GB for one cold boot); at 400M,

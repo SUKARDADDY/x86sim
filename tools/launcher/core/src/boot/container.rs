@@ -113,7 +113,7 @@ pub fn stop(darling: &Path, dev: &Path, st: &Path, prefix: &Path) {
 /// `argv` in a systemd user scope with a disk read/write cap and low IO/CPU weight (cli/lib/config.sh's limits: the
 /// device's own values, then x86sim.env / limits.env). A cold boot re-reads the runtime from disk whenever the page
 /// cache was evicted (~185 MB/s uncapped), which stalls the rest of the desktop; every process the stack spawns stays
-/// in the scope. X86SIM_IO_MAX bytes/s (default 40M; 0 = no scope), X86SIM_IO_IOPS (4000), X86SIM_IO_DEV (default:
+/// in the scope. X86SIM_IO_MAX bytes/s (default limits::IO_MAX; 0 = no scope), X86SIM_IO_IOPS (limits::IO_IOPS), X86SIM_IO_DEV (default:
 /// the block device holding the repo), X86SIM_CPU_WEIGHT (40; desktop apps are 100), X86SIM_CPU_QUOTA (e.g. 400%),
 /// X86SIM_MEM_MAX. Every scope goes under x86sim.slice, whose MemoryMax is X86SIM_TOTAL_MEM_MAX (set again at each boot,
 /// so a change applies to the devices already running). X86SIM_DEVICE_SWAP (auto|on|off): may the devices' memory go
@@ -174,11 +174,11 @@ pub fn scope(var: &dyn Fn(&str) -> String, unit: &str, argv: &[&std::ffi::OsStr]
 }
 
 fn io_max(var: &dyn Fn(&str) -> String) -> String {
-    Some(var("X86SIM_IO_MAX")).filter(|v| !v.is_empty()).unwrap_or_else(|| "40M".into())
+    Some(var("X86SIM_IO_MAX")).filter(|v| !v.is_empty()).unwrap_or_else(|| crate::limits::IO_MAX.into())
 }
 
 fn io_iops(var: &dyn Fn(&str) -> String) -> String {
-    Some(var("X86SIM_IO_IOPS")).filter(|v| !v.is_empty()).unwrap_or_else(|| "4000".into())
+    Some(var("X86SIM_IO_IOPS")).filter(|v| !v.is_empty()).unwrap_or_else(|| crate::limits::IO_IOPS.into())
 }
 
 /// The cap while a phone boots: X86SIM_IO_BOOT_MAX when it is set (config.sh's default: 400M on a headless host) and higher than the steady one,
@@ -464,8 +464,9 @@ mod tests {
                 _ => String::new(),
             })
         };
-        // off unless set: the steady cap
-        assert_eq!(cap("", ""), "40M");
+        // off unless set: the steady cap (at the defaults the boot lift changes nothing)
+        assert_eq!(cap("", ""), "400M");
+        assert_eq!(cap("", "400M"), "400M");
         assert_eq!(cap("40M", ""), "40M");
         assert_eq!(cap("40M", "400M"), "400M");
         assert_eq!(cap("40M", "1G"), "1G");
@@ -488,15 +489,15 @@ mod tests {
             })
         };
         let s = |a: &str, b: &str| (a.to_string(), b.to_string());
-        // config.sh's defaults over the phone's defaults
-        assert_eq!(caps("", "", "400M", "40000"), Some((s("400M", "40000"), s("40M", "4000"))));
+        // config.sh's defaults over the phone's defaults: the same since #728, nothing to lift
+        assert_eq!(caps("", "", "400M", "40000"), None);
         // a device's own lower cap is lifted and put back; a higher one is kept, the other cap still lifted
         assert_eq!(caps("80M", "2000", "400M", "40000"), Some((s("400M", "40000"), s("80M", "2000"))));
-        assert_eq!(caps("1G", "", "400M", "40000"), Some((s("1G", "40000"), s("1G", "4000"))));
+        assert_eq!(caps("1G", "4000", "400M", "40000"), Some((s("1G", "40000"), s("1G", "4000"))));
         assert_eq!(caps("1G", "100000", "400M", "40000"), None);
         // empty: that cap stays; both empty: no lift
-        assert_eq!(caps("", "", "", "40000"), Some((s("40M", "40000"), s("40M", "4000"))));
-        assert_eq!(caps("", "", "400M", ""), Some((s("400M", "4000"), s("40M", "4000"))));
+        assert_eq!(caps("40M", "4000", "", "40000"), Some((s("40M", "40000"), s("40M", "4000"))));
+        assert_eq!(caps("40M", "4000", "400M", ""), Some((s("400M", "4000"), s("40M", "4000"))));
         assert_eq!(caps("", "", "", ""), None);
         // no scope (X86SIM_IO_MAX=0): nothing to lift
         assert_eq!(caps("0", "", "400M", "40000"), None);

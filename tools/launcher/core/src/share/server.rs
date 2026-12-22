@@ -1431,7 +1431,7 @@ fn device_limits(inst: &instance::Instance, owner: bool) -> Value {
     let cfg = crate::limits::load_config();
     let dflt = |k: &str| cfg.get(k).cloned().or_else(|| crate::limits::GLOBAL.iter().find(|g| g.0 == k).map(|g| g.1.to_string())).unwrap_or_default();
     json!({"mem_max": set.mem_max, "cpu_quota": set.cpu_quota, "cpu_weight": set.cpu_weight, "io_max": set.io_max, "io_iops": set.io_iops,
-           "defaults": {"mem_max": dflt("X86SIM_MEM_MAX"), "cpu_quota": dflt("X86SIM_CPU_QUOTA"), "cpu_weight": dflt("X86SIM_CPU_WEIGHT"), "io_max": dflt("X86SIM_IO_MAX"), "io_iops": "4000"},
+           "defaults": {"mem_max": dflt("X86SIM_MEM_MAX"), "cpu_quota": dflt("X86SIM_CPU_QUOTA"), "cpu_weight": dflt("X86SIM_CPU_WEIGHT"), "io_max": dflt("X86SIM_IO_MAX"), "io_iops": cfg.get("X86SIM_IO_IOPS").cloned().unwrap_or_else(|| crate::limits::IO_IOPS.into())},
            "owner": owner})
 }
 
