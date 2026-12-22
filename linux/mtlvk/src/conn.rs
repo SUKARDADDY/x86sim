@@ -445,8 +445,9 @@ struct Mirror {
     _map: Arc<Mapping>,
     ptr: usize,
     len: usize,
-    /// x86Sim: the bytes last copied to the GPU (MTLVK_MIRROR_CHANGED), which `to_host` compares the GPU copy
-    /// against. Empty until the first `to_gpu`.
+    /// x86Sim: what the GPU's copy holds of the host's bytes, as `to_gpu` gave them or `to_host` brought them back
+    /// (MTLVK_MIRROR_CHANGED): `to_host` keeps the words where the GPU's copy differs from it, `to_gpu` stores those
+    /// where the host's do. Empty until the first `to_gpu`.
     sent: Arc<std::sync::Mutex<Vec<u8>>>,
 }
 
@@ -464,6 +465,27 @@ impl Mirror {
         // The host pages are shared with guest processes that may write them while this runs: they are read once,
         // into `sent`, and the GPU gets that same copy, so the two agree byte for byte.
         let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+        if sent.len() == self.len {
+            // x86Sim (#733): after the first copy only the words the guest's CPU changed since the last one go to the
+            // GPU. A whole copy put the host's bytes back over what an earlier command buffer, still running or not
+            // yet copied back, had written into the GPU's copy: Core Image writes a 4:2:0 surface's two planes in two
+            // command buffers, and the first plane came back as it was before (Vision's optical flow, text and
+            // rectangles saw blank images on Dozen, where every shared buffer is a mirror).
+            let gpu = c.as_ptr() as usize;
+            let parts = if self.len >= MIRROR_PAR_MIN { *MIRROR_THREADS } else { 1 };
+            let per = self.len.div_ceil(parts).next_multiple_of(MIRROR_CHUNK);
+            std::thread::scope(|sc| {
+                for (k, s) in sent.chunks_mut(per).enumerate() {
+                    let (host, gpu) = (self.ptr + k * per, gpu + k * per);
+                    if parts <= 1 {
+                        to_gpu_range(host, s, gpu);
+                    } else {
+                        sc.spawn(move || to_gpu_range(host, s, gpu));
+                    }
+                }
+            });
+            return;
+        }
         sent.resize(self.len, 0);
         // In blocks that stay in the cache, so the second copy reads `sent` from there and not from memory.
         const BLOCK: usize = 64 << 10;
@@ -515,6 +537,41 @@ const MIRROR_PAR_MIN: usize = 2 << 20;
 static MIRROR_THREADS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
     std::env::var("MTLVK_MIRROR_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4).clamp(1, 16)
 });
+
+/// `Mirror::to_gpu` after its first copy, for one range: `host` the bytes' address in the host mapping, `sent` the
+/// snapshot of what the GPU's copy holds (as given, or as copied back), `gpu` their address in the GPU's copy. Each
+/// chunk of host bytes is read once; the 4-byte words that differ from the snapshot are stored in both, the others
+/// left as the GPU's copy has them.
+fn to_gpu_range(host: usize, sent: &mut [u8], gpu: usize) {
+    let (host, gpu) = (host as *const u8, gpu as *mut u8);
+    let mut chunk = [0u8; MIRROR_CHUNK];
+    let mut at = 0;
+    while at < sent.len() {
+        let end = (at + MIRROR_CHUNK).min(sent.len());
+        let h = &mut chunk[..end - at];
+        // SAFETY: `at..end` lies inside this range of the host mapping.
+        unsafe { std::ptr::copy_nonoverlapping(host.add(at), h.as_mut_ptr(), h.len()) };
+        let s = &mut sent[at..end];
+        if *h != *s {
+            let mut i = 0;
+            while i + 4 <= h.len() {
+                if h[i..i + 4] != s[i..i + 4] {
+                    // SAFETY: `at + i..at + i + 4` lies inside this range of the GPU's copy.
+                    unsafe { std::ptr::copy_nonoverlapping(h.as_ptr().add(i), gpu.add(at + i), 4) };
+                }
+                i += 4;
+            }
+            for j in i..h.len() {
+                if h[j] != s[j] {
+                    // SAFETY: `at + j` lies inside this range of the GPU's copy.
+                    unsafe { *gpu.add(at + j) = h[j] };
+                }
+            }
+            s.copy_from_slice(h);
+        }
+        at = end;
+    }
+}
 
 /// `Mirror::to_host` for one range: `gpu` the GPU's copy, `sent` the snapshot of the same bytes, `host` their address
 /// in the host mapping. Only the chunks that changed, and within them only the changed 4-byte words, are stored.
@@ -3544,6 +3601,7 @@ pub fn selftest(device: &Device) -> Res<()> {
         println!("IOSurface sampled texture refresh ok");
     }
     selftest_mirror_merge(device)?;
+    selftest_mirror_overlap(device)?;
     selftest_shared_samplers(device, &mut s)
 }
 
@@ -3626,6 +3684,103 @@ fn selftest_mirror_merge(device: &Device) -> Res<()> {
     let lost_cpu = if *MIRROR_CHANGED { lost_cpu } else { 0 };
     if status != 4 || lost_gpu + lost_cpu + other != 0 {
         return Err(format!("mirror merge: status {status}, {lost_gpu} GPU bytes and {lost_cpu} CPU bytes lost, {other} others changed"));
+    }
+    Ok(())
+}
+
+/// x86Sim (#733): two command buffers that write one mirror, the second committed after the first's GPU write and
+/// before its copy back (it waits on an event the test signals last), both bring their bytes back: the second's copy
+/// to the GPU stores only what the CPU changed and leaves the first's write in the GPU's copy.
+fn selftest_mirror_overlap(device: &Device) -> Res<()> {
+    const LEN: usize = 8192;
+    const A: (usize, usize) = (1024, 2048);
+    const B: (usize, usize) = (5120, 6144);
+    let (tx, rx) = std::sync::mpsc::channel::<(u32, Vec<u8>)>();
+    let tx = Mutex::new(tx);
+    let mut s = State::new(
+        device.clone(),
+        Arc::new(move |op, _, p| {
+            let _ = tx.lock().unwrap().send((op, p));
+        }),
+    )?;
+    s.no_import = true;
+    s.handle(HELLO, &[], None);
+    // SAFETY: plain syscalls; the mapping is unmapped below.
+    let memfd = unsafe { libc::memfd_create(c"overlap".as_ptr(), 0) };
+    unsafe { libc::ftruncate(memfd, LEN as i64) };
+    let base = unsafe { libc::mmap(std::ptr::null_mut(), LEN, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, memfd, 0) } as *mut u8;
+    let host = |i: usize| unsafe { std::ptr::read_volatile(base.add(i)) };
+    (0..LEN).for_each(|i| unsafe { std::ptr::write_volatile(base.add(i), 0x11) });
+    let mut w = Wr::default();
+    w.u64(0x311).u64(LEN as u64).u64(0).u64(0).u32(1).u32(1);
+    // SAFETY: a dup of the memfd, owned by the handler.
+    let rep = s.handle(BUF_NEW, &w.0, Some(unsafe { OwnedFd::from_raw_fd(libc::dup(memfd)) })).unwrap();
+    if Rd::new(&rep).i32() != 0 || !s.mirrors.contains_key(&0x311) {
+        return Err("mirror overlap: BUF_NEW did not make a mirror".into());
+    }
+    let mut w = Wr::default();
+    w.u64(0x312);
+    s.handle(QUEUE_NEW, &w.0, None);
+    for e in [0x313u64, 0x314] {
+        let mut w = Wr::default();
+        w.u64(e).u32(1).u32(0);
+        s.handle(EVENT_NEW, &w.0, None);
+    }
+    let fill = |cmds: &mut Wr, (a, b): (usize, usize), v: u32| {
+        let mut f = Wr::default();
+        f.u64(0x311).u64(a as u64).u64((b - a) as u64).u32(v);
+        cmds.u32(C_FILL).u32(f.0.len() as u32).bytes(&f.0);
+    };
+    let event = |cmds: &mut Wr, kind: u32, e: u64| {
+        let mut ev = Wr::default();
+        ev.u64(e).u64(1);
+        cmds.u32(kind).u32(ev.0.len() as u32).bytes(&ev.0);
+    };
+    // the first: fill A, say so (0x314), wait for the test (0x313)
+    let mut cmds = Wr::default();
+    fill(&mut cmds, A, 0xAAAA_AAAA);
+    event(&mut cmds, C_SIGNAL, 0x314);
+    event(&mut cmds, C_WAIT, 0x313);
+    let mut w = Wr::default();
+    w.u64(0x312).u64(0x315).u32(3).u32(0).bytes(&cmds.0);
+    s.handle(CB_COMMIT, &w.0, None);
+    let t0 = std::time::Instant::now();
+    loop {
+        let mut w = Wr::default();
+        w.u64(0x314);
+        if u64::from_le_bytes(s.handle(EVENT_GET, &w.0, None).unwrap()[..8].try_into().unwrap()) == 1 {
+            break;
+        }
+        if t0.elapsed() > std::time::Duration::from_secs(20) {
+            return Err("mirror overlap: the first command buffer's fill never ran".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // the second: fill B, committed while the first holds A in the GPU's copy only
+    let mut cmds = Wr::default();
+    fill(&mut cmds, B, 0xBBBB_BBBB);
+    let mut w = Wr::default();
+    w.u64(0x312).u64(0x316).u32(1).u32(0).bytes(&cmds.0);
+    s.handle(CB_COMMIT, &w.0, None);
+    let mut w = Wr::default();
+    w.u64(0x313).u64(1);
+    s.handle(EVENT_SET, &w.0, None);
+    let mut statuses = Vec::new();
+    for _ in 0..2 {
+        let (_, p) = rx.recv_timeout(std::time::Duration::from_secs(20)).map_err(err("mirror overlap completion"))?;
+        let mut r = Rd::new(&p);
+        statuses.push((r.u64(), r.u32()).1);
+    }
+    let lost = |(a, b): (usize, usize), v: u8| (a..b).filter(|&i| host(i) != v).count();
+    let (lost_a, lost_b) = (lost(A, 0xAA), lost(B, 0xBB));
+    let other = (0..LEN).filter(|&i| !(A.0..A.1).contains(&i) && !(B.0..B.1).contains(&i) && host(i) != 0x11).count();
+    unsafe {
+        libc::munmap(base.cast(), LEN);
+        libc::close(memfd);
+    }
+    println!("mirror overlap: statuses {statuses:?}, first's bytes lost {lost_a}, second's lost {lost_b}, others changed {other}");
+    if statuses.iter().any(|&st| st != 4) || lost_a + lost_b + other != 0 {
+        return Err(format!("mirror overlap: statuses {statuses:?}, {lost_a} of the first's and {lost_b} of the second's bytes lost, {other} others changed"));
     }
     Ok(())
 }

@@ -61,8 +61,10 @@ Cross-process IOSurfaces (`com.apple.IOSurface.Remote`, host/iosurfaced/iosurfac
   command buffer. `MTLVK_MIRROR_ALL=1` does that for every client (for an app that reaches buffers some other way,
   e.g. addresses it wrote into a buffer itself without `useResource:`); `MTLVK_NO_IMPORT=1` mirrors every buffer
   (the path of a device that imports nothing, such as Dozen, on any GPU: `mtlvk selftest-compute` tests it this
-  way). Textures live in mtlvk; replaceRegion/getBytes of Private textures go through a staging
-  blit.
+  way). After a mirror's first copy, only the words the guest's CPU changed since go to the GPU, and only those the
+  GPU changed come back: a command buffer committed while an earlier one's writes are still in the GPU's copy leaves
+  them there (#733: Core Image writes a 4:2:0 surface's planes in two command buffers). Textures live in mtlvk;
+  replaceRegion/getBytes of Private textures go through a staging blit.
 - **Protocol**: `host/metalhostd/vkmtl_proto.h` (mirrored by `linux/mtlvk/src/proto.rs`): 16-byte header, requests with
   seq get replies, `CB_COMMIT` carries a list of commands (copies, fill, mipmaps, render pass, signal/wait, compute
   encoder BEGIN/state/dispatch/END), `EV_CB_DONE` comes back. Stage 4 added `LIB_NEW`, `FUNC_NEW`, `CPS_NEW`,
@@ -132,7 +134,8 @@ More mtlvk diagnostics (all in mtlvk's environment, i.e. the launcher's; off whe
   buffers; `MTLVK_TIMING=2` adds a line per command buffer (its stages on the GPU clock, its mirror copies).
 - `MTLVK_SKIP_RESOLVE_DRAWS`: skips every draw of passes with a resolve texture; `MTLVK_SKIP_FRAG=a,b` skips, in those
   passes, the draws whose fragment function is named (exactly) in the list.
-- `MTLVK_MIRROR_CHANGED=0`: a mirror is copied back whole after a command buffer, not only the chunks the GPU changed.
+- `MTLVK_MIRROR_CHANGED=0`: a mirror is copied whole to the GPU before a command buffer and back after it, not only the
+  words the CPU or the GPU changed.
 - `MTLVK_MIRROR_THREADS=<n>` (default 4): a mirror of 2 MB or more is copied back on this many threads (a full iPhone
   screen, 12.7 MB: 3.5 -> 1.9 ms a frame on Dozen); 1 copies on the completion thread alone.
 - `MTLVK_OCCLUSION_HACK` (test, visionOS): pipelines whose fragment function is none, `fsOcclusion` or
