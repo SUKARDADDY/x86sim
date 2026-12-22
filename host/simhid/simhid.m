@@ -10,7 +10,7 @@
 // So the host path is the same with either SimulatorHID: host/indigohid reads simhid.sock and sends Indigo messages
 // (indigo.h, byte for byte SimulatorKit's), and does what the Mac does outside SimulatorHID. tests/simhid feeds both
 // frameworks the same messages (tests/indigo's goldens, SimulatorKit's own) offline and compares what reaches IOKit.
-// On an iPhone Duo it also adds the hinge services (host/indigohid/hinge.h), as X86SimHinge does beside Apple's.
+// On an iPhone Duo it also adds the hinge service (host/indigohid/hinge.h), as X86SimHinge does beside Apple's.
 // Built on Linux for each platform: build/mac-build-arm64-shims.sh simhid (the platform is the build's: tvOS and watchOS
 // have their own service sets, as Apple's per-platform binaries; iOS and visionOS share one).
 #import <Foundation/Foundation.h>
@@ -839,7 +839,7 @@ static bool register_port(void) {
 	manager_init();
 	pthread_mutex_unlock(&mgr_mu);
 	watch_dtuhidd();
-	if (x86sim_hinge_wanted()) { x86sim_hinge_add(system); slog("hinge and relay services added (two integrated displays)"); }
+	if (x86sim_hinge_wanted()) { x86sim_hinge_add(system); slog("hinge relay service added (two integrated displays)"); }
 	if (!register_port()) {
 		if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:ESRCH userInfo:nil];
 		[self release];
