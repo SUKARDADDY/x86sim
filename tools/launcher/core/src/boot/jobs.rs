@@ -438,6 +438,14 @@ const WATCH_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd
 // CopresenceUtilities XPCSession to com.apple.togetherd was cancelled at once and re-activated, forever: ~100% CPU and
 // ~300 MB of file pages (a busy process never gets the idle file trim) on an idle Vision Pro. (FaceTimeSupportService,
 // which callservicesd also asks for, ran the same loop on togetherd and leaked ~40 MB/s.)
+// #730: corespeechd, siriknowledged and assistant_cdmd (on demand, as in Apple's visionOS 27.2 simulator, which runs all
+// three within ~45 s of boot). corespeechd's com.apple.siri.localspeechrecognitionbridge starts localspeechrecognition,
+// which subscribes the UAF com.apple.siri.understanding set for the en-US Assistant ASR asset: mobileassetd downloads it
+// (~30 s on Apple's), and Speech then recognizes on device. Without them no subscriber asked for the asset,
+// SFSpeechRecognizer's on-device lookup found none ("No Assistant asset for language en-US") and a file recognition
+// took the server path, which asks TCC for kTCCServiceSpeechRecognition: the authorization prompt every time, where
+// Apple's answers on device (kLSRErrorDomain 300, no prompt). siriknowledged and assistant_cdmd are Siri's other
+// subscribers there (siri.nl, the query parser).
 const XR_UI: &str = "com.apple.togetherd com.apple.installcoordinationd com.apple.backboardd com.apple.SurfBoard com.apple.vhmdd
     com.apple.wakeboardd com.apple.homed com.apple.rapportd com.apple.healthd com.apple.geod com.apple.navd
     com.apple.RealityEnvironment com.apple.PointerUI.pointeruid com.apple.sleepd com.apple.TextInput.kbd
@@ -455,7 +463,8 @@ const XR_UI: &str = "com.apple.togetherd com.apple.installcoordinationd com.appl
     com.apple.eligibilityd com.apple.telephonyutilities.callservicesd com.apple.videosubscriptionsd
     com.apple.shazamd com.apple.WebBookmarks.webbookmarksd com.apple.medialibraryd com.apple.backgroundassets.user
     com.apple.itunescloudd com.apple.biomed com.apple.akd com.apple.intelligencecontextd com.apple.ShortcutsUI
-    com.apple.audio.systemsoundserver-simd com.apple.generativeexperiencesd";
+    com.apple.audio.systemsoundserver-simd com.apple.generativeexperiencesd com.apple.corespeechd
+    com.apple.siriknowledged com.apple.assistant_cdmd";
 // slim: pasted and installcoordinationd as on iOS (#739, UI_SLIM).
 const XR_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.SurfBoard com.apple.vhmdd com.apple.wakeboardd
     com.apple.RealityEnvironment com.apple.TextInput.kbd com.apple.FileCoordination com.apple.pasteboard.pasted";
