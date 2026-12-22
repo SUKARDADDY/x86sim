@@ -339,6 +339,7 @@ StubLib build_stub_dylib(const std::string &install_name, const std::vector<std:
 // An image not in the cache is fatal unless `optional` (then: no exports, text_lo / text_hi left as they were).
 std::vector<std::string> cache_exports(const std::string &cache_path, const std::string &image, std::vector<u64> *addrs = nullptr,
                                        u64 *text_lo = nullptr, u64 *text_hi = nullptr, bool optional = false);
+void cache_exports_done();  // after the last cache_exports of process setup
 std::optional<u32> cache_read_u32(const std::string &cache_path, u64 addr);
 // Native malloc (malloc.cpp): replaces libsystem_malloc's exports in the mapped cache with thunks to Darling's malloc.
 void native_malloc_prepare(const std::string &cache_path);  // before dyld_sim maps the cache: reads the exports
