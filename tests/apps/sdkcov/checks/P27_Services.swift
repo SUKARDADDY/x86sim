@@ -148,11 +148,13 @@ extension Registry {
         // every INIntent subclass: init, a suggested invocation phrase, copy and a secure-coding round trip that keeps
         // the class, the phrase and the archive bytes
         c.append(check("Intents", "p27-intent-classes") {
-            var have = 0, ok = 0, bad: [String] = [], absent: [String] = []
+            var have = 0, ok = 0, bad: [String] = [], absent: [String] = [], noInit: [String] = []
             for n in p27sIntents {
                 guard let cls = NSClassFromString(n) as? INIntent.Type else { absent.append(n); continue }
+                // `new`, not cls.init(): an intent the platform does not support answers nil to -init ("Unable to
+                // initialize ...", the restaurant-booking ones on watchOS), which a Swift init would use and crash on
+                guard let i = (cls as AnyObject).perform(NSSelectorFromString("new"))?.takeRetainedValue() as? INIntent else { noInit.append(n); continue }
                 have += 1
-                let i = cls.init()
                 i.suggestedInvocationPhrase = "p27 \(n)"
                 let cp = i.copy() as? INIntent
                 guard let back = try p27sRoundTrip(i) as? INIntent, type(of: back) == cls else { bad.append(n + ":decode"); continue }
@@ -169,7 +171,16 @@ extension Registry {
                                       "INGetRestaurantGuestIntent:phrase", "INGetUserCurrentRestaurantReservationBookingsIntent:phrase", "INSendRideFeedbackIntent:phrase"]
             let unexpected = bad.filter { !apple.contains($0) }
             try expect(have > 0 && unexpected.isEmpty && ok + bad.count == have, "\(ok)/\(have) round trip, not as Apple's\(p27sFirst(unexpected, 20))")
-            return "\(ok)/\(have) intents round trip, \(bad.count) as Apple's do not (absent \(absent.count))\(p27sFirst(absent, 3))"
+            // Apple's watchOS 27.2 simulator: these four answer nil to -init (#735 round, the app ended there before);
+            // every intent initializes on the other platforms
+            #if os(watchOS)
+            let appleNoInit: Set<String> = ["INBookRestaurantReservationIntent", "INGetAvailableRestaurantReservationBookingDefaultsIntent",
+                                            "INGetAvailableRestaurantReservationBookingsIntent", "INGetUserCurrentRestaurantReservationBookingsIntent"]
+            #else
+            let appleNoInit: Set<String> = []
+            #endif
+            try expect(Set(noInit) == appleNoInit, "no init \(noInit.sorted()), Apple's \(appleNoInit.sorted())")
+            return "\(ok)/\(have) intents round trip, \(bad.count) as Apple's do not (absent \(absent.count))\(p27sFirst(absent, 3)); no init \(noInit.count)\(p27sFirst(noInit, 8))"
         })
         // every INIntentResponse subclass: initWithCode:1 (each Code enum's 1) userActivity:nil, code read back,
         // copy and secure-coding round trip
