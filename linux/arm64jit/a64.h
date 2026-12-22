@@ -220,6 +220,7 @@ u32 add_thunk(const std::string &name, Handler fn, const void *native = nullptr,
 u64 stub_code(u32 index);              // guest address of thunk i's "svc #i; ret" in the shared stub page
 void emit_stub(uint32_t *at, u32 index);  // writes "svc #index; ret" at a guest address
 void boundary_init();
+bool in_cache_text(u64 a, u64 n);  // host.cpp: [a, a + n) is in one of the dyld cache's code mappings
 void dyld_sim_patches(u64 slide);  // dyldsim.cpp: native shortcuts in dyld_sim (after mapping, before it runs)
 void dyld_scan_step(GuestThread &t, bool loop_b);
 void dyld_find_step(GuestThread &t);

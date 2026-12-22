@@ -20,6 +20,10 @@
 #include <unordered_map>
 #include <vector>
 
+// Bump with every change to what dyld_sim_patches() writes or dyld_scan_read_code() answers: the launcher keys the AOT
+// image's dyld_sim chunk by it (tools/launcher key.rs, discover.rs), so an update translates that chunk again.
+extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 1;
+
 namespace a64 {
 
 // Header::installName() for a JustInTimeLoader, in arm64, placed in the zero padding at the end of dyld_sim's __TEXT
@@ -55,7 +59,52 @@ static const uint32_t kInstallName[] = {
 // JustInTimeLoader::matchesPath+0x44: 0x1f2f4 in 27.0/27.1, 0x1f378 in 27.2 (Speed 24: found by its code, so any
 // 27.x build gets it: "bl Loader::image" (same distance in every build so far); "add x0, sp, #8"; "bl installName")
 constexpr u64 kSearchLo = 0x1000, kSearchHi = 0x40000;
-constexpr u64 kTextPad = 0x5b000;          // __unwind_info ends at 0x5914c, __TEXT at 0x5c000
+// mach_o::GenericTrie::find(CString name, bool skip_underscore): export tries, and the dyld cache's path trie, which dyld
+// asks about every variant of every dependency's path (~100-byte paths). Apple's compares and skips an edge's bytes one
+// at a time (~10 instructions each, a call per equal byte): 12-16% of what loading an app's libraries costs here. This
+// one takes 8 bytes at a time; same bounds checks, failures and results (tests/arm64/dyldfuncs.c compares them, broken
+// tries too). Guest code, as kInstallName (source: dyldsim.s). X86SIM_A64_DYLD_ROUTINES=0 keeps Apple's
+// (this and the three below).
+static const uint32_t kTrieFind[] = {
+    0xa9401404u, 0xb40011c5u, 0xd280000au, 0x12000067u, 0xd10004b1u, 0xb200c3f0u, 0x386a688bu, 0x92401969u, 0x363801cbu, 0xd28000ecu,
+    0xeb11015fu, 0x54001080u, 0x9100054au, 0x386a688bu, 0x92401963u, 0x9acc2063u, 0xaa030129u, 0x363800abu, 0xf100e19fu, 0x91001d8cu,
+    0x54fffec9u, 0x1400007au, 0xcb0a022cu, 0xb5000042u, 0xb5000de9u, 0xeb0c013fu, 0x54000ea8u, 0x8b09014au, 0x9100054au, 0xeb05015fu,
+    0x54000e22u, 0x386a688du, 0x34000dedu, 0x9100054au, 0xeb05015fu, 0x54000d82u, 0x386a688bu, 0xaa0103eeu, 0xaa0203efu, 0x52800020u,
+    0x340007cbu, 0x370004c7u, 0xcb0a00acu, 0xf100219fu, 0xfa4829e0u, 0x540002c3u, 0xf86a688bu, 0xf94001ccu, 0xca0c016bu, 0xb500012bu,
+    0x9100214au, 0x910021ceu, 0xd10021efu, 0xeb05015fu, 0x54000b22u, 0x386a688bu, 0x35fffe4bu, 0x1400002eu, 0xdac0016bu, 0xdac0116bu,
+    0xd343fd6bu, 0x8b0b014au, 0x8b0b01ceu, 0xcb0b01efu, 0x386a688bu, 0x340004cbu, 0x1400000fu, 0xb40001cfu, 0x394001ccu, 0x6b0c017fu,
+    0x54000161u, 0x910005ceu, 0xd10005efu, 0x9100054au, 0xeb05015fu, 0x54000882u, 0x386a688bu, 0x35fffbabu, 0x14000019u, 0x71017d7fu,
+    0x54ffff20u, 0x52800000u, 0xcb0a00acu, 0xf100219fu, 0x54000103u, 0xf86a688bu, 0xcb10016cu, 0x8a2b018cu, 0xf201c18cu, 0x54000121u,
+    0x9100214au, 0x17fffff7u, 0xb400066cu, 0x386a688bu, 0x3400012bu, 0x9100054au, 0xd100058cu, 0x17fffffbu, 0xdac0018cu, 0xdac0118cu,
+    0x8b4c0d4au, 0x14000002u, 0x520000e0u, 0x9100054au, 0xeb05015fu, 0x540004c0u, 0x386a688bu, 0x92401969u, 0x363801cbu, 0xd28000ecu,
+    0xeb11015fu, 0x54000400u, 0x9100054au, 0x386a688bu, 0x92401963u, 0x9acc2063u, 0xaa030129u, 0x363800abu, 0xf100e19fu, 0x91001d8cu,
+    0x54fffec9u, 0x14000016u, 0xb40002a9u, 0xeb05013fu, 0x54000262u, 0x350000a0u, 0x9100054au, 0x510005adu, 0x35fff44du, 0x1400000eu,
+    0xaa0e03e1u, 0xaa0f03e2u, 0xaa0903eau, 0x52800007u, 0x17ffff80u, 0x9100054au, 0x8b0a008au, 0xb100053fu, 0x9a890189u, 0xa900250au,
+    0x52800029u, 0x39004109u, 0xd65f03c0u, 0x3900011fu, 0x3900411fu, 0xd65f03c0u,
+};
+// Apple's, up to its first loop: identical in every build it is looked up in
+constexpr uint32_t kTrieFindSig[] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u, 0xa9044ff4u, 0xa9057bfdu, 0x910143fdu,
+                                     0xaa0803f3u, 0xf9400408u, 0xb4000fe8u, 0xaa0303f4u, 0xaa0203f6u, 0xaa0103f7u, 0xaa0003f5u};
+// dyld_sim's own strlen / strnlen / memcmp (byte loops, or nearly), which its load command and path checks call: another
+// ~8% of loading an app's libraries. 8 bytes at a time, same results.
+static const uint32_t kStrlen[] = {
+    0x927df008u, 0xd37df00bu, 0x9280000au, 0xb200c3ecu, 0xf9400109u, 0x9acb214au, 0xaa2a0129u, 0xcb0c012au, 0x8a29014au, 0xf201c14au,
+    0x54000061u, 0xf8408d09u, 0x17fffffbu, 0xdac0014au, 0xdac0114au, 0x8b4a0d08u, 0xcb000100u, 0xd65f03c0u,
+};
+static const uint32_t kStrnlen[] = {
+    0xb4000381u, 0xab01000du, 0xda9f31adu, 0x927df008u, 0xd37df00bu, 0x9280000au, 0xb200c3ecu, 0xf9400109u, 0x9acb214au, 0xaa2a0129u,
+    0xcb0c012au, 0x8a29014au, 0xf201c14au, 0x540000c1u, 0x91002108u, 0xeb0d011fu, 0x54000142u, 0xf9400109u, 0x17fffff8u, 0xdac0014au,
+    0xdac0114au, 0x8b4a0d08u, 0xcb000100u, 0xeb01001fu, 0x9a813000u, 0xd65f03c0u, 0xaa0103e0u, 0xd65f03c0u, 0xd2800000u, 0xd65f03c0u,
+};
+static const uint32_t kMemcmp[] = {
+    0xf100205fu, 0x54000223u, 0xf8408408u, 0xf8408429u, 0xeb09011fu, 0x54000061u, 0xd1002042u, 0x17fffff9u, 0xca09010au, 0xdac0014au,
+    0xdac0114au, 0x927d094au, 0x9aca2508u, 0x9aca2529u, 0x12001d08u, 0x12001d29u, 0x4b090100u, 0xd65f03c0u, 0xb4000102u, 0x38401408u,
+    0x38401429u, 0xd1000442u, 0x6b09011fu, 0x54ffff60u, 0x4b090100u, 0xd65f03c0u, 0x52800000u, 0xd65f03c0u,
+};
+constexpr uint32_t kStrlenSig[] = {0xaa0003e8u, 0xf2400809u, 0x540001c0u, 0x39400008u, 0x340004a8u, 0xcb090008u, 0x91002108u};
+constexpr uint32_t kStrnlenSig[] = {0xb4000141u, 0xaa0003e8u, 0xd2800000u, 0x38606909u, 0x340000a9u, 0x91000400u, 0xeb00003fu};
+constexpr uint32_t kMemcmpSig[] = {0xb40000e2u, 0x38401408u, 0x38401429u, 0x6b090108u, 0x54000081u, 0xf1000442u, 0x54ffff61u};
+constexpr u64 kTextPad = 0x5b000, kTriePad = 0x5b100, kStringPad = 0x5b400;  // __unwind_info ends at 0x5914c, __TEXT at 0x5c000
 
 // Speed 28: the loaded-image scans themselves. JustInTimeLoader::loadDependents (one per dependent path) and
 // Loader::getLoader (one per path variant) walk the whole loaded-loader vector calling Loader::matchesPath on each:
@@ -86,21 +135,37 @@ u64 find_loop(u64 slide, const uint32_t *w, size_t n) {
     return 0;
 }
 
+// An image's load commands. Outside the dyld cache's code they are read through a copy (process_vm_readv): a header
+// that is not mapped must not take the process down from native code (#231's "fatal native fault" here, guest pc in
+// getLoader's scan). In it, where nearly all of a process's ~1300 images are, they are read in place: two system calls
+// per image, twice per process, were ~1% of a boot. false: not readable, or sizeofcmds over 1 MB.
+struct LoadCommands { uint32_t ncmds = 0, size = 0; const char *p = nullptr; std::string copy; };
+bool load_commands(u64 mh, LoadCommands &c) {
+    auto rd = [](u64 a, void *out, size_t n) {
+        iovec l{out, n}, r{(void *)a, n};
+        return !n || process_vm_readv(getpid(), &l, 1, &r, 1, 0) == (ssize_t)n;
+    };
+    uint32_t h[8];
+    if (in_cache_text(mh, sizeof h)) memcpy(h, (const void *)mh, sizeof h);
+    else if (!rd(mh, h, sizeof h)) return false;
+    c.ncmds = h[4], c.size = h[5];
+    if (c.size > (1u << 20)) return false;
+    c.p = (const char *)(mh + 0x20);
+    if (in_cache_text(mh, 0x20 + c.size)) return true;
+    c.copy.resize(c.size);
+    c.p = c.copy.data();
+    return rd(mh + 0x20, c.copy.data(), c.size);
+}
+
 // A dylib's install name (its LC_ID_DYLIB) as dyld's Header::installName finds it: load commands walked within
 // sizeofcmds, a command shorter than 8 bytes or past the end stops the walk with no name (dyld's "malformed load
-// command": that loader then matches by its path only). Read through a copy (process_vm_readv): a header that is
-// not mapped must not take the process down from native code (#231's "fatal native fault" here, guest pc in
-// getLoader's scan). false: not readable (or sizeofcmds over 1 MB); the guest's own instructions do that loader.
+// command": that loader then matches by its path only). false: not readable; the guest's own instructions do that loader.
 bool install_name(u64 mh, std::string &out) {
     out.clear();
-    uint32_t h[8];
-    iovec l{h, sizeof h}, r{(void *)mh, sizeof h};
-    if (process_vm_readv(getpid(), &l, 1, &r, 1, 0) != (ssize_t)sizeof h) return false;
-    const uint32_t ncmds = h[4], size = h[5];
-    if (size > (1u << 20)) return false;
-    std::string lcs(size, 0);
-    l = {lcs.data(), size}, r = {(void *)(mh + 0x20), size};
-    if (size && process_vm_readv(getpid(), &l, 1, &r, 1, 0) != (ssize_t)size) return false;
+    LoadCommands c;
+    if (!load_commands(mh, c)) return false;
+    const uint32_t ncmds = c.ncmds, size = c.size;
+    const char *lcs = c.p;
     for (uint32_t i = 0, off = 0; i < ncmds; i++) {
         if (off + 8 > size) return true;
         uint32_t cmd, csize;
@@ -152,6 +217,12 @@ LdInfo &ld_info(u64 ld, u64 f) {
     return e;
 }
 
+void read_install_name(LdInfo &e) {
+    if (e.in_state) return;
+    e.in_state = install_name(e.mh, e.in) ? 1 : -1;
+    e.in_hash = str_hash(e.in.data(), e.in.size());
+}
+
 // 1 match, 0 no match, -1 the guest must do this one. ph: str_hash(path, plen)
 int matches(u64 ld, const char *path, size_t plen, u64 ph) {
     if (*(const uint32_t *)ld != kJitLoaderMagic) return -1;
@@ -160,10 +231,7 @@ int matches(u64 ld, const char *path, size_t plen, u64 ph) {
         LdInfo &e = ld_info(ld, f);
         if (e.path_len == plen && e.path_hash == ph && !memcmp(path, (const char *)(ld + (f & 0xffff)), plen)) return 1;
         if (f & (1u << 20)) {
-            if (!e.in_state) {
-                e.in_state = install_name(e.mh, e.in) ? 1 : -1;
-                e.in_hash = str_hash(e.in.data(), e.in.size());
-            }
+            read_install_name(e);
             if (e.in_state < 0) return -1;
             if (e.in.size() == plen && e.in_hash == ph && !memcmp(e.in.data(), path, plen)) return 1;
         }
@@ -178,6 +246,57 @@ int matches(u64 ld, const char *path, size_t plen, u64 ph) {
     return *(const u64 *)(ld + 0x68) ? -1 : 0;
 }
 }  // namespace
+
+// The scans' index: which loaders a path can match, by path and install name hash. A process looks tens of thousands of
+// paths up among its ~1300 loaders, and walking them all was the largest cost of the scans (~1.5% of a boot's CPU). It
+// only skips loaders matches() answers 0 for: the first one it does not skip is still decided by matches(), in the
+// loop below. Loaders the guest may have to do (not a JustInTimeLoader, a PseudoDylib, an unreadable header) are never
+// skipped. RuntimeState::add bumps the generation once per loader, so a generation and a count that moved together mean
+// the vector only grew (the loaders before are compared too); anything else indexes it anew. The newest loader is left
+// out until another follows it: dyld may still be completing it (a PseudoDylib is set after the add).
+// X86SIM_A64_DYLD_SCAN_VERIFY=1 also walks what was skipped and logs a loader that would have matched.
+struct ScanIndex {
+    uint32_t gen = 0;
+    std::vector<u64> lds;                             // the loaders indexed: the vector's, in order, without its last
+    std::unordered_multimap<u64, uint32_t> by_hash;  // -> position in the vector
+    std::vector<uint32_t> odd;                        // ascending: never skipped
+};
+std::unordered_map<u64, ScanIndex> g_scans;  // by the lsl::Vector's address: getLoader walks two (loaded, delay-loaded)
+const bool g_scan_verify = getenv("X86SIM_A64_DYLD_SCAN_VERIFY") && atoi(getenv("X86SIM_A64_DYLD_SCAN_VERIFY")) != 0;
+
+// g_ld_mu held; the position of the first loader from `start` on that matches() does not answer 0 for, or count
+size_t scan_from(ScanIndex &ix, const u64 *vec, size_t count, uint32_t gen, size_t start, const char *path, size_t plen, u64 ph) {
+    const size_t had = ix.lds.size(), want = count - 1;
+    if (gen != ix.gen || want != had) {
+        const bool grew = want >= had && gen - ix.gen == (uint32_t)(want - had) && !memcmp(ix.lds.data(), vec, 8 * had);
+        if (!grew) ix = ScanIndex{};
+        ix.gen = gen;
+        for (size_t i = ix.lds.size(); i < want; i++) {
+            const u64 ld = vec[i];
+            ix.lds.push_back(ld);
+            if (*(const uint32_t *)ld != kJitLoaderMagic) { ix.odd.push_back((uint32_t)i); continue; }
+            const u64 f = *(const u64 *)(ld + 0x28);
+            LdInfo &e = ld_info(ld, f);
+            ix.by_hash.emplace(e.path_hash, (uint32_t)i);
+            if (f & (1u << 20)) {
+                read_install_name(e);
+                if (e.in_state > 0 && e.in_hash != e.path_hash) ix.by_hash.emplace(e.in_hash, (uint32_t)i);
+            }
+            if (e.in_state < 0 || *(const u64 *)(ld + 0x68)) ix.odd.push_back((uint32_t)i);
+        }
+    }
+    size_t best = count;
+    for (auto [it, end] = ix.by_hash.equal_range(ph); it != end; ++it)
+        if (it->second >= start && it->second < best && matches(vec[it->second], path, plen, ph)) best = it->second;
+    for (auto o = std::lower_bound(ix.odd.begin(), ix.odd.end(), start); o != ix.odd.end() && *o < best; ++o)
+        if (matches(vec[*o], path, plen, ph)) best = *o;
+    if (best == count && matches(vec[want], path, plen, ph)) best = want;
+    if (g_scan_verify)
+        for (size_t i = start; i < best; i++)
+            if (matches(vec[i], path, plen, ph))
+                logf("dyld_sim loader scan: loader %zu of %zu skipped, but it matches %s (index: %zu)", i, count, path, best);
+    return best;
+}
 
 // Perf 23: dyld4::APIs::findImageMappedAt (dladdr, dyld_image_header_containing_address,
 // dyld_image_path_containing_address, ...: libxpc, os_activity, Swift and ObjC metadata lookups ask it for an address's
@@ -228,14 +347,10 @@ std::unordered_map<u64, LdSegs> g_segs;
 // LC_SEGMENT): forEachLoadCommand's own checks (a command under 8 bytes or past sizeofcmds) end its walk with an error.
 bool read_segs(u64 mh, std::vector<Seg> &out) {
     out.clear();
-    uint32_t h[8];
-    iovec l{h, sizeof h}, r{(void *)mh, sizeof h};
-    if (process_vm_readv(getpid(), &l, 1, &r, 1, 0) != (ssize_t)sizeof h) return false;
-    const uint32_t ncmds = h[4], size = h[5];
-    if (size > (1u << 20)) return false;
-    std::string lcs(size, 0);
-    l = {lcs.data(), size}, r = {(void *)(mh + 0x20), size};
-    if (size && process_vm_readv(getpid(), &l, 1, &r, 1, 0) != (ssize_t)size) return false;
+    LoadCommands c;
+    if (!load_commands(mh, c)) return false;
+    const uint32_t ncmds = c.ncmds, size = c.size;
+    const char *lcs = c.p;
     u64 text = 0;
     bool have_text = false;
     struct Raw { u64 vm, vs; uint8_t prot; };
@@ -432,6 +547,15 @@ void dyld_scan_step(GuestThread &t, bool b) {
     const int rc = b ? 27 : 26, rn = b ? 22 : 28;
     u64 cur = t.x(rc), left = t.x(rn);
     std::lock_guard<std::mutex> lk(g_ld_mu);
+    // the loaders' Vector: data, count (loop A has the RuntimeState, 0x20 before the Vector)
+    const u64 first = *(const u64 *)(vec + (b ? 8 : 0x28)), count = *(const u64 *)(vec + (b ? 0x10 : 0x30));
+    if (g_ld_cache && left && cur >= first && cur + left == first + 8 * count && *(const uint32_t *)(vec + (b ? 0x20 : 0x40)) == gen) {
+        const u64 to = first + 8 * scan_from(g_scans[b ? vec : vec + 0x20], (const u64 *)first, count, gen, (cur - first) / 8, path, plen, ph);
+        left -= to - cur, cur = to;
+        if (!left) {  // no loader: leave the loop from its last iteration
+            cur -= 8, left = 8;
+        }
+    }
     for (;;) {
         if (*(const uint32_t *)(vec + (b ? 0x20 : 0x40)) != gen) {
             t.set_x(rc, cur), t.set_x(rn, left);
@@ -491,6 +615,21 @@ static void patch_overridden(u64 slide) {
     logf("dyld_sim some_image_overridden: count load not found; not patched");
 }
 
+// Puts `code` at `pad` (zero padding at the end of __TEXT) and a branch to it at the function that starts with `sig`
+template <size_t N, size_t M> static void replace_function(u64 slide, const char *what, const uint32_t (&sig)[M], const uint32_t (&code)[N], u64 pad) {
+    auto *to = (uint32_t *)(slide + pad);
+    for (size_t i = 0; i < N; i++)
+        if (to[i]) return logf("dyld_sim %s: __TEXT padding in use; not replaced", what);
+    for (u64 a = kSearchLo; a + sizeof sig < kSearchHi; a += 4) {
+        auto *q = (uint32_t *)(slide + a);
+        if (memcmp(q, sig, sizeof sig)) continue;
+        memcpy(to, code, sizeof code);
+        q[0] = 0x14000000u | (uint32_t)((pad - a) >> 2);  // b
+        return;
+    }
+    logf("dyld_sim %s: not found; not replaced", what);
+}
+
 void dyld_sim_patches(u64 slide) {
     if (const char *e = getenv("X86SIM_A64_DYLD_SCAN"); !e || atoi(e) != 0) {
         g_loop_a = find_loop(slide, kLoopA, sizeof kLoopA / 4);
@@ -502,6 +641,12 @@ void dyld_sim_patches(u64 slide) {
         if (!g_loop_c) logf("dyld_sim findImageMappedAt scan: loop not found; not replaced");
     }
     patch_overridden(slide);
+    if (const char *e = getenv("X86SIM_A64_DYLD_ROUTINES"); !e || atoi(e) != 0) {
+        replace_function(slide, "trie lookup", kTrieFindSig, kTrieFind, kTriePad);
+        replace_function(slide, "strlen", kStrlenSig, kStrlen, kStringPad);
+        replace_function(slide, "strnlen", kStrnlenSig, kStrnlen, kStringPad + sizeof kStrlen);
+        replace_function(slide, "memcmp", kMemcmpSig, kMemcmp, kStringPad + sizeof kStrlen + sizeof kStrnlen);
+    }
     if (const char *e = getenv("X86SIM_A64_DYLD_NATIVE"); e && atoi(e) == 0) return;
     // bl Loader::image; add x0, sp, #8; bl Header::installName  ->  bl kInstallName; nop; nop
     uint32_t *p = nullptr;

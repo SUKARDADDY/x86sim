@@ -129,6 +129,10 @@ pub fn placed_source(p: &Placement, path: &Path) -> Result<Option<PlacedFile>> {
         h.bytes(&data);
         ident = format!("{ident}.{:016x}", h.finish());
     }
+    // the translator runs dyld_sim with changes of its own (dyldsim.cpp)
+    if let ("usr/lib/dyld_sim", Some(rev)) = (p.key.as_str(), crate::key::translator_facts().dyld_patches) {
+        ident = format!("{ident}.p{rev}");
+    }
     Ok(Some(PlacedFile {
         source: Source {
             name: p.key.clone(),
