@@ -1021,7 +1021,8 @@ impl Boot {
         // nanoprefsyncd (both, as on Apple's paired sims; on demand here): the paired devices' preference sync, which the
         // watch faces' backups and settings use. pairedsyncd (iPhone only, as on Apple's): PairedSync's state.
         let pj_jobs: &[&str] = if self.platform == "watchos" {
-            &["com.apple.ids_simd", "com.apple.identityservicesd", "com.apple.apsd", "com.apple.appconduitd", "com.apple.gizmoappd", "com.apple.nanoprefsyncd"]
+            // gizmoappd: in the watch's own list (jobs.rs), paired or not
+            &["com.apple.ids_simd", "com.apple.identityservicesd", "com.apple.apsd", "com.apple.appconduitd", "com.apple.nanoprefsyncd"]
         } else {
             &["com.apple.ids_simd", "com.apple.identityservicesd", "com.apple.apsd", "com.apple.appconduitd", "com.apple.companionappd", "com.apple.nanoprefsyncd", "com.apple.pairedsyncd"]
         };

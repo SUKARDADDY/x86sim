@@ -388,6 +388,10 @@ const TV_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd co
 // NSFileProviderErrorDomain -2001) and devicemanagementclient.managedappsd (on demand: ManagedApp's configuration stream
 // yielded nil at once for lack of it; Apple's yields nothing for an unmanaged app). ATTrackingManager's status needs
 // managedconfiguration.profiled (iOS above, #732).
+// gizmoappd (RunAtLoad + KeepAlive as the runtime ships it; every watch, paired or not, as Apple's watchOS 27.2 simulator
+// runs it on an unpaired watch too): WatchKit's app server. Every WatchKit app's SPExtensionConnection connects to it at
+// launch; without it the lookup failed and WatchKit fell back to a "suspended launch", retrying at each launch (sdkcov:
+// 42 failed lookups in one run). ~33 MB RSS (2 MB anonymous) under the JIT. Until then it ran only on a paired watch.
 // itunescloudd (on demand, pressured exit): watchOS MusicKit asks its cloud service status monitor
 // (com.apple.itunescloudd.xpc) for the Apple Music privacy acknowledgement before anything else; without it
 // MusicSubscription.current failed .permissionDenied (ICError -7010, no listener endpoint) where Apple's watchOS 27.2
@@ -403,7 +407,7 @@ const WATCH_UI: &str = "com.apple.installcoordinationd com.apple.backboardd com.
     com.apple.remindd com.apple.mediaremoted com.apple.gamed com.apple.linkd
     com.apple.telephonyutilities.callservicesd com.apple.corespotlightd com.apple.itunescloudd com.apple.shazamd
     com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd com.apple.biomed
-    com.apple.siriactionsd";
+    com.apple.siriactionsd com.apple.gizmoappd";
 const WATCH_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.Carousel com.apple.TextInput.kbd
     com.apple.FileCoordination com.apple.nanoregistryd com.apple.nanotimekitd";
 // Platforms 2: visionOS. SurfBoard is its SpringBoard; vhmdd (the simulator's virtual head-mounted display,
@@ -609,6 +613,8 @@ mod tests {
                 assert!(list(p, "arm64", "std", false, false).contains(&j.into()), "{p} {j}");
             }
         }
+        // every watch runs WatchKit's app server, paired or not, as Apple's
+        assert!(list("watchos", "arm64-watchos", "std", false, false).contains(&"com.apple.gizmoappd".into()));
         // #735: App Intents' parameters (INAppIntent, control widgets' intent references) go through siriactionsd
         for p in ["ios", "watchos", "xros"] {
             assert!(list(p, "arm64", "std", false, false).contains(&"com.apple.siriactionsd".into()), "{p}");
