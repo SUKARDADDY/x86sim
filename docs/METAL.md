@@ -186,9 +186,13 @@ completions until its processes were gone).
 ## GPU selection
 
 Each device has a GPU setting, applied at its next start: `auto` (mtlvk's own pick among the Vulkan devices above
-metal2vulkan-runtime's floor: a discrete GPU, else an integrated one, else the first, a CPU device last; where the
-loader finds no usable device and the host has no lavapipe of its own, mtlvk runs again with the one that comes with
-x86Sim and takes it, as Apple's simulator always gives apps a Metal device), `cpu` (a software Vulkan device,
+metal2vulkan-runtime's floor: a discrete GPU, else an integrated one, else the first, a CPU device last; the floor
+reads only what a device reports, so a device whose creation fails (`vkCreateDevice`) gives way to the next one in that
+order (issue #362: Dozen listed an RX 6750 XT above the floor that it could not create, and the phone drew in software
+without Metal); where the loader finds no usable device, or none of them could be created, and the host has no lavapipe
+of its own, mtlvk runs again with the one that comes with x86Sim and takes it, as Apple's simulator always gives apps a
+Metal device. A GPU named in the setting is never swapped for another: when it cannot be created, mtlvk fails and the
+boot's log says so), `cpu` (a software Vulkan device,
 lavapipe: no GPU at all, slow) or one GPU. Set it with `x86sim gpu [PHONE] set
 auto|cpu|NAME|ID`, MCP `sim_gpu`, or the device page's GPU section in the hub; `x86sim gpu [PHONE] list` shows the host's GPUs
 and the one a running device renders on.

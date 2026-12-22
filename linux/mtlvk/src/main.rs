@@ -37,7 +37,9 @@ extern "C" fn on_usr1(_: libc::c_int) {
 
 /// The device mtlvk serves every phone on, among the Vulkan devices above metal2vulkan-runtime's floor:
 /// MTLVK_DEVICE_ID's (a GPU's "<deviceUUID>,<vendor>:<device>", or "cpu" for lavapipe; gpus.rs), else MTLVK_DEVICE=<n>'s
-/// (the n-th, in the loader's order), else a discrete GPU, an integrated one, the first, a CPU device last.
+/// (the n-th, in the loader's order), else a discrete GPU, an integrated one, the first, a CPU device last. A device
+/// named that cannot be created is an error; auto tries the next usable device, then the CPU device (#362: Dozen
+/// enumerated an RX 6750 XT above the floor whose vkCreateDevice failed, and the phone drew in software in the guest).
 ///
 /// Dropped with the new runtime (metal2vulkan-runtime 0.2, upstream's rewrite): the old runtime's x86Sim RAM 2 options.
 /// - Ray tracing withheld: the new runtime enables only the floor's extensions and those the consumer names
@@ -61,22 +63,18 @@ pub fn open_device() -> Result<(Device, gpus::Gpu), String> {
         e
     };
     let instance = Instance::new(&[]).map_err(|e| none(format!("Vulkan instance: {e}")))?;
-    let mut physical = instance.physical_devices().map_err(|e| none(format!("physical devices: {e}")))?;
+    let physical = instance.physical_devices().map_err(|e| none(format!("physical devices: {e}")))?;
     let mut all = gpus::describe(instance.raw().1, &physical);
     for g in all.iter().filter(|g| !g.usable) {
         eprintln!("mtlvk: a Vulkan device below the runtime's floor: {} ({}): it lacks {}", g.name, g.kind, g.missing.join("; "));
     }
-    let Some((pick, note)) = gpus::pick(&all, &want) else {
+    let Some((picks, note)) = gpus::pick(&all, &want) else {
         return Err(none("no Vulkan device above metal2vulkan-runtime's floor".into()));
     };
+    // auto's list (also when the device named is not there): each in turn, then the CPU device
+    let auto = note.is_some() || want == "auto";
     if let Some(n) = note {
         eprintln!("mtlvk: {n}");
-    }
-    let gpu = all.swap_remove(pick);
-    eprintln!("mtlvk: GPU {} ({}, {}, {}) id {} [asked: {want}]", gpu.name, gpu.kind, gpu.driver, gpu.pci(), gpu.uuid);
-    let physical = physical.swap_remove(pick);
-    if let Ok(c) = physical.check() {
-        eprintln!("mtlvk: colour attachment reads ([[color(n)]]): {}", fetch_form(&c));
     }
     let mut o = DeviceOptions::default();
     let dir = std::env::var_os("MTLVK_PIPELINE_CACHE").map(std::path::PathBuf::from).or_else(|| {
@@ -87,9 +85,30 @@ pub fn open_device() -> Result<(Device, gpus::Gpu), String> {
         o.pipeline_cache_dir = dir;
     }
     o.pipeline_cache_cap = std::env::var("MTLVK_PIPELINE_CACHE_MB").ok().and_then(|v| v.parse::<u64>().ok()).map(|mb| mb << 20);
-    let device = Device::new(&physical, o).map_err(|e| format!("device: {e}"))?;
-    conn::grant_indices(&device)?;
-    Ok((device, gpu))
+    let mut err = String::new();
+    for &i in &picks {
+        let g = &all[i];
+        eprintln!("mtlvk: GPU {} ({}, {}, {}) id {} [asked: {want}]", g.name, g.kind, g.driver, g.pci(), g.uuid);
+        match Device::new(&physical[i], o.clone()) {
+            Ok(device) => {
+                if let Ok(c) = physical[i].check() {
+                    eprintln!("mtlvk: colour attachment reads ([[color(n)]]): {}", fetch_form(&c));
+                }
+                conn::grant_indices(&device)?;
+                return Ok((device, all.swap_remove(i)));
+            }
+            Err(e) => {
+                err = format!("device: {e}");
+                if auto {
+                    eprintln!("mtlvk: {}: {err}", g.name);
+                }
+            }
+        }
+    }
+    if auto {
+        gpus::auto_on_cpu();
+    }
+    Err(err)
 }
 
 /// How the runtime reads a fragment function's colour attachment on a device of capabilities `c`, the form its floor
