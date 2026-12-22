@@ -130,6 +130,8 @@ this repo the commits it pins.
 - `158034132ee` dzn: VK_EXT_extended_dynamic_state and VK_EXT_extended_dynamic_state2
 - `0f25e274ec5` dzn: keep the driver's compiled pipeline states on disk
 - `64f3f9ddd02` dzn: dualSrcBlend, one dual-source attachment
+- `75bcd63db6a` dzn: key a variant's stencil masks on its dynamic stencil test and ops
+- `e5b20b439e1` dzn: VK_KHR_shader_quad_control and VK_KHR_shader_maximal_reconvergence
 
 ### Others (one commit each)
 - darling-iokitd `6484b92` IOKit: IOProviderClass matching, IOServiceGetMatchingService, EGL default display for IOSurface
