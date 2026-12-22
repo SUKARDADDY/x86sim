@@ -357,6 +357,11 @@ pub fn heal(b: &Path, lower: &Path, prefix: &Path, force: bool) {
     if let Some(w) = crate::setup::darling_behind() {
         warn!("prefix heal: {w}");
     }
+    // no Darling build at all (an AppImage install, whose launcher a dev wrapper runs without AppRun's
+    // A64_PREFIX_HEAL=0, #809): nothing to heal from
+    if !b.is_dir() {
+        return;
+    }
     let (rpc, ds) = (b.join("../src/external/darlingserver/scripts/generate-rpc-wrappers.py"), b.join(PIECES[4].0));
     if crate::fsx::mtime(&rpc).zip(crate::fsx::mtime(&ds)).is_some_and(|(r, d)| r > d) {
         warn!("prefix heal: {} is older than its RPC table: rebuild it (ninja -C {} darlingserver)", ds.display(), b.display());
