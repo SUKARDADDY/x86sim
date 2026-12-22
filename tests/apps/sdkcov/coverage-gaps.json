@@ -7653,8 +7653,7 @@
     "func:Intents.p27-data-classes"
    ],
    "gaps": [
-    "[c] in-app intent handling (application(_:handlerFor:) / INExtension): an intent reaches the app only from Siri, which Apple's simulator does not run",
-    "[a] func:Intents.p27-intent-classes ends the app on watchOS on both Apple's simulator and x86Sim (r31): leave the classes that do it out on watchOS, or assert their answer another way"
+    "[c] in-app intent handling (application(_:handlerFor:) / INExtension): an intent reaches the app only from Siri, which Apple's simulator does not run"
    ],
    "note": "INInteraction secure-coding round trip + donate (ok or 1901 undeclared intents), INShortcut nil for undeclared intent, voice shortcuts + relevant shortcuts. r17: focus-status-center asserts not determined / not focused (Apple and x86Sim PASS, 2026-11-18). r20: delete(with:) / deleteAll asserted ok on iOS / watchOS / visionOS (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
