@@ -222,15 +222,19 @@ pub fn describe(instance: &ash::Instance, physical: &[PhysicalDevice]) -> Vec<Gp
         .collect()
 }
 
-/// mtlvk's own pick among the usable: a discrete GPU, else an integrated one, else the first; a CPU device last
-fn auto(g: &[Gpu]) -> Option<usize> {
+/// mtlvk's own pick among the usable, in order: discrete GPUs, then integrated ones, then the rest, a CPU device last
+/// (in the loader's order within each). The floor reads only what a device reports; the next is tried when creating
+/// the first fails (`main::open_device`).
+fn auto(g: &[Gpu]) -> Vec<usize> {
     let rank = |k: &str| match k {
         "discrete" => 0,
         "integrated" => 1,
         "cpu" => 3,
         _ => 2,
     };
-    g.iter().filter(|g| g.usable).min_by_key(|g| (rank(g.kind), g.index)).map(|g| g.index)
+    let mut v: Vec<&Gpu> = g.iter().filter(|g| g.usable).collect();
+    v.sort_by_key(|g| (rank(g.kind), g.index));
+    v.into_iter().map(|g| g.index).collect()
 }
 
 /// The device `want` names among the usable, None when it names none of them
@@ -251,15 +255,15 @@ fn named(g: &[Gpu], want: &str) -> Option<usize> {
     })
 }
 
-/// The index mtlvk serves on, and a note when the choice named no usable device (then it is auto's)
-pub fn pick(g: &[Gpu], want: &str) -> Option<(usize, Option<String>)> {
-    if want == "auto" {
-        return auto(g).map(|i| (i, None));
-    }
-    match named(g, want) {
-        Some(i) => Some((i, None)),
-        None => auto(g).map(|i| (i, Some(format!("no usable Vulkan device matches {want}: mtlvk's own pick instead")))),
-    }
+/// The indexes mtlvk tries to serve on, in order (a device named: only that one; auto: each usable one), and a note
+/// when the choice named no usable device (then they are auto's); None when there is none
+pub fn pick(g: &[Gpu], want: &str) -> Option<(Vec<usize>, Option<String>)> {
+    let (v, note) = match (want, named(g, want)) {
+        (_, Some(i)) if want != "auto" => (vec![i], None),
+        ("auto", _) => (auto(g), None),
+        _ => (auto(g), Some(format!("no usable Vulkan device matches {want}: mtlvk's own pick instead"))),
+    };
+    (!v.is_empty()).then_some((v, note))
 }
 
 /// `mtlvk --list-gpus`: every Vulkan device as a JSON array on stdout (no device is opened)
@@ -269,7 +273,7 @@ pub fn list() -> Result<(), String> {
     let instance = metal2vulkan_runtime::Instance::new(&[]).map_err(|e| format!("Vulkan instance: {e}"))?;
     let physical = instance.physical_devices().map_err(|e| format!("physical devices: {e}"))?;
     let g = describe(instance.raw().1, &physical);
-    let a = auto(&g);
+    let a = auto(&g).first().copied();
     let rows: Vec<String> = g.iter().map(|x| x.json(Some(x.index) == a)).collect();
     writeln!(out, "[{}]", rows.join(",\n ")).map_err(|e| format!("stdout: {e}"))
 }
@@ -382,14 +386,17 @@ mod tests {
             g(1, "cpu", "6d657361-3236-2e32-2e35-000000000000", 0x10005, 0),
             g(2, "discrete", "db9f2c19-5281-1700-f6e4-7ed08fa734f0", 0x10de, 0x2b85),
         ];
-        assert_eq!(pick(&l, "auto").unwrap(), (2, None));
-        assert_eq!(pick(&l, "cpu").unwrap(), (1, None));
-        assert_eq!(pick(&l, "00000000-7a00-0000-0000-000000000000,1002:13c0").unwrap(), (0, None));
+        // auto: every usable device in its order, so one that fails vkCreateDevice gives way to the next (#362)
+        assert_eq!(pick(&l, "auto").unwrap(), (vec![2, 0, 1], None));
+        // a device named: only that one
+        assert_eq!(pick(&l, "cpu").unwrap(), (vec![1], None));
+        assert_eq!(pick(&l, "00000000-7a00-0000-0000-000000000000,1002:13c0").unwrap(), (vec![0], None));
         // the UUID changed (another PCI slot): vendor:device
-        assert_eq!(pick(&l, "11111111-7a00-0000-0000-000000000000,1002:13c0").unwrap(), (0, None));
-        assert_eq!(pick(&l, "DB9F2C1952811700F6E47ED08FA734F0").unwrap(), (2, None));
-        assert_eq!(pick(&l, "index:0").unwrap(), (0, None));
-        assert!(pick(&l, "ffffffff-0000-0000-0000-000000000000").unwrap().1.is_some());
+        assert_eq!(pick(&l, "11111111-7a00-0000-0000-000000000000,1002:13c0").unwrap(), (vec![0], None));
+        assert_eq!(pick(&l, "DB9F2C1952811700F6E47ED08FA734F0").unwrap(), (vec![2], None));
+        assert_eq!(pick(&l, "index:0").unwrap(), (vec![0], None));
+        let (v, note) = pick(&l, "ffffffff-0000-0000-0000-000000000000").unwrap();
+        assert!(v == [2, 0, 1] && note.is_some());
         assert_eq!(l[2].id(), "db9f2c19-5281-1700-f6e4-7ed08fa734f0,10de:2b85");
     }
 }
