@@ -123,6 +123,11 @@ const MIN: &str = "com.apple.cfprefsd.xpc.daemon com.apple.cfprefsd.xpc.daemon.s
 // runs in it; without it analyze() failed 4099 (com.apple.mediaanalysisd.service.public), Apple's reads the text.
 // siriactionsd on visionOS too (on demand, sdkcov P7): com.apple.siri.VoiceShortcuts.xpc; without it
 // INVoiceShortcutCenter.getAllVoiceShortcuts answered IntentsErrorDomain 7001, Apple's visionOS simulator 0 shortcuts.
+// watchOS too (on demand, #735; the runtime ships the same job): INAppIntent serializes an App Intent's parameters
+// through it, so without it a control's intent reference was nil. The app aborted building a ControlWidgetButton
+// ("Can't create CHSIntentReference from P28PlayIntent: nilError", WidgetKit ControlAction.swift; Apple's watchOS 27.2
+// simulator builds it: func:WidgetKit.p28-configurations-controls-builders), and chronod and the widget extension
+// drew a placed control as a grey placeholder.
 // translationd (iOS, on demand, sdkcov P7): LanguageAvailability / TranslationSession; without it supportedLanguages
 // stayed empty for 15 s, Apple's lists 47.
 // callservicesd (iOS, watchOS, visionOS), UsageTrackingAgent, ScreenTimeAgent (iOS; on demand, sdkcov P3): CallKit's
@@ -396,7 +401,8 @@ const WATCH_UI: &str = "com.apple.installcoordinationd com.apple.backboardd com.
     com.apple.amsaccountsd com.apple.watchgesturesd com.apple.devicecheckd com.apple.contactsd com.apple.calaccessd
     com.apple.remindd com.apple.mediaremoted com.apple.gamed com.apple.linkd
     com.apple.telephonyutilities.callservicesd com.apple.corespotlightd com.apple.itunescloudd com.apple.shazamd
-    com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd com.apple.biomed";
+    com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd com.apple.biomed
+    com.apple.siriactionsd";
 const WATCH_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.Carousel com.apple.TextInput.kbd
     com.apple.FileCoordination com.apple.nanoregistryd com.apple.nanotimekitd";
 // Platforms 2: visionOS. SurfBoard is its SpringBoard; vhmdd (the simulator's virtual head-mounted display,
@@ -601,6 +607,10 @@ mod tests {
             for j in ["com.apple.audio.systemsoundserver-simd", "com.apple.biomed"] {
                 assert!(list(p, "arm64", "std", false, false).contains(&j.into()), "{p} {j}");
             }
+        }
+        // #735: App Intents' parameters (INAppIntent, control widgets' intent references) go through siriactionsd
+        for p in ["ios", "watchos", "xros"] {
+            assert!(list(p, "arm64", "std", false, false).contains(&"com.apple.siriactionsd".into()), "{p}");
         }
     }
 
