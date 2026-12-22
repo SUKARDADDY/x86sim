@@ -163,10 +163,11 @@ const MIN: &str = "com.apple.cfprefsd.xpc.daemon com.apple.cfprefsd.xpc.daemon.s
 // simulator answers .developerTokenRequestFailed and MPErrorDomain 2 (P27_Services.swift func:MusicKit.p27-requests).
 // sensorkitd (iOS, on demand, sdkcov P27): SensorKit's reader/writer service. Without it SRSensorReader.fetchDevices failed
 // NSCocoaErrorDomain 4099, where Apple answers SRErrorDomain 1 (no authorization) (func:SensorKit.p27-sensors-readers).
-// biomed (iOS and visionOS, on demand, sdkcov P28): Biome's daemon, also CascadeSets' com.apple.cascade.SetChangeRelayService. Without it
-// AppIntents' RelevantEntities.updateEntities failed com.apple.CascadeSets.Set 3, where Apple's 27.2 simulator takes them
-// (P28_Intents.swift func:AppIntents.p28-shortcuts-schemas). Mach services only (no RunAtLoad / KeepAlive, pressured exit);
-// idle it costs ~100 MB RSS (44 MB anonymous) and no CPU.
+// biomed (all four platforms, on demand, sdkcov P28): Biome's daemon, also CascadeSets'
+// com.apple.cascade.SetChangeRelayService. Without it AppIntents' RelevantEntities.updateEntities failed
+// com.apple.CascadeSets.Set 3, where Apple's 27.2 simulators take them (P28_Intents.swift
+// func:AppIntents.p28-shortcuts-schemas; watchOS and tvOS since #734: their runtimes ship the same job). Mach services
+// only (no RunAtLoad / KeepAlive, pressured exit); idle it costs ~100 MB RSS (44 MB anonymous) and no CPU.
 // webbookmarksd (iOS, on demand, sdkcov P27; on visionOS since r24, below): SafariServices asks it for a Safari
 // extension's state. Without it SFSafariExtensionManager.stateOfExtension(withIdentifier:) never answered, where Apple's
 // 27.2 simulator answers SFErrorDomain 1 (no such extension) (P27_Services.swift
@@ -356,7 +357,7 @@ const TV_UI: &str = "com.apple.installcoordinationd com.apple.backboardd com.app
     com.apple.GameController.gamecontrollerd com.apple.assetsd com.apple.ctkd com.apple.syncdefaultsd
     com.apple.accountsd com.apple.amsaccountsd com.apple.devicecheckd com.apple.gamed com.apple.linkd
     com.apple.backgroundassets.user com.apple.videosubscriptionsd com.apple.managedconfiguration.profiled
-    com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd";
+    com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd com.apple.biomed";
 const TV_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.Pineboard com.apple.TextInput.kbd
     com.apple.FileCoordination";
 // corespotlightd (watchOS, on demand, sdkcov P7): the watch's Spotlight index (com.apple.spotlight.IndexAgent; no
@@ -395,7 +396,7 @@ const WATCH_UI: &str = "com.apple.installcoordinationd com.apple.backboardd com.
     com.apple.amsaccountsd com.apple.watchgesturesd com.apple.devicecheckd com.apple.contactsd com.apple.calaccessd
     com.apple.remindd com.apple.mediaremoted com.apple.gamed com.apple.linkd
     com.apple.telephonyutilities.callservicesd com.apple.corespotlightd com.apple.itunescloudd com.apple.shazamd
-    com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd";
+    com.apple.akd com.apple.intelligencecontextd com.apple.audio.systemsoundserver-simd com.apple.biomed";
 const WATCH_UI_SLIM: &str = "com.apple.installcoordinationd com.apple.backboardd com.apple.Carousel com.apple.TextInput.kbd
     com.apple.FileCoordination com.apple.nanoregistryd com.apple.nanotimekitd";
 // Platforms 2: visionOS. SurfBoard is its SpringBoard; vhmdd (the simulator's virtual head-mounted display,
@@ -594,9 +595,12 @@ mod tests {
                 assert_eq!(l.iter().filter(|x| x.as_str() == "com.apple.installcoordinationd").count(), 1, "{p} {prof}");
             }
         }
-        // system sounds, notification sounds: AudioToolbox's system sound server, on every platform
+        // on every platform: system sounds, notification sounds (AudioToolbox's system sound server); #734: AppIntents'
+        // relevant entities (CascadeSets' relay in biomed)
         for p in ["ios", "tvos", "watchos", "xros"] {
-            assert!(list(p, "arm64", "std", false, false).contains(&"com.apple.audio.systemsoundserver-simd".into()), "{p}");
+            for j in ["com.apple.audio.systemsoundserver-simd", "com.apple.biomed"] {
+                assert!(list(p, "arm64", "std", false, false).contains(&j.into()), "{p} {j}");
+            }
         }
     }
 
