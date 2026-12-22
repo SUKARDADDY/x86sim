@@ -150,9 +150,15 @@ binaries = ["tests/arm64/pauth.sim", "tests/arm64/pauth.mac"]
 sources = ["tests/arm64/pauth.c"]
 
 [[group]]
+name = "decmpfs"
+build = "build/mac-build-arm64-tests.sh tests/arm64 <out>"
+binaries = ["tests/arm64/decmpfs.sim", "tests/arm64/decmpfs.mac"]
+sources = ["tests/arm64/decmpfs.c"]
+
+[[group]]
 name = "tests-arm64-{n}"
 # a probe program (most from build/mac-build-arm64-tests.sh; a few "built by hand from their headers' commands")
 build = "build/mac-build-arm64-tests.sh tests/arm64 <out>, or the command in tests/arm64/{n}.c's header"
 binaries = ["tests/arm64/{n}.sim", "tests/arm64/{n}.dylib"]
 sources = ["tests/arm64/{n}.c", "tests/arm64/{n}.m", "tests/arm64/{n}.swift"]
-except = ["icstress*", "objcswift", "bench", "pauth"]
+except = ["icstress*", "objcswift", "bench", "pauth", "decmpfs"]

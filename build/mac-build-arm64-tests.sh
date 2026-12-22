@@ -29,6 +29,10 @@ $SIM -O1 -o "$O/rawsvc.sim" "$S/rawsvc.c"
 PAUTH="-Xclang -target-feature -Xclang +pauth -mbranch-protection=standard -O1"
 $SIM $PAUTH -o "$O/pauth.sim" "$S/pauth.c"
 $MAC $PAUTH -o "$O/pauth.mac" "$S/pauth.c"
+# GitHub issue #730: file system compressed files (decmpfs) read back their data: libsimshim's stand-in here, APFS on
+# the Mac (decmpfs.mac, for comparison)
+$SIM -O1 -o "$O/decmpfs.sim" "$S/decmpfs.c" -lcompression
+$MAC -O1 -o "$O/decmpfs.mac" "$S/decmpfs.c" -lcompression
 # x86sim/dynarmic#7: a 4-byte invalidation inside a cached block that starts on the page before
 $SIM -O1 -o "$O/icreach.sim" "$S/icreach.c"
 # probes that had no line here (built by hand from their headers' commands)
