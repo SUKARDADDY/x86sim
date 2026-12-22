@@ -49,6 +49,8 @@ $SIM -o "$O/intrstack.sim" "$S/intrstack.c"
 $SIM -o "$O/getstaterun.sim" "$S/getstaterun.c"
 # and its native fault in dyld_sim's loader scan: images whose mach header is not a valid one (gcsuspend-lib.dylib too)
 $SIM -Wall -o "$O/dyldscan.sim" "$S/dyldscan.c"
+# dyld_sim's functions that libarm64jit replaces, compared with Apple's
+$SIM -Wall -o "$O/dyldfuncs.sim" "$S/dyldfuncs.c"
 # and its install race: a memory entry of a 16K unit holding 4K pages of other mappings leaves those alone
 $SIM -Wall -o "$O/memshare.sim" "$S/memshare.c"
 # GitHub issue #439: a memory entry over a ring whose data pages are remapped onto a mirror shares the data pages

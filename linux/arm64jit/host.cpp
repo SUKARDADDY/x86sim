@@ -619,6 +619,13 @@ static struct sigaction g_old_segv, g_old_bus;
 // completed by dynarmic's fallback; those faults are not reported.
 static u64 g_const_lo[8], g_const_hi[8];
 static int g_nconst;
+// The cache's code mappings (mach headers and load commands are in them), mapped as long as the process lives
+static u64 g_text_lo[8], g_text_hi[8];
+static int g_ntext;
+bool in_cache_text(u64 a, u64 n) {
+    for (int i = 0; i < g_ntext; i++) if (a >= g_text_lo[i] && a < g_text_hi[i] && n <= g_text_hi[i] - a) return true;
+    return false;
+}
 static void read_const_mappings(const std::string &cache) {
     static const char *suffixes[] = {"", ".01", ".02", ".03", ".04", ".05"};
     for (const char *sfx : suffixes) {
@@ -629,6 +636,7 @@ static void read_const_mappings(const std::string &cache) {
         for (uint32_t i = 0; i < cnt && i < 16 && g_nconst < 8; i++) {
             u64 m[7];
             if (pread(fd, m, sizeof m, off + 56 * i) != (ssize_t)sizeof m) break;
+            if ((m[6] >> 32 & 4) && g_ntext < 8) { g_text_lo[g_ntext] = m[0]; g_text_hi[g_ntext++] = m[0] + m[1]; }
             if (m[5] & 4) { g_const_lo[g_nconst] = m[0]; g_const_hi[g_nconst++] = m[0] + m[1]; }
         }
         close(fd);

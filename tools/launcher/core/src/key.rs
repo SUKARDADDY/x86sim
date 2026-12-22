@@ -50,6 +50,8 @@ pub struct TranslatorFacts {
     /// x86sim_a64_key_scheme; for a library from before that symbol, 2 when it has Jit::HostFeatures (a663a2dd put the
     /// host features in the key and added that function), else 1
     pub key_scheme: Option<u64>,
+    /// x86sim_a64_dyld_patches: the revision of its changes to dyld_sim's code (None: a library from before the symbol)
+    pub dyld_patches: Option<u64>,
 }
 
 /// `x86sim aot translator --json`: can the installed translator use this checkout's pre-translated images
@@ -106,14 +108,15 @@ pub fn read_facts(so: &Path) -> TranslatorFacts {
     const G_BUILD: &[u8] = b"_ZN3a6412_GLOBAL__N_17g_buildE";
     const SCHEME: &[u8] = b"x86sim_a64_key_scheme";
     const HOST_FEATURES: &[u8] = b"_ZN8Dynarmic3A643Jit12HostFeaturesEv";
-    let Some(syms) = elf_symbols(so, &[G_BUILD, SCHEME, HOST_FEATURES]) else { return TranslatorFacts::default() };
+    const DYLD_PATCHES: &[u8] = b"x86sim_a64_dyld_patches";
+    let Some(syms) = elf_symbols(so, &[G_BUILD, SCHEME, HOST_FEATURES, DYLD_PATCHES]) else { return TranslatorFacts::default() };
     let get = |n: &[u8]| syms.iter().find(|s| s.0 == n).map(|s| s.1);
     let key_scheme = match get(SCHEME) {
         Some(Some(v)) => Some(v),
         Some(None) => None,
         None => Some(if get(HOST_FEATURES).is_some() { 2 } else { 1 }),
     };
-    TranslatorFacts { codegen: get(G_BUILD).flatten().map(|v| v & 0xffff), key_scheme }
+    TranslatorFacts { codegen: get(G_BUILD).flatten().map(|v| v & 0xffff), key_scheme, dyld_patches: get(DYLD_PATCHES).flatten() }
 }
 
 /// kCodegenVersion of the installed translator. Read from libarm64jit.so's `g_build` (initialised to
@@ -453,7 +456,7 @@ mod tests {
     fn translator_before_host_features_is_a_mismatch() {
         // 2026-12-01: main's install predated a663a2dd (codegen 0x43, no Jit::HostFeatures): no phone found the image
         let f = facts_of(&[(G_BUILD, Some(0x43))]);
-        assert_eq!(f, TranslatorFacts { codegen: Some(0x43), key_scheme: Some(1) });
+        assert_eq!(f, TranslatorFacts { codegen: Some(0x43), key_scheme: Some(1), dyld_patches: None });
         let m = mismatch_of(&f).expect("a scheme-1 translator can't use scheme-2 images");
         assert!(m.contains("older than the image") && m.contains("x86sim build arm64jit"), "{m}");
     }
@@ -469,7 +472,8 @@ mod tests {
     #[test]
     fn marker_wins_and_newer_scheme_is_a_mismatch() {
         let f = facts_of(&[(G_BUILD, Some(0x10046)), ("x86sim_a64_key_scheme", Some(KEY_SCHEME))]);
-        assert_eq!(f, TranslatorFacts { codegen: Some(0x46), key_scheme: Some(KEY_SCHEME) });
+        assert_eq!(f, TranslatorFacts { codegen: Some(0x46), key_scheme: Some(KEY_SCHEME), dyld_patches: None });
+        assert_eq!(facts_of(&[("x86sim_a64_dyld_patches", Some(3))]).dyld_patches, Some(3));
         assert_eq!(mismatch_of(&f), None);
         // the marker says 1 even with Jit::HostFeatures present: the marker is the library's own word
         assert_eq!(facts_of(&[("x86sim_a64_key_scheme", Some(1)), (HOST_FEATURES, Some(1))]).key_scheme, Some(1));
