@@ -99,9 +99,18 @@ std::vector<uint8_t> write_trie(std::vector<Entry> entries) {
     return out;
 }
 
-// Is a native address inside an instruction section of its (Darling x86_64) Mach-O image?
+// Is a native address inside an instruction section of its (Darling x86_64) Mach-O image? dladdr searches the image's
+// symbol table, so it only finds the image: the sections of the few images the exports are in are kept.
 bool native_is_code(const void *addr) {
     if (is_fast_fill(addr)) return true;  // our replacements for Darling's fills (host.cpp dsym)
+    struct Section { u64 lo, hi; bool code; };
+    static std::vector<Section> sections;  // process setup only: one thread
+    auto find = [addr](size_t from) {
+        for (size_t i = from; i < sections.size(); i++)
+            if ((u64)addr >= sections[i].lo && (u64)addr < sections[i].hi) return i;
+        return sections.size();
+    };
+    if (const size_t i = find(0); i < sections.size()) return sections[i].code;
     struct { const char *fname; void *fbase; const char *sname; void *saddr; } info{};
     if (!g_darwin->dladdr(addr, &info) || !info.fbase) return false;
     auto *mh = (const mach_header_64 *)info.fbase;
@@ -111,16 +120,18 @@ bool native_is_code(const void *addr) {
         auto *sg = (const segment_command_64 *)lc;
         if (sg->cmd == LC_SEGMENT_64 && !strcmp(sg->segname, "__TEXT")) slide = (u64)mh - sg->vmaddr;
     }
+    const size_t from = sections.size();
     lc = (const uint8_t *)(mh + 1);
     for (uint32_t i = 0; i < mh->ncmds; i++, lc += ((const load_command *)lc)->cmdsize) {
         auto *sg = (const segment_command_64 *)lc;
         if (sg->cmd != LC_SEGMENT_64) continue;
         auto *sc = (const section_64 *)(sg + 1);
         for (uint32_t k = 0; k < sg->nsects; k++)
-            if ((u64)addr >= sc[k].addr + slide && (u64)addr < sc[k].addr + slide + sc[k].size)
-                return sc[k].flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS);
+            sections.push_back({sc[k].addr + slide, sc[k].addr + slide + sc[k].size,
+                                (sc[k].flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)) != 0});
     }
-    return false;
+    const size_t i = find(from);
+    return i < sections.size() && sections[i].code;
 }
 
 // Guest-specific data (arm64 values where they differ from Darling's x86_64 ones).
@@ -176,17 +187,30 @@ std::string stub_real_copy(const std::string &install, const std::vector<uint8_t
 
 }  // namespace
 
+// The dyld cache's files, mapped by the first cache_exports of process setup and dropped after its last (about ten
+// lookups, which each opened and mapped all of them).
+struct CacheFile { const uint8_t *p; size_t size; };
+static std::vector<CacheFile> g_cache_files;
+void cache_exports_done() {
+    for (auto &f : g_cache_files) munmap((void *)f.p, f.size);
+    g_cache_files.clear();
+}
+
 std::vector<std::string> cache_exports(const std::string &cache_path, const std::string &image, std::vector<u64> *addrs,
                                        u64 *text_lo, u64 *text_hi, bool optional) {
-    struct File { const uint8_t *p; size_t size; };
-    std::vector<File> files;
+    auto &files = g_cache_files;
     static const char *suffixes[] = {"", ".01", ".02", ".03", ".04", ".05", ".06", ".07", ".08", ".09", ".10"};
     static auto *dopen = (int (*)(const char *, int, ...))dsym("open");
     for (const char *s : suffixes) {
+        if (s == suffixes[0] && !files.empty()) break;  // mapped by an earlier call
         int fd = dopen((cache_path + s).c_str(), O_RDONLY);
         if (fd < 0) break;
         struct stat st; fstat(fd, &st);
-        void *p = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+        // a hint far below the libraries: the kernel's own choice (GBs right under them) is where the code cache and its
+        // overflow region go (jit.cpp kNoAslrCodeBase), and what is mapped meanwhile would stay in their way
+        static u64 hint = 0x100000000000ull;
+        void *p = mmap((void *)hint, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+        hint += ((u64)st.st_size + 0x1fffff) & ~0x1fffffull;
         close(fd);
         if (p == MAP_FAILED) die("cannot map %s%s", cache_path.c_str(), s);
         files.push_back({(const uint8_t *)p, (size_t)st.st_size});
@@ -253,7 +277,6 @@ std::vector<std::string> cache_exports(const std::string &cache_path, const std:
         if (addrs) for (u64 &v : *addrs) if (v != ~0ull) v += addr;
         break;
     }
-    for (auto &f : files) munmap((void *)f.p, f.size);
     if (out.empty() && !optional) die("%s: not in the cache or no exports", image.c_str());
     return out;
 }

@@ -236,15 +236,16 @@ static bool load_cached_paths(const std::string &cache, const std::string &root)
                     if (mt || ino) { close(fd); return true; }
                 }
                 if (const char *e = getenv("X86SIM_A64_DYLD_HIDE_CACHED"); e && atoi(e) == 0) { close(fd); return false; }
-                g_cached_paths.reserve(ic);
-                for (uint32_t i = 0; i < ic; i++) {
-                    uint32_t po;  // dyld_cache_image_info.pathFileOffset
-                    memcpy(&po, raw.data() + (size_t)i * 32 + 24, 4);
-                    char p[512];
-                    ssize_t n = pread(fd, p, sizeof p - 1, po);
-                    if (n <= 0) continue;
-                    p[n] = 0;
-                    g_cached_paths.emplace(p);
+                // dyld_cache_image_info.pathFileOffset: the paths lie together, so one read has them all
+                auto path_off = [&raw](uint32_t i) { uint32_t po; memcpy(&po, raw.data() + (size_t)i * 32 + 24, 4); return po; };
+                uint32_t lo = ~0u, hi = 0;
+                for (uint32_t i = 0; i < ic; i++) { lo = std::min(lo, path_off(i)); hi = std::max(hi, path_off(i)); }
+                const size_t len = hi - lo < (64u << 20) ? (size_t)(hi - lo) + 1024 : 0;  // PATH_MAX past the last one's start
+                std::vector<char> paths(len + 1);  // and a NUL
+                if (len && pread(fd, paths.data(), len, lo) > 0) {
+                    g_cached_paths.reserve(ic);
+                    for (uint32_t i = 0; i < ic; i++)
+                        if (const char *p = &paths[path_off(i) - lo]; *p) g_cached_paths.emplace(p);
                 }
             }
         }
@@ -1962,6 +1963,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     astc_prepare(cache);  // Speed 31: libate's ASTC decode entry (astc.cpp)
     lzfse_prepare(cache);  // Speed 32: libcompression's LZFSE buffer decode entries (lzfse.cpp)
     ax_euid_prepare(cache, exe);  // libAccessibility & fileproviderd root check (handlers.cpp h_geteuid)
+    cache_exports_done();
     jitcache_prepare(cache, exe);
     atlas_set_paths(root, cache);
     read_const_mappings(cache);
