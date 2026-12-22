@@ -670,9 +670,7 @@
     "func:Charts.p28-chart3d-surface",
     "func:Charts.p28-scale-range-conditional"
    ],
-   "gaps": [
-    "[b: on Dozen, iPad (t3box1, WSL 2, main 4a876fef, r31; the full run, not rerun alone unless marked; these pass on this host's RADV iPhone): bar-scale-sector-pie-pixels: sectors right [255, 255, 255, 255] bottom-left [255, 255, 255...; p27-vectorized-plots-pixels: plots with (almost) nothing drawn: [\"area\", \"catmull\", \"funct...; p28-marks-axes-scroll: red area px 0; [\"annotation target 0x0\", \"chart snap from x -...; Apple PASS each]"
-   ],
+   "gaps": [],
    "note": "BarMark scale and SectorMark pie sectors asserted by pixel colour on all four platforms. r20: a RuleMark at x 7.5 of 0...10 drawn at 0.749 of the plot width (ImageRenderer, chartXSelection set); a scrollable chart is a ScrollView ImageRenderer leaves blank (Apple too) (Apple and x86Sim PASS, 2026-11-18). r21: a 100-unit chart with chartScrollableAxes, chartXVisibleDomain(length: 10) and chartScrollPosition(initialX: 50) is all red (x 50..<60) in a window; ImageRenderer draws a scrollable chart empty (both simulators) (Apple and x86Sim PASS, 2026-11-18). r22: x axis value labels at 0, 50 and 100 drawn by ImageRenderer: \"100\" at the trailing edge is dropped, the dark-pixel runs of \"0\" / \"50\" are asserted per platform (iOS/visionOS 5-9,205-216, tvOS 5-16,206-230, watchOS 3-6,203-211) (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P6 UI frameworks depth & platform UI",
    "r20": true,
@@ -2227,9 +2225,7 @@
     "func:Metal.p28-rate-map-arrays-shared-handle",
     "func:Metal.linked-visible-function-argument-encoder-render"
    ],
-   "gaps": [
-    "[b: on Dozen, iPad (t3box1, WSL 2, main 4a876fef, r31; the full run, not rerun alone unless marked; these pass on this host's RADV iPhone): parallel-encoder-stencil: left [255, 0, 0, 255] (want red: stencil marked by the first ...; Apple PASS each]"
-   ],
+   "gaps": [],
    "note": "Strong render/compute checks plus asserted Apple-sim answers: feature set, no Metal 4/MTLIO/tensor classes, binary archive not serialized, dynamic libraries refused, no function pointers/raytracing/mesh/tile/ICB, residency set nil, capture refused, log state refused, no rate map. P11: a swizzled texture view read by a kernel, an MTLFence between two compute encoders (Apple and x86Sim PASS, 2026-11-18). r17: two sub-encoders of a parallel render encoder in creation order, the first marking stencil, the second drawing where stencil == 1 (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P2 Graphics, 3D, AR & games",
    "r15": true,
@@ -9082,7 +9078,7 @@
     "func:Charts.chart3d-points-render"
    ],
    "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): bar-scale-sector-pie-pixels: sectors right [255, 255, 255, 255] bottom-left [255, 255, 255... (alone too); p27-vectorized-plots-pixels: plots with (almost) nothing drawn: [\"area\", \"catmull\", \"funct...; p28-marks-axes-scroll: red area px 0; [\"annotation target 0x0\", \"chart snap from x -...; p28-scale-range-conditional: array red 0 blue 0 other 3200; gradient red 0 blue 0 other 22...; Apple PASS each]"
+    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): bar-scale-sector-pie-pixels: sectors right [255, 255, 255, 255] bottom-left [255, 255, 255... (alone too); Apple PASS each; 2026-12-22, main ec393553 with x86sim/mesa#6: p27-vectorized-plots-pixels, p28-marks-axes-scroll and p28-scale-range-conditional pass, this one still fails: bar top at y -1 of 200]"
    ],
    "note": "BarMark scale and SectorMark pie sectors asserted by pixel colour on all four platforms. r20: a RuleMark at x 7.5 of 0...10 drawn at 0.749 of the plot width (ImageRenderer, chartXSelection set); a scrollable chart is a ScrollView ImageRenderer leaves blank (Apple too) (Apple and x86Sim PASS, 2026-11-18). r21: a 100-unit chart with chartScrollableAxes, chartXVisibleDomain(length: 10) and chartScrollPosition(initialX: 50) is all red (x 50..<60) in a window; ImageRenderer draws a scrollable chart empty (both simulators) (Apple and x86Sim PASS, 2026-11-18). r22: x axis value labels at 0, 50 and 100 drawn by ImageRenderer: \"100\" at the trailing edge is dropped, the dark-pixel runs of \"0\" / \"50\" are asserted per platform (iOS/visionOS 5-9,205-216, tvOS 5-16,206-230, watchOS 3-6,203-211) (Apple and x86Sim PASS, 2026-11-18). r23: a Chart3D of points drawn by ImageRenderer (200x200, fully inked) (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P6 UI frameworks depth & platform UI",
@@ -10254,7 +10250,7 @@
     "func:Metal.parallel-encoder-stencil"
    ],
    "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): p27-reflection-types-function-descriptors: kernel results v0 [0.0, 1.0, 2.0, 3.0] v1 [10.0, 10.0, 10.0, ...; parallel-encoder-stencil: left [255, 0, 0, 255] (want red: stencil marked by the first ... (alone too); Apple PASS each]"
+    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): p27-reflection-types-function-descriptors: kernel results v0 [0.0, 1.0, 2.0, 3.0] v1 [10.0, 10.0, 10.0, ...; Apple PASS each; 2026-12-22, main ec393553 with x86sim/mesa#6: parallel-encoder-stencil passes, this one still fails]"
    ],
    "note": "Strong render/compute checks plus asserted Apple-sim answers: feature set, no Metal 4/MTLIO/tensor classes, binary archive not serialized, dynamic libraries refused, no function pointers/raytracing/mesh/tile/ICB, residency set nil, capture refused, log state refused, no rate map. P11: a swizzled texture view read by a kernel, an MTLFence between two compute encoders (Apple and x86Sim PASS, 2026-11-18). r17: two sub-encoders of a parallel render encoder in creation order, the first marking stencil, the second drawing where stencil == 1 (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P2 Graphics, 3D, AR & games",
@@ -10301,9 +10297,7 @@
     "func:MetalPerformanceShaders.threshold-median-cholesky",
     "func:MetalPerformanceShaders.image-conversion-lu-solve"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): image-histogram-sobel-lanczos-morphology: histogram R[0] 0 R[255] 0 G[0] 0; threshold-median-cholesky: L 0.0 0.0 0.0 0.0; Apple PASS each]"
-   ],
+   "gaps": [],
    "note": "Blur + matmul, CNN conv/pool/fully-connected values, histogram/Sobel/Lanczos/morphology, NDArray matmul, softmax, top-K. P11: MPSImageMedian + MPSImageThresholdBinary on a texture, MPSMatrixDecompositionCholesky (Apple and x86Sim PASS, 2026-11-18). r17: MPSImageConversion rgba8 -> rgba32Float, MPSMatrixDecompositionLU + MPSMatrixSolveLU (2x2 system, pivots, status 0) (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P2 Graphics, 3D, AR & games",
    "r15": true,
@@ -10629,9 +10623,7 @@
     "func:QuartzCore.gradient-text-layer-render",
     "func:QuartzCore.scene-displaylink-cadence"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): metal-layer-drawable-present: drawable BGRA [0, 0, 0, 0]; Apple PASS each]"
-   ],
+   "gaps": [],
    "note": "CAMetalLayer drawables, replicator/transform/shape/emitter layers on screen, presentation() values, transaction completion, tiled layer; watchOS: runtime media clock, timing function control points, CALayer KVC. P11: CAGradientLayer / CATextLayer rendered pixels (Apple and x86Sim PASS, 2026-11-18). r17: UIWindowScene.displayLink (27.0) at 60 Hz (visionOS 30 Hz on both), increasing timestamps, target > timestamp (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P2 Graphics, 3D, AR & games",
    "r15": true,
@@ -11126,9 +11118,7 @@
     "func:UIKit.input-extra-window-shown",
     "func:UIKit.scene-lifecycle-round-trip"
    ],
-   "gaps": [
-    "[b: on Dozen (t3box1, WSL 2, main 4a876fef, r31; these pass on this host's RADV iPhone, no RADV visionOS run this round): page-and-search-controllers: page 1 on screen: [0, 0, 0, 0]; tabbar-uitab-group-search-selection: green tab content at the window centre: [0, 0, 0, 0] (alone too, with the Speech prompt of an earlier rerun still up: screenshot pr-assets sdkcov-p30/x86-xros-speech-prompt.png); Apple PASS each]"
-   ],
+   "gaps": [],
    "note": "P6 adds compositional/diffable pixels, navigation callback order, UITab tab bar, page+search controllers, trait/dark-mode pixels, accessibility rotors, sheet detents, UIMenu/edit menu, UITextInput+find, date/color/font pickers, UIUpdateLink + printing; iPad checks SKIP on the iPhone device. r17: a secure field with the password content type keeps its text and refuses copy / cut (a plain field copies) (Apple and x86Sim PASS, 2026-11-18). r17: a UIContextMenuInteraction presented as a long press ends (UIKit's _presentMenuAtLocation:), delegate config / actions / willDisplay / willEnd, menu labels on screen (iOS; visionOS shows the menu outside the app scene, Apple too) (Apple and x86Sim PASS, 2026-11-18). r17: alert / action sheet, scroll view zoom, UIDocument save/open and first-responder text input ported to visionOS r21: a second UIWindow of the app's scene (p6Show) is key and on screen over the app's window, visionOS too (screenshots on both simulators) (Apple and x86Sim PASS, 2026-11-18). r26: opening sdkcovDoc leaves sdkcov's scene foreground-active with no notification (the apps' windows share the space) (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P6 UI frameworks depth & platform UI",
    "r17": true,
