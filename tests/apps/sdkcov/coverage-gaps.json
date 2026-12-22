@@ -4454,9 +4454,7 @@
     "func:AppIntents.p28-shortcuts-schemas",
     "func:AppIntents.p28-focus-filter"
    ],
-   "gaps": [
-    "[b: relevant entities: AppIntents' relevant-entity update answers com.apple.CascadeSets.Set 3 on x86Sim's watchOS and tvOS, where biomed runs on demand only on iOS / visionOS (r30); Apple ok (func:AppIntents.p28-shortcuts-schemas, r31)]"
-   ],
+   "gaps": [],
    "note": "EntityQuery by id/string/all/suggested, AppEnum, display reps, OpenIntent parameters + perform, AppDependencyManager, donations donate/delete by identifier. r25: the provider's phrases (with the ${applicationName} placeholder), short titles and images read back by reflection (Apple and x86Sim PASS, 2026-11-18). r26: donations rerun on tvOS: = Apple (donated, deleted 1). r28: ControlWidget is unavailable on tvOS (no WidgetKit) and visionOS.",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
    "r25": true,
@@ -6887,8 +6885,7 @@
     "func:AppIntents.p28-focus-filter"
    ],
    "gaps": [
-    "[run] ControlWidget toggles / SetValueIntent: x86Sim reads the placed sdkcov toggle's value and runs no SetValueIntent when it is tapped in Control Center (func:WidgetKit.input-watch-placed-toggle; Apple's iOS simulator never runs a placed control's intent either); Apple's watch answer needs its side button (WidgetKit row, r31)",
-    "[b: relevant entities: AppIntents' relevant-entity update answers com.apple.CascadeSets.Set 3 on x86Sim's watchOS and tvOS, where biomed runs on demand only on iOS / visionOS (r30); Apple ok (func:AppIntents.p28-shortcuts-schemas, r31)]"
+    "[run] ControlWidget toggles / SetValueIntent: x86Sim reads the placed sdkcov toggle's value and runs no SetValueIntent when it is tapped in Control Center (func:WidgetKit.input-watch-placed-toggle; Apple's iOS simulator never runs a placed control's intent either); Apple's watch answer needs its side button (WidgetKit row, r31)"
    ],
    "note": "EntityQuery by id/string/all/suggested, AppEnum, display reps, OpenIntent parameters + perform, AppDependencyManager, donations donate/delete by identifier. r25: the provider's phrases (with the ${applicationName} placeholder), short titles and images read back by reflection (Apple and x86Sim PASS, 2026-11-18).",
    "package": "P7 ML, Apple Intelligence, App Intents/Siri, vision, speech & language",
