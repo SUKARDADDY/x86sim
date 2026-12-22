@@ -35,7 +35,8 @@ impl State {
     }
 }
 
-/// One /proc scan: the device folders whose launchd_sim runs, and those a boot process (its A64_DEVICE) works on
+/// The device folders whose launchd_sim runs, and those a boot works on (`boot::boots`, as `x86sim device list` finds
+/// them: a phone's services and helpers have its A64_DEVICE too, and one that outlives the phone is no boot)
 #[derive(Default)]
 pub struct Scan {
     launchd: HashSet<PathBuf>,
@@ -44,7 +45,7 @@ pub struct Scan {
 
 impl Scan {
     pub fn now() -> Scan {
-        let mut s = Scan::default();
+        let mut s = Scan { boot: crate::boot::boots().iter().map(|b| crate::devlife::realpath(&b.device)).collect(), ..Default::default() };
         let me = std::process::id().to_string();
         for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
             let pid = e.file_name().to_string_lossy().into_owned();
@@ -57,16 +58,6 @@ impl Scan {
                 if let Some(d) = cmd.split('\0').find_map(|a| a.strip_prefix("/Volumes/SystemRoot")?.strip_suffix("/data/var/run/launchd_bootstrap.plist")) {
                     s.launchd.insert(crate::devlife::realpath(Path::new(d)));
                 }
-                continue;
-            }
-            let Ok(env) = std::fs::read(e.path().join("environ")) else { continue };
-            if let Some(v) = env.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"A64_DEVICE=")) {
-                let mut v = PathBuf::from(String::from_utf8_lossy(v).into_owned());
-                if v.is_relative() {
-                    let Ok(cwd) = std::fs::read_link(e.path().join("cwd")) else { continue };
-                    v = cwd.join(v);
-                }
-                s.boot.insert(crate::devlife::realpath(&v));
             }
         }
         s
@@ -428,6 +419,29 @@ mod tests {
         assert_eq!(state_path(Booted, Shutdown), [ShuttingDown, Shutdown]);
         assert_eq!(state_path(Booting, Booting), []);
         assert_eq!(state_path(Shutdown, Booting), [Booting]);
+    }
+
+    /// A helper that has the device's A64_DEVICE and outlives the phone is no boot of it; a boot is
+    #[test]
+    fn a_leftover_helper_is_not_a_boot() {
+        use std::os::unix::process::CommandExt;
+        let t = crate::dev::testutil::tmp("simctl-leftover");
+        let dev = t.join("device-a64-t");
+        std::fs::create_dir_all(&dev).unwrap();
+        for (name, want) in [("x86sim-ctl", State::Shutdown), (crate::boot::COMM, State::Booting)] {
+            let exe = t.join(name);
+            std::os::unix::fs::symlink("/bin/sh", &exe).unwrap();
+            let mut c = std::process::Command::new(&exe).arg0("sh").args(["-c", "read x"]).env("A64_DEVICE", &dev).stdin(std::process::Stdio::piped()).spawn().unwrap();
+            let named = (0..500).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                crate::boot::proc::is(c.id(), name)
+            });
+            let got = Scan::now().state(&dev);
+            drop(c.stdin.take());
+            c.wait().unwrap();
+            assert!(named && got == want, "{name}: {}", got.name());
+        }
+        std::fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]
