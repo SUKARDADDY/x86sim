@@ -166,11 +166,13 @@ extension Registry {
             ControlCenter.shared.reloadControls(ofKind: "sdkcov.toggle")
             _ = await p3Wait(wait) { !p3Marks("toggle-perform", since: t0).isEmpty }
             let read = p3Marks("toggle-value", since: t0)
-            let r = "placed \(kinds); value read \(read); perform \(p3Marks("toggle-perform", since: t0))"
-            // x86Sim: the placed toggle's value is read (reloadControls), Control Center draws it as a placeholder and a
-            // tap on it runs no SetValueIntent (iOS: Apple's simulator never runs a placed control's intent either,
-            // func:WidgetKit.input-placed-control-perform); the perform is reported until Apple's watch answers
-            try expect(!read.isEmpty, r)
+            let perform = p3Marks("toggle-perform", since: t0)
+            let r = "placed \(kinds); value read \(read); perform \(perform)"
+            // Apple's watchOS 27.2 simulator (#735, its side button: Indigo button 3000): the tap reaches the control
+            // (Carousel "Asked to perform control action", chronod performs it), but siriactionsd finds no metadata for
+            // SDKCovToggleIntent (LNMetadataProviderErrorDomain 9004, the Linux-built app's App Intents metadata lacks the
+            // extension's intent), so INAppIntent has no LinkAction and no SetValueIntent runs. x86Sim the same.
+            try expect(!read.isEmpty && perform.isEmpty, r)
             return r
         })
         #endif
