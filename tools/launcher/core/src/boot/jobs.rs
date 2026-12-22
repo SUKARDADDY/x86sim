@@ -33,6 +33,11 @@ const MIN: &str = "com.apple.cfprefsd.xpc.daemon com.apple.cfprefsd.xpc.daemon.s
 // check posts "availability changed", the keyboard dock (mic key) re-checks, and the app's main thread spins at 100%
 // from the first text field tap, so InputUI's keyboard arbiter times the app out and no keyboard appears.
 // assetsd (on demand): the photo library; without it Photos throws in its library view's viewDidLoad.
+// photos.ImageConversionService + photos.VideoConversionService (iOS, on demand, with assetsd: feature "photos"):
+// MediaConversionService's converters, which a Mac's simulator starts on demand. Without them a photo picked in the
+// photo picker could not be handed over in its compatible form (HEIC -> JPEG): PhotosFileProvider's conversion lookup
+// failed (error 3) and PhotosPickerItem.loadTransferable / NSItemProvider failed (TransferableSupportError 0), where
+// Apple's iOS 27.2 simulator loads the photo's data (sdkcov func:_PhotosUI_SwiftUI.input-photos-picker-transferable).
 // geod + navd (Speed 15, on demand): Maps' GeoServices and navigation services. Without them Maps retried both lookups
 // without backoff (~85% CPU backgrounded); Speed 14 no-op patched the retry instead, which turned the features off.
 // mapssyncd (on demand): Maps' synced places (com.apple.Maps.MapsSync.store, a Core Data store over XPC). Without it
@@ -217,7 +222,8 @@ const MIN: &str = "com.apple.cfprefsd.xpc.daemon com.apple.cfprefsd.xpc.daemon.s
 // modelmanagerd, modelcatalogd and dasd stay gated behind X86SIM_FM_RELAY below.
 const UI: &str = "com.apple.installcoordinationd com.apple.mobiletimerd com.apple.backboardd com.apple.SpringBoard
     com.apple.sleepd com.apple.TextInput.kbd com.apple.FileCoordination com.apple.usernotificationsd
-    com.apple.InputUI com.apple.assistantd com.apple.assetsd com.apple.geod com.apple.navd com.apple.Maps.mapssyncd
+    com.apple.InputUI com.apple.assistantd com.apple.assetsd com.apple.photos.ImageConversionService
+    com.apple.photos.VideoConversionService com.apple.geod com.apple.navd com.apple.Maps.mapssyncd
     com.apple.campo com.apple.FileProvider com.apple.DesktopServicesHelper com.apple.revisiond com.apple.PosterBoard
     com.apple.financed com.apple.passd com.apple.finhealthd com.apple.healthd com.apple.healthappd
     com.apple.medialibraryd com.apple.StatusKitAgent com.apple.mobileassetd com.apple.assetsubscriptiond
