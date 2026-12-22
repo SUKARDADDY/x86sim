@@ -183,7 +183,7 @@ process that starts under the new key on any phone writes its relocated copy (`.
 index (`.map.idx`, 0.6 GB) under the layout's lock, in that phone's scope and its I/O cap; about 4.1 GB in all,
 whatever the app's size, and the new `.map` (1.7 GB) lands in the page cache. Every process that starts under the new
 key meanwhile waits for that lock: the copy took 8 s once and 71 s another time (a daemon built it in a phone held to
-`X86SIM_IO_MAX` 40M, docs/LIMITS.md), and an app launched then took 101 s. Processes already running keep the old
+`X86SIM_IO_MAX` 40M, the default until #728, docs/LIMITS.md), and an app launched then took 101 s. Processes already running keep the old
 `.map` mapped (deleted) until they exit: right after an install, 59 of a phone's processes were on the old one (236 MB
 PSS) and 4 on the new. Installing the same app again rewrites it too: installd gives it a new container, and the
 container's UUID is in its placement row. Uninstalls and erases (`x86sim uninstall|erase`, a pool's `apps` reset) queue

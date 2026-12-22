@@ -15,7 +15,8 @@
 //! the host has spare CPU and the phone is not waiting on disk, or after ten times the wait. The phone's own disk
 //! wait matters on an idle host: a boot whose pages are not in the page cache (the first one after its runtime's
 //! dyld cache was built: the new cache's ~4 GB are not all in the page cache, and no prefetch record covers them yet)
-//! reads them at its scope's X86SIM_IO_MAX cap (40 MB/s), launchd_sim alone in page reads at no CPU for 30 s (#592).
+//! reads them at its scope's X86SIM_IO_MAX cap (40 MB/s then; 400 MB/s since #728), launchd_sim alone in page reads at
+//! no CPU for 30 s (#592).
 //!
 //! At home, its input must come up too (health.rs: the input socket answers and its SimulatorHID is there: Apple's
 //! or x86Sim's own registered with host/indigohid) within `A64_INPUT_WAIT` s (default 60); a phone that reached home with input that never came up (about

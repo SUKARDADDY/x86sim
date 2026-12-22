@@ -40,10 +40,10 @@ the device's next start.
 | `mem_max` | `X86SIM_MEM_MAX` | `12G` | `MemoryMax`; `infinity`: none. `MemorySwapMax` follows `X86SIM_DEVICE_SWAP` |
 | `cpu_quota` | `X86SIM_CPU_QUOTA` | none | `CPUQuota`, e.g. `400%` = four cores |
 | `cpu_weight` | `X86SIM_CPU_WEIGHT` | `40` | `CPUWeight` (desktop apps: 100) |
-| `io_max` | `X86SIM_IO_MAX` | `40M` | `IOReadBandwidthMax` / `IOWriteBandwidthMax` (`0`: no scope at all) |
-| (host-wide only) | `X86SIM_IO_BOOT_MAX` | `400M` on a host with no desktop session, else unset (off) | the same caps while the phone boots, until its home screen (never less than `X86SIM_IO_MAX`), then `X86SIM_IO_MAX`. Headless (no graphical logind session of the user, no `DISPLAY` / `WAYLAND_DISPLAY`): on by default, as there is no desktop for the steady cap to keep responsive; set it empty to keep boots at `X86SIM_IO_MAX`. With a desktop: opt-in, as a boot can then take most of the disk for its seconds. One boot: `X86SIM_IO_BOOT_MAX=400M x86sim start PHONE`. See [Boot disk cap](#boot-disk-cap) |
-| `io_iops` | `X86SIM_IO_IOPS` | `4000` | `IOReadIOPSMax` |
-| (host-wide only) | `X86SIM_IO_TEST_MAX`, `X86SIM_IO_TEST_IOPS` | `400M`, `40000` | the caps while a UI test runs on the phone (see [UI tests](#ui-tests)); the phone's own cap when it is higher; empty: that cap stays |
+| `io_max` | `X86SIM_IO_MAX` | `400M` | `IOReadBandwidthMax` / `IOWriteBandwidthMax` (`0`: no scope at all) |
+| (host-wide only) | `X86SIM_IO_BOOT_MAX` | `400M` on a host with no desktop session, else unset (off) | equal to the default `io_max` since #728, so it lifts only a lower one: the same caps while the phone boots, until its home screen (never less than `X86SIM_IO_MAX`), then `X86SIM_IO_MAX`. Headless (no graphical logind session of the user, no `DISPLAY` / `WAYLAND_DISPLAY`): on by default, as there is no desktop for the steady cap to keep responsive; set it empty to keep boots at `X86SIM_IO_MAX`. With a desktop: opt-in, as a boot can then take most of the disk for its seconds. One boot: `X86SIM_IO_BOOT_MAX=400M x86sim start PHONE`. See [Boot disk cap](#boot-disk-cap) |
+| `io_iops` | `X86SIM_IO_IOPS` | `40000` | `IOReadIOPSMax` |
+| (host-wide only) | `X86SIM_IO_TEST_MAX`, `X86SIM_IO_TEST_IOPS` | `400M`, `40000` | equal to the defaults since #728, so they lift only a lower cap: the caps while a UI test runs on the phone (see [UI tests](#ui-tests)); the phone's own cap when it is higher; empty: that cap stays |
 | | `X86SIM_IO_DEV` | the device under the checkout (`df`) | The block device the two I/O limits name |
 
 Set them with `x86sim limits device NAME cpu_quota=400% mem_max=6G` (empty value: the default), the MCP `sim_limits`
@@ -51,14 +51,20 @@ tool, or the device page's **Limits** fold in the web hub. A variable in the env
 device wins over the device's setting.
 
 The disk caps also apply to a running phone's page faults. While the host keeps its page cache, those are few; when
-the host keeps evicting it (memory reclaim with free memory left, e.g. after fragmentation), each app launch reads its
-code back from disk (1.5-3 GB for a cold Settings launch) at the cap: 40 s to minutes at the defaults.
+the host keeps evicting it (memory pressure from other work, or reclaim with free memory left, e.g. after
+fragmentation), each app launch reads its code back from disk (1.5-3 GB for a cold Settings launch, ~0.7 GB for
+SafariViewService's first page) at the cap. Until #728 the defaults were 40M / 4000, and those reads took 18 s to
+minutes: SFSafariViewController's first page came after sdkcov's 12 s in 2 of 3 cold runs on a loaded host (the
+phone's scope fully stalled on disk ~22% of the time, idle included); at 400M / 40000, in none of 4 (stall ~0%, peaks
+of ~280 MB/s). Apple's simulator caps no disk. The trade-off of the higher default: less protection for the host's
+disk, most of all when several phones start or launch apps at once on a host short of page cache. A lower `io_max`
+keeps more of the disk for the desktop; the boot and UI test lifts below then raise it again where it matters.
 
 ### UI tests
 
 An app a UI test launches (`XCUIApplication.launch()`, WebDriverAgent's sessions) has testmanagerd's 30 s, after which
 the test gets "Timed out attempting to launch app" (XCTDaemonErrorDomain 5, [TESTING.md](TESTING.md), Appium and
-WebDriverAgent). A cold launch at the default caps took 19, 45 and 84 s and then hung; at `400M` / `40000` IOPS,
+WebDriverAgent). A cold launch at the caps then default (40M / 4000) took 19, 45 and 84 s and then hung; at `400M` / `40000` IOPS,
 11-13 s. So while a UI test runs on a phone (`x86sim test`, also `--ui-test-runner` and the `xcodebuild` stand-in's
 `test-without-building`, the MCP `xctest_run` tool, every shard and clone of a sharded run), its scope gets
 `X86SIM_IO_TEST_MAX` and `X86SIM_IO_TEST_IOPS` (default `400M`, `40000`), each only where it is above the phone's
@@ -67,6 +73,7 @@ The other phones keep theirs. The caps go back when the last runner on the phone
 per-phone lock (`<device>/data/tmp/x86sim-xctest`, which jetsam also reads) waits for that, so a run that fails,
 times out or is killed (also with SIGKILL) puts them back too, and a phone's next start begins at its own caps
 anyway. An empty value keeps that cap during tests: `X86SIM_IO_TEST_MAX= X86SIM_IO_TEST_IOPS= x86sim test ...`.
+Since #728 a phone's own default caps are 400M / 40000 too, so this lift only changes a phone whose cap was set lower.
 
 Apple's simulator caps no disk, so this only narrows a difference x86Sim makes: the cap keeps a phone's page faults
 off the desktop, and a UI test needs app launches within testmanagerd's limit more than the desktop needs the disk.
