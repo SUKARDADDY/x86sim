@@ -1,0 +1,59 @@
+# x86sim #719 on a phone: iPhone 18 Pro, iOS 27.2 (24B8117), booted on cachy (192.168.1.98) from this branch. The guest tool
+# bonjourtest (C, DNSServiceRegister through the runtime's libsystem_dnssd, as NWListener / NetService do) registers
+# "x86sim phone" (_x86simtest._tcp, TXT hello=world phone=18) on port 1751, updates its TXT at 20 s
+# (DNSServiceUpdateRecord), and ends at 50 s. The Mac mini on the same LAN asks by raw mDNS (nothing browsing yet), then
+# browses, resolves, looks up the address, connects, asks again, resolves again.
+
+== round 1: app registers, runs 50 s, ends
+== claimed x86sim phone (2)
+[mac] query: asked _x86simtest._tcp.local. type 12
+[mac] query: 0.004s response from 192.168.1.98:
+[mac] query:   answer     _x86simtest._tcp.local. type 12 ttl 4500
+[mac] query:   additional x86sim phone._x86simtest._tcp.local. type 33 ttl 120
+[mac] query:   additional x86sim phone._x86simtest._tcp.local. type 16 ttl 4500
+[mac] query:   additional cachyos-x8664-t719.local. type 1 ttl 120
+[mac] query:   additional cachyos-x8664-t719.local. type 28 ttl 120
+[phone] listening on port 1751
+[phone] registered err=0 flags=0x2 name=x86sim phone type=_x86simtest._tcp. domain=local.
+[phone] update TXT: 0
+[phone] connection from 192.168.1.217
+[phone] deregistered
+[mac] browse: Browsing for _x86simtest._tcp.local.
+[mac] browse: DATE: ---Mon 21 Dec 2026---
+[mac] browse: 22:32:36.927  ...STARTING...
+[mac] browse: Timestamp     A/R    Flags  if Domain               Service Type         Instance Name
+[mac] browse: 22:32:36.927  Add        2  12 local.               _x86simtest._tcp.    x86sim phone
+[mac] resolve: Lookup x86sim phone._x86simtest._tcp.local.
+[mac] resolve: DATE: ---Mon 21 Dec 2026---
+[mac] resolve: 22:32:41.957  ...STARTING...
+[mac] resolve: 22:32:41.958  x86sim\032phone._x86simtest._tcp.local. can be reached at cachyos-x8664-t719.local.:1751 (interface 12)
+[mac] resolve:  hello=world phone=18
+[mac] connect: cachyos-x8664-t719.local port 1751
+[mac] address: DATE: ---Mon 21 Dec 2026---
+[mac] address: 22:32:47.015  ...STARTING...
+[mac] address: Timestamp     A/R  Flags         IF  Hostname                               Address                                      TTL
+[mac] address: 22:32:47.016  Add  40000002      12  cachyos-x8664-t719.local.              192.168.1.98                                 120
+[mac] connect: hello from x86sim phone (an x86sim phone)
+[mac] query: (12 s in, after the announcements)
+[mac] query: asked _x86simtest._tcp.local. type 12
+[mac] query: 0.004s response from 192.168.1.98:
+[mac] query:   answer     _x86simtest._tcp.local. type 12 ttl 4500
+[mac] query:   additional x86sim phone._x86simtest._tcp.local. type 33 ttl 120
+[mac] query:   additional x86sim phone._x86simtest._tcp.local. type 16 ttl 4500
+[mac] query:   additional cachyos-x8664-t719.local. type 1 ttl 120
+[mac] query:   additional cachyos-x8664-t719.local. type 28 ttl 120
+[mac] resolve again: Lookup x86sim phone._x86simtest._tcp.local.
+[mac] resolve again: DATE: ---Mon 21 Dec 2026---
+[mac] resolve again: 22:32:58.317  ...STARTING...
+[mac] resolve again: 22:32:58.319  x86sim\032phone._x86simtest._tcp.local. can be reached at cachyos-x8664-t719.local.:1751 (interface 12)
+[mac] resolve again:  hello=again
+[mac] browse: 22:33:17.249  Rmv        0  12 local.               _x86simtest._tcp.    x86sim phone
+
+# The phone stopped while a registration is live (x86sim stop t719 at 22:39:18):
+[log] 22:39:08 [t719] mdnsresponder: DEBUG: register "x86sim phone" _x86simtest._tcp   1752 21
+[log] 22:39:09 [t719] mdnsresponder: DEBUG: claimed "x86sim phone"
+[mac] browse: 22:39:10.436  Add        2  12 local.               _x86simtest._tcp.    x86sim phone
+[cachy] x86sim stop t719 at 22:39:18
+[log] 22:39:18 [t719] mdnsresponder: DEBUG: goodbye for 6 records
+[log] 22:39:19 [t719] mdnsresponder: DEBUG: signal 15: goodbye
+[mac] browse: 22:39:19.576  Rmv        0  12 local.               _x86simtest._tcp.    x86sim phone
