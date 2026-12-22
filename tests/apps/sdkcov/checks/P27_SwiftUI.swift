@@ -1343,6 +1343,9 @@ extension Registry {
                 try await web.load { web.wv.load(URLRequest(url: URL(string: "p27://h/a")!)) }
                 let titleA = (try await web.wv.evaluateJavaScript("document.title") as? String) ?? "nil"
                 try await web.load { web.wv.load(URLRequest(url: URL(string: "p27://h/b")!)) }
+                // WebCore sets the history item's title in a queued task (Document::updateTitle), so didFinish can go out
+                // first when the page's data and its end arrive together (a loaded host): wait for it, as an app would
+                for _ in 0..<50 where web.wv.backForwardList.currentItem?.title == nil { try await Task.sleep(for: .milliseconds(100)) }
                 let list: WKBackForwardList = web.wv.backForwardList
                 let back: [WKBackForwardListItem] = list.backList
                 let titleB = list.currentItem?.title
