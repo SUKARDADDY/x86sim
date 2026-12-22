@@ -1331,7 +1331,16 @@ fn prefix_lock_path(cfg: &Config) -> PathBuf {
 
 /// An exclusive flock on a lock file, released on drop (the descriptor is close-on-exec: builders don't inherit it).
 pub struct Lock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+/// Unlocked, not just closed: a child another thread is starting has a copy of the descriptor until its exec, and the
+/// lock lasts as long as any copy is open.
+impl Drop for Lock {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
+    }
 }
 
 impl Lock {
@@ -1352,12 +1361,12 @@ impl Lock {
                 }
             }
         }
-        Ok(Lock { _file: f })
+        Ok(Lock { file: f })
     }
     pub fn try_acquire(path: &Path) -> Result<Option<Lock>> {
         use std::os::fd::AsRawFd;
         let f = Self::open(path)?;
-        Ok((unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(Lock { _file: f }))
+        Ok((unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then(|| Lock { file: f }))
     }
 }
 
