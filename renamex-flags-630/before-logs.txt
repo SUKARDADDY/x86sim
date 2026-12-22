@@ -1,0 +1,26 @@
+# Before: stock libsystem_kernel, data root on a FUSE mount without rename flags (phone fup, 2026-12-22)
+
+## The device's log: containermanagerd and lsd at lsd's first launch
+2026-12-22 03:18:13.350 Df lsd[512:200] [com.apple.containermanager:xpc] Requesting container lookup; class = 12, identifier = com.apple.lsd, group_identifier = (null), create = 1, temp = 0, euid = 0, uid = 0
+2026-12-22 03:18:13.377 E  lsd[512:200] [com.apple.containermanager:unspecified] _container_query_get_result_at_index: error = 0→(34) WRITE_METADATA_DICTIONARY;
+2026-12-22 03:18:13.377 E  lsd[512:200] [com.apple.containermanager:unspecified] container_system_path_for_identifier: error = ((container_error_t)34) WRITE_METADATA_DICTIONARY
+2026-12-22 03:18:13.378 E  lsd[512:200] [com.apple.launchservices:default] NSURL *_LSDefaultsBaseSystemContainerURL(void): error 34 getting container path: WRITE_METADATA_DICTIONARY
+2026-12-22 03:18:13.412 Df lsd[512:200] (CoreFoundation) *** Terminating app due to uncaught exception 'NSInternalInconsistencyException', reason: 'Error getting container url (WRITE_METADATA_DICTIONARY)! Cannot continue.'
+2026-12-22 03:18:21.551 Df lsd[700:2bc] [com.apple.containermanager:xpc] Requesting container lookup; class = 12, identifier = com.apple.lsd, group_identifier = (null), create = 1, temp = 0, euid = 0, uid = 0
+2026-12-22 03:18:21.689 E  lsd[700:2bc] [com.apple.containermanager:unspecified] _container_query_get_result_at_index: error = 0→(34) WRITE_METADATA_DICTIONARY;
+2026-12-22 03:18:21.690 E  lsd[700:2bc] [com.apple.containermanager:unspecified] container_system_path_for_identifier: error = ((container_error_t)34) WRITE_METADATA_DICTIONARY
+2026-12-22 03:18:21.691 E  lsd[700:2bc] [com.apple.launchservices:default] NSURL *_LSDefaultsBaseSystemContainerURL(void): error 34 getting container path: WRITE_METADATA_DICTIONARY
+2026-12-22 03:18:21.705 Df lsd[700:2bc] (CoreFoundation) *** Terminating app due to uncaught exception 'NSInternalInconsistencyException', reason: 'Error getting container url (WRITE_METADATA_DICTIONARY)! Cannot continue.'
+
+## launchd.log of the second stock run (fue): lsd's exits
+2026-12-22 03:50:06.007866 (user/0/com.apple.lsd [506]) <Notice>: exited due to SIGABRT, ran for 5252ms
+2026-12-22 03:50:06.007903 (user/0/com.apple.lsd [506]) <Notice>: service has crashed 1 times in a row (last was not dirty)
+2026-12-22 03:50:12.408531 (user/0/com.apple.lsd [663]) <Notice>: exited due to SIGABRT, ran for 6392ms
+2026-12-22 03:50:12.408553 (user/0/com.apple.lsd [663]) <Notice>: service has crashed 2 times in a row (last was not dirty)
+
+## lsd launches (translator logs) in 10 minutes: 20
+
+## renameat2 on the host
+~/scratch/issues4/fusemnt: renameat2 none: ok
+~/scratch/issues4/fusemnt: renameat2 NOREPLACE: Invalid argument
+~/scratch/issues4/fusemnt: renameat2 EXCHANGE: Invalid argument
