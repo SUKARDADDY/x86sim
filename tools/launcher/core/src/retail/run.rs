@@ -374,7 +374,7 @@ pub fn run(dir: &Path) -> Result<i32> {
         let (speaker, alive) = (p.audio.clone(), alive.clone());
         std::thread::spawn(move || super::audio::serve(speaker, sk, alive));
     }
-    let link = super::panel::Link::default();
+    let link = super::panel::Link::new(fw.model_id.starts_with("AppleTV"));
     {
         let (sock, ring, link, alive) = (p.panel.clone(), inst.ring.clone(), link.clone(), alive.clone());
         std::thread::spawn(move || super::panel::serve_frames(sock, ring, link, alive));

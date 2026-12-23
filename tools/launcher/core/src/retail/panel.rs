@@ -140,10 +140,16 @@ pub struct Link {
     w: Arc<Mutex<Option<UnixStream>>>,
     /// the hardware keyboard is attached (slot 0)
     kb: Arc<AtomicBool>,
+    /// an Apple TV: its focus engine takes the remote's keys, on the buttons' record, and none of an attached keyboard
+    remote: bool,
     pub frames: Arc<AtomicU64>,
 }
 
 impl Link {
+    pub fn new(remote: bool) -> Link {
+        Link { remote, ..Default::default() }
+    }
+
     fn send(&self, b: &[u8]) {
         let mut g = self.w.lock().unwrap();
         if let Some(s) = g.as_mut() {
@@ -189,6 +195,9 @@ impl Link {
     }
 
     pub fn key(&self, page: u32, usage: u32, down: bool) {
+        if self.remote {
+            return self.button(page, usage, down);
+        }
         if !self.kb.load(Ordering::SeqCst) {
             self.keyboard(true);
         }
@@ -304,7 +313,10 @@ pub fn command(link: &Link, line: &str) -> Result<(), String> {
         "button" => {
             let name = w.next().ok_or("button NAME down|up")?;
             let down = w.next() != Some("up");
-            let (page, usage) = button_usage(name).ok_or_else(|| format!("button {name}: an iPhone has no such button"))?;
+            let (page, usage) = match (name, link.remote) {
+                ("home", true) => (0x0c, 0x60), // the remote's TV button (Consumer Data On Screen)
+                _ => button_usage(name).ok_or_else(|| format!("button {name}: a retail device has no such button"))?,
+            };
             link.button(page, usage, down);
         }
         "usage" => {
@@ -416,5 +428,13 @@ mod tests {
         assert_eq!(&kb[..4], b"IDKB");
         assert_eq!(&kb[188..192], b"IDKK");
         assert_eq!(u32::from_le_bytes(kb[200..204].try_into().unwrap()), 4);
+        // a TV's: the remote's, no keyboard
+        let tv = Link { remote: true, ..link };
+        command(&tv, "key down 0x4f").unwrap();
+        command(&tv, "button home down").unwrap();
+        b.read_exact(&mut buf).unwrap();
+        let w = |i: usize| u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
+        assert_eq!((w(0), w(1), w(2), w(3)), (BUTTON, 7, 0x4f, 1));
+        assert_eq!((w(5), w(6), w(7)), (BUTTON, 0x0c, 0x60));
     }
 }
