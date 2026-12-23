@@ -71,10 +71,10 @@ pub fn udid_of(dir: &Path) -> Option<String> {
 /// ("none": a process without one, tests/arm64/run.sh).
 pub fn linux_pid(gpid: i32, udid: &str) -> Option<i32> {
     for e in std::fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
-        let Ok(st) = std::fs::read_to_string(format!("/proc/{pid}/status")) else { continue };
-        let ns: Vec<i32> = st.lines().find_map(|l| l.strip_prefix("NSpid:")).map(|v| v.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
-        if ns.len() < 2 || *ns.last().unwrap() != gpid {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        let ns = crate::simctl::nspids(pid);
+        // no pid namespace (nonroot mode): SIMULATOR_UDID below tells a phone's process from the host's, "none" can't
+        if ns.last().copied() != u32::try_from(gpid).ok() || (ns.len() < 2 && udid == "none") {
             continue;
         }
         let Ok(env) = std::fs::read(format!("/proc/{pid}/environ")) else { continue };
@@ -82,7 +82,7 @@ pub fn linux_pid(gpid: i32, udid: &str) -> Option<i32> {
         let has = env.split(|&c| c == 0).any(|v| v == want.as_bytes());
         let any = env.split(|&c| c == 0).any(|v| v.starts_with(b"SIMULATOR_UDID="));
         if has || (udid == "none" && !any) {
-            return Some(pid);
+            return i32::try_from(pid).ok();
         }
     }
     None
@@ -933,5 +933,20 @@ mod tests {
         assert!(super::text(&p, 5).lines().next().unwrap().contains(why));
         assert!(super::speedscope(&p)["name"].as_str().unwrap().contains(why));
         assert!(super::gecko(&p)["meta"]["product"].as_str().unwrap().contains(why));
+    }
+
+    /// a process in no pid namespace of its own (a phone's in nonroot mode) is found by its pid and its phone's UDID
+    #[test]
+    fn linux_pid_without_a_pid_namespace() {
+        let udid = format!("test-{}", std::process::id());
+        let mut phones = std::process::Command::new("sleep").arg("60").env("SIMULATOR_UDID", &udid).spawn().unwrap();
+        let mut hosts = std::process::Command::new("sleep").arg("60").env_remove("SIMULATOR_UDID").spawn().unwrap();
+        let (p, h) = (phones.id() as i32, hosts.id() as i32);
+        let found = [super::linux_pid(p, &udid), super::linux_pid(p, "another"), super::linux_pid(h, &udid), super::linux_pid(h, "none")];
+        for c in [&mut phones, &mut hosts] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        assert_eq!(found, [Some(p), None, None, None]);
     }
 }
