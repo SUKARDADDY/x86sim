@@ -2,9 +2,10 @@
 //! `populated`). A screen of placeholders is perfectly still: after a boot the Home Screen's icons and widgets, and
 //! after an app's first open its row icons, are drawn seconds to minutes later by other processes. So a screen counts
 //! as filled in once the device reached its home screen, nothing moved for [`QUIET`] (ring::Sample: a caret, the clock
-//! or a spinner are no movement) and what draws content ([`draws_content`]) was idle as long. The device's CPU as a
-//! whole says nothing: after a boot its daemons (Spotlight, Siri's assets, mail) work on for minutes behind a finished
-//! screen. So can the content's own makers, on widgets and posters that are not on this screen: then it counts once
+//! or a spinner are no movement) and what draws content ([`draws_content`]) was idle as long: no CPU time, and not
+//! waiting for the disk either (on a host that swaps, for longer than QUIET at a time). The device's CPU as a whole
+//! says nothing: after a boot its daemons (Spotlight, Siri's assets, mail) work on for minutes behind a finished screen.
+//! So can the content's own makers, on widgets and posters that are not on this screen: then it counts once
 //! nothing moved for [`UNCHANGED`].
 use crate::instance::Instance;
 use crate::ring::{Ring, Sample};
@@ -47,7 +48,8 @@ pub struct Populated {
 impl Populated {
     pub fn text(&self) -> String {
         let secs = self.waited_ms as f64 / 1000.0;
-        let busy = self.busy.iter().map(|b| format!("{} ({:.0}% CPU)", b.name, b.cpu_pct)).collect::<Vec<_>>().join(", ");
+        let at = |b: &Busy| if b.cpu_pct < BUSY_PCT { "waiting for the disk".to_string() } else { format!("{:.0}% CPU", b.cpu_pct) };
+        let busy = self.busy.iter().map(|b| format!("{} ({})", b.name, at(b))).collect::<Vec<_>>().join(", ");
         if self.populated {
             let behind = if busy.is_empty() { String::new() } else { format!(" (unchanged for {} s; still busy behind it: {busy})", UNCHANGED.as_secs()) };
             return format!("filled in after {secs:.1} s{behind}");
@@ -83,8 +85,8 @@ fn draws_content(path: &str) -> bool {
     path.contains(".app/") && ["/Applications/", "/Bundle/Application/", "/CoreServices/"].iter().any(|r| path.contains(r))
 }
 
-/// CPU ticks by (pid, start time)
-type Ticks = HashMap<(u32, u64), u64>;
+/// By (pid, start time): CPU ticks, and whether it waited for the disk (state D)
+type Ticks = HashMap<(u32, u64), (u64, bool)>;
 
 /// The device's CPU use over the last [`QUIET`]
 #[derive(Default)]
@@ -99,16 +101,17 @@ impl Window {
         }
     }
 
-    /// The pids over [`BUSY_PCT`], busiest first; None before QUIET has passed. A process that started meanwhile
-    /// counts with all it used.
+    /// The pids over [`BUSY_PCT`] or seen waiting for the disk, busiest first; None before QUIET has passed. A process
+    /// that started meanwhile counts with all it used.
     fn busy(&self, hz: f64) -> Option<Vec<(u32, f64)>> {
         let ((t0, old), (t1, new)) = (self.0.front()?, self.0.back()?);
         let secs = (*t1 - *t0).as_secs_f64();
         if secs < QUIET.as_secs_f64() {
             return None;
         }
-        let pct = |k: &(u32, u64), n: u64| n.saturating_sub(old.get(k).copied().unwrap_or(0)) as f64 / hz / secs * 100.0;
-        let mut v: Vec<_> = new.iter().map(|(k, &n)| (k.0, pct(k, n))).filter(|p| p.1 >= BUSY_PCT).collect();
+        let pct = |k: &(u32, u64), n: u64| n.saturating_sub(old.get(k).map_or(0, |o| o.0)) as f64 / hz / secs * 100.0;
+        let waited = |k: &(u32, u64)| self.0.iter().any(|s| s.1.get(k).is_some_and(|t| t.1));
+        let mut v: Vec<_> = new.iter().map(|(k, n)| (k, pct(k, n.0))).filter(|(k, p)| *p >= BUSY_PCT || waited(k)).map(|(k, p)| (k.0, p)).collect();
         v.sort_by(|a, b| b.1.total_cmp(&a.1));
         Some(v)
     }
@@ -128,7 +131,7 @@ pub fn wait(inst: &Instance, max: Duration) -> Result<Populated> {
             bail!("{} is not running", inst.name);
         }
         let now = Instant::now();
-        cpu.push(now, pids.iter().filter_map(|p| procs.get(p).map(|r| ((*p, r.start), r.ticks))).collect());
+        cpu.push(now, pids.iter().filter_map(|p| procs.get(p).map(|r| ((*p, r.start), (r.ticks, r.state == 'D')))).collect());
         let s = ring.sample();
         if !matches!((&anchor, &s), (Some(a), Some(b)) if a.change(b) <= Sample::SHARE) {
             (anchor, moved_at) = (s, now);
@@ -187,15 +190,20 @@ mod tests {
     #[test]
     fn busy_over_the_quiet_time_only() {
         let (t0, mut w) = (Instant::now(), Window::default());
-        let mut at = |ms: u64, t: &[(u32, u64, u64)]| {
-            w.push(t0 + Duration::from_millis(ms), t.iter().map(|&(p, start, n)| ((p, start), n)).collect());
+        let mut push = |ms: u64, t: &[(u32, u64, u64)], disk: bool| {
+            w.push(t0 + Duration::from_millis(ms), t.iter().map(|&(p, start, n)| ((p, start), (n, disk))).collect());
             w.busy(100.0)
         };
+        let mut at = |ms: u64, t: &[(u32, u64, u64)]| push(ms, t, false);
         assert_eq!(at(0, &[(7, 1, 1000)]), None);
         assert_eq!(at(1500, &[(7, 1, 1150)]), None, "no verdict before QUIET has passed");
         assert_eq!(at(3000, &[(7, 1, 1150)]), Some(vec![(7, 50.0)]), "idle now, but it worked within QUIET");
         assert_eq!(at(4500, &[(7, 1, 1150)]), Some(vec![]));
         // started meanwhile: all it used counts; a reused pid is another process
         assert_eq!(at(6000, &[(7, 9, 30), (8, 5, 60)]), Some(vec![(8, 20.0), (7, 10.0)]));
+        // waiting for the disk is no idleness, until QUIET after it
+        assert_eq!(push(9000, &[(7, 9, 30)], true), Some(vec![(7, 0.0)]));
+        assert_eq!(push(11000, &[(7, 9, 30)], false), Some(vec![(7, 0.0)]));
+        assert_eq!(push(14000, &[(7, 9, 30)], false), Some(vec![]));
     }
 }
