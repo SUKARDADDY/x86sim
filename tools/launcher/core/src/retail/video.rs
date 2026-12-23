@@ -250,7 +250,10 @@ impl Stream {
                 set(32)?;
                 let sps = set(33)?;
                 set(34)?;
-                hevc_depth(&sps)?
+                let (ten_bit, at_once) = hevc_sps(&sps)?;
+                let at = prefix.windows(sps.len()).position(|w| w == sps).context("the SPS")?;
+                prefix.splice(at..at + sps.len(), at_once);
+                ten_bit
             }
             Codec::Vp9 | Codec::Av1 => {
                 let len = u32_of(r)?;
@@ -298,11 +301,13 @@ impl Bits {
         }
         Bits(v, 0)
     }
+    fn bit(&self, at: usize) -> Option<bool> {
+        self.0.get(at / 8).map(|b| b >> (7 - at % 8) & 1 == 1)
+    }
     fn u(&mut self, n: usize) -> Result<u32> {
         let mut v = 0;
         for _ in 0..n {
-            let b = self.0.get(self.1 / 8).context("a short SPS")?;
-            v = v << 1 | u32::from(b >> (7 - self.1 % 8) & 1);
+            v = v << 1 | u32::from(self.bit(self.1).context("a short SPS")?);
             self.1 += 1;
         }
         Ok(v)
@@ -332,8 +337,11 @@ fn avc_depth(sps: &[u8]) -> Result<bool> {
     Ok(false)
 }
 
-/// H.265 7.3.2.2, as far as the depth
-fn hevc_depth(sps: &[u8]) -> Result<bool> {
+/// H.265 7.3.2.2: whether the pictures have 10 bits, and the SPS with no reordering in it. A decoder then gives each
+/// picture with its own access unit, in decoding order, instead of holding pictures back to show them in order: the
+/// guest sorts them by their tags, and some of its players (the Mac's Aerial wallpaper) send nothing more until they
+/// have the picture of what they sent.
+fn hevc_sps(sps: &[u8]) -> Result<(bool, Vec<u8>)> {
     let mut b = Bits::of(sps);
     b.u(16)?;
     let layers = b.u(8)? as usize >> 1 & 7;
@@ -350,11 +358,54 @@ fn hevc_depth(sps: &[u8]) -> Result<bool> {
             b.ue()?;
         }
     }
-    let depth = (b.ue()?, b.ue()?);
-    match (chroma, depth) {
-        (1, (0, 0)) => Ok(false),
-        (1, (2, 2)) => Ok(true),
-        _ => bail!("HEVC chroma format {chroma}, extra bits {depth:?}"),
+    let ten_bit = match (chroma, b.ue()?, b.ue()?) {
+        (1, 0, 0) => false,
+        (1, 2, 2) => true,
+        format => bail!("HEVC chroma format and extra bits {format:?}"),
+    };
+    b.ue()?;
+    let every_layer = b.u(1)? == 1;
+    let mut out: Vec<bool> = (0..b.1).map(|i| b.bit(i)).collect::<Option<_>>().context("a short SPS")?;
+    for _ in 0..if every_layer { layers + 1 } else { 1 } {
+        // the pictures kept stay; none is reordered, and no latency is given (each a 0: one set bit)
+        let from = b.1;
+        b.ue()?;
+        out.extend((from..b.1).filter_map(|i| b.bit(i)));
+        (b.ue()?, b.ue()?);
+        out.extend([true, true]);
+    }
+    out.extend((b.1..b.0.len() * 8).filter_map(|i| b.bit(i)));
+    // (the last set bit ends it)
+    while out.pop_if(|bit| !*bit).is_some() {}
+    let mut nal: Vec<u8> = vec![];
+    for byte in out.chunks(8) {
+        let byte = byte.iter().enumerate().fold(0, |v, (i, bit)| v | u8::from(*bit) << (7 - i));
+        if byte <= 3 && nal.ends_with(&[0, 0]) {
+            nal.push(3);
+        }
+        nal.push(byte);
+    }
+    Ok((ten_bit, nal))
+}
+
+/// Tells an HEVC leading picture whose random access picture never came: after an IDR or CRA the leading pictures
+/// come first, so one after a trailing picture belongs to another that the player left out (the Aerial movies end
+/// with an IDR in a layer that a 30 Hz player does not ask for)
+#[derive(Default)]
+struct Leading {
+    trailed: bool,
+}
+
+impl Leading {
+    fn orphan(&mut self, unit: &[u8]) -> bool {
+        let slice = unit.windows(4).filter(|w| w[..3] == [0, 0, 1]).map(|w| w[3] >> 1 & 63).find(|kind| *kind < 32);
+        match slice {
+            Some(0..=5) => self.trailed = true,
+            Some(16..=23) => self.trailed = false,
+            Some(6..=9) => return self.trailed,
+            _ => {}
+        }
+        false
     }
 }
 
@@ -371,7 +422,7 @@ fn admit(mut guest: UnixStream, gpu: &Gpu, mask: u8) -> Result<()> {
     }
     guest.write_all(&[VERSION | SURFACES | mask])?;
     let stream = Stream::read(&mut guest)?;
-    let mut session = Session { guest, pictures: Decoder::new(gpu, stream.codec)?, stream, ram: None, pixels: vec![], waiting: BTreeSet::new(), sent: 0, shown: 0, direct: 0, lost: 0 };
+    let mut session = Session { guest, pictures: Decoder::new(gpu, stream.codec)?, stream, ram: None, pixels: vec![], waiting: BTreeSet::new(), leading: Leading::default(), sent: 0, shown: 0, direct: 0, lost: 0 };
     let t = Instant::now();
     let r = session.run();
     let s = &session.stream;
@@ -392,6 +443,7 @@ struct Session<P> {
     pixels: Vec<u8>,
     /// the tags the guest waits for
     waiting: BTreeSet<u32>,
+    leading: Leading,
     sent: u32,
     shown: u32,
     /// of those, copied into their surface by the GPU
@@ -421,8 +473,14 @@ impl<P: Pictures> Session<P> {
                     first.extend(unit);
                     first
                 };
-                if let Err(e) = self.pictures.send(&unit, tag.into()) {
+                let sent = if self.stream.codec == Codec::Hevc && self.leading.orphan(&unit) {
+                    Err(anyhow::anyhow!("a leading picture without its IDR"))
+                } else {
+                    self.pictures.send(&unit, tag.into())
+                };
+                if let Err(e) = sent {
                     eprintln!("video: access unit {tag}: {e:#}");
+                    self.lose(tag)?;
                 }
             } else {
                 self.pictures.send(&[], 0)?;
@@ -433,17 +491,21 @@ impl<P: Pictures> Session<P> {
                     self.show(tag as u32)?;
                 }
             }
-            // the guest counts on every picture: one that will not come is the one before it again
             while let Some(&tag) = self.waiting.first().filter(|t| size == 0 || self.sent - **t >= LOST) {
-                self.waiting.remove(&tag);
-                self.lost += 1;
-                self.show(tag)?;
+                self.lose(tag)?;
             }
             self.guest.write_all(&[0; 4])?;
             if size == 0 {
                 return Ok(());
             }
         }
+    }
+
+    /// The guest counts on every picture: one that will not come is the one before it again
+    fn lose(&mut self, tag: u32) -> Result<()> {
+        self.waiting.remove(&tag);
+        self.lost += 1;
+        self.show(tag)
     }
 
     /// Hands the guest the last picture, as `tag`'s
@@ -612,7 +674,7 @@ mod tests {
         guest.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let stream = Stream { codec: Codec::Vp9, width: 4, height: 2, ten_bit: false, surfaces, prefix: vec![] };
         let pictures = Fake { held: VecDeque::new(), delay, last: 0, full };
-        let mut s = Session { guest: host, stream, pictures, ram: None, pixels: vec![], waiting: BTreeSet::new(), sent: 0, shown: 0, direct: 0, lost: 0 };
+        let mut s = Session { guest: host, stream, pictures, ram: None, pixels: vec![], waiting: BTreeSet::new(), leading: Leading::default(), sent: 0, shown: 0, direct: 0, lost: 0 };
         let t = std::thread::spawn(move || (s.run(), s.lost));
         assert_eq!(u32_of(&mut guest).unwrap(), 0);
         (guest, t)
@@ -637,8 +699,8 @@ mod tests {
             send(&mut g, tag, if tag == 3 { b"bad" } else { b"unit" });
             seen.extend(reply(&mut g));
         }
-        // the one that failed did not wait for the drain: the guest has room for 64
-        assert!(seen.iter().any(|s| s.0 == 3), "{seen:?}");
+        // (the one that failed at once: the guest may send nothing before it has it)
+        assert_eq!(seen[0].0, 3, "{seen:?}");
         g.write_all(&[0; 4]).unwrap();
         seen.extend(reply(&mut g));
         let (r, lost) = t.join().unwrap();
@@ -759,6 +821,22 @@ mod tests {
         assert!(vp9(&[1, 0, 0, 0, 2, 31, 0xa2, 1, 1, 1, 0, 0]).unwrap());
         // 4:4:4
         assert!(vp9(&[1, 0, 0, 0, 1, 31, 0x86, 1, 1, 1, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn hevc_pictures_come_with_their_access_units() {
+        for file in [include_bytes!("probe/hevc8.hevc").as_slice(), include_bytes!("probe/hevc10.hevc")] {
+            let sps = nals(file).swap_remove(1);
+            let (ten_bit, at_once) = hevc_sps(&sps).unwrap();
+            assert_ne!(at_once, sps);
+            // only the reordering is gone: done again it changes nothing
+            assert_eq!(hevc_sps(&at_once).unwrap(), (ten_bit, at_once));
+        }
+        let mut l = Leading::default();
+        let unit = |kind: u8| [0, 0, 0, 1, 40 << 1, 1, 0, 0, 1, kind << 1, 1, 0];
+        // IDR, its RADL picture, a trailing one; then a RADL picture whose IDR was left out, and the next IDR's
+        let orphans = [19, 7, 1, 7, 19, 7].map(|kind| l.orphan(&unit(kind)));
+        assert_eq!(orphans, [false, false, false, true, false, false]);
     }
 
     #[test]
