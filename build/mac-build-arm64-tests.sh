@@ -37,6 +37,9 @@ $SIM -O1 -o "$O/decmpfs.sim" "$S/decmpfs.c" -lcompression
 $MAC -O1 -o "$O/decmpfs.mac" "$S/decmpfs.c" -lcompression
 # x86sim/dynarmic#7: a 4-byte invalidation inside a cached block that starts on the page before
 $SIM -O1 -o "$O/icreach.sim" "$S/icreach.c"
+# multiply-adds are rounded once (fused.mac: the Mac's answer)
+$SIM -Wall -O1 -o "$O/fused.sim" "$S/fused.c"
+$MAC -Wall -O1 -o "$O/fused.mac" "$S/fused.c"
 # probes that had no line here (built by hand from their headers' commands)
 for t in threadstack deadname forkstress sigmaskprobe fcntlprobe setattrprobe gheapzero dualbind usr1dfl kparity; do $SIM -O1 -o "$O/$t.sim" "$S/$t.c"; done
 # GitHub issue #231: a hooking library that rewrites every image's symbol pointers, with libsimshim inserted (the same

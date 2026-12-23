@@ -196,7 +196,7 @@ not fit the app window does. A boot's `x86sim aot maintain` never waits for the 
 drainer for jobs a killed one left.
 
 The launcher names images and chunks itself (core `key.rs`), so it must key them as the installed translator looks them
-up. libarm64jit says how in its `x86sim_a64_key_scheme` symbol (2: codegen, flags, placement and host CPU features;
+up. libarm64jit says how in its `x86sim_a64_key_scheme` symbol (3: codegen, flags, placement, host CPU features and whether multiply-adds are unfused;
 a library from before that symbol counts as 2 when it has `Jit::HostFeatures`, else 1), which `key.rs` reads from the
 installed file without running it. When it differs from `KEY_SCHEME`, no process can use any image: `x86sim aot status`
 says so instead of "current" (exit 2, `translator_mismatch` in `--json`), `update` / `build` refuse, the boot warns
