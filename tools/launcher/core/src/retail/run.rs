@@ -488,6 +488,11 @@ pub fn run(dir: &Path) -> Result<i32> {
             eprintln!("retail: the saved translations on 4 KB pages: {e:#}");
         }
     }
+    // no watching for a message before a sleep (ikernel's --rcv-spin, 200 us, made for slow phone cores): here a Mac's
+    // launches and a dragged window are as fast without, for 10-25 % less CPU
+    if fw.driver == super::Driver::Mac {
+        args.extend(["--rcv-spin".into(), "0".into()]);
+    }
     // ikernel options by hand (experiments): X86SIM_RETAIL_ARGS, split at spaces; "--log missing" logs what ikernel does
     // not know, at every call (a Mac in use: 200 MB an hour)
     args.extend(std::env::var("X86SIM_RETAIL_ARGS").unwrap_or_default().split_whitespace().map(String::from));
