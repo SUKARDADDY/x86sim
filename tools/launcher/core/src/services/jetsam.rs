@@ -233,6 +233,16 @@ pub fn read_marks(d: &Path, fields: bool) -> Marks {
     std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(mark).collect()
 }
 
+/// Removes a marks directory's files of pids not in `live` (all the container's processes): nothing else does before
+/// the next boot, and every sweep reads them all. One written in the last NS_KEEP s may be a newer process's.
+fn prune_marks(d: &Path, live: &IndexMap<i64, Proc>, now: f64) {
+    for (pid, (mt, _)) in read_marks(d, false) {
+        if !live.contains_key(&pid) && now - mt > NS_KEEP {
+            let _ = std::fs::remove_file(d.join(pid.to_string()));
+        }
+    }
+}
+
 /// openurl's answer file: the frontmost id on line 1, then "pid <pid> <visible> <task> [<scenes>]", "layout <n> <ids>"
 /// and "dump <pid> ..." lines (a dump's continuation lines belong to it)
 pub fn parse_front(text: &str) -> Front {
@@ -456,6 +466,12 @@ impl World for Live {
         }
         if full {
             self.check_cgroup(&seen);
+            // (none at all: the container went, and the next one's marks are not this list's to judge)
+            if !out.is_empty() {
+                let t = now();
+                prune_marks(&self.cfg.dir, &out, t);
+                prune_marks(&self.cfg.jdir, &out, t);
+            }
         }
         out.into_iter().collect()
     }
@@ -1039,6 +1055,25 @@ mod tests {
         assert!(!live.ns_missing);
         live.start -= NS_KEEP + 1.0;
         assert!(live.procs().is_empty() && live.ns_missing);
+    }
+
+    /// a phone up for two days had 8985 marks of processes long gone, all read every 2 s
+    #[test]
+    fn marks_of_dead_pids_are_pruned() {
+        let d = std::env::temp_dir().join(format!("x86sim-marks-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let t = now();
+        for (pid, age) in [(1, 500.0), (2, 500.0), (3, 5.0)] {
+            let f = std::fs::File::create(d.join(pid.to_string())).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs_f64(t - age)).unwrap();
+        }
+        let live = IndexMap::from([(1, Proc { lpid: 101, exe: String::new(), start: 0.0, cpu: 0.0 })]);
+        prune_marks(&d, &live, t);
+        let mut left: Vec<i64> = read_marks(&d, false).into_keys().collect();
+        left.sort();
+        // 1 runs; 3 may have started since the processes were listed
+        assert_eq!(left, [1, 3]);
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
