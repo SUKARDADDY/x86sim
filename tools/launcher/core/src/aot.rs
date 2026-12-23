@@ -55,7 +55,7 @@ pub fn image_code_bytes(path: &Path) -> Option<u64> {
     std::fs::File::open(path).ok()?.read_exact(&mut h).ok()?;
     Some(u64::from_le_bytes(h[32..40].try_into().ok()?))
 }
-const HOT_BYTES_PER_BLOCK: f64 = 260.0;
+const HOT_BYTES_PER_BLOCK: f64 = 125.0;
 /// x86 bytes per arm64 code byte for full static coverage (default until a measurement sets it in the manifest)
 const DEFAULT_STATIC_RATIO: f64 = 3.0;
 const SLOT_ALIGN: u64 = 64 << 10;
@@ -564,9 +564,9 @@ pub fn plan(p: &Paths, cfg: &Config) -> Result<Plan> {
     sources.extend(stub_sources(p, &uuid));
     let man0 = p.load_manifest();
     let ratio = man0.static_ratio.unwrap_or(DEFAULT_STATIC_RATIO);
-    // RAM 2 (JIT): x86 bytes per hot block from the chunks built so far (per library, else the image's mean) instead
-    // of a fixed 260 (measured 2026-11-03: 218 on average): the fixed figure plus a 1/4 margin left 330 of 1088 MB of
-    // slots empty while 969 libraries were out of the image.
+    // RAM 2 (JIT): x86 bytes per hot block from the chunks built so far (per library, else the image's mean); the fixed
+    // figure is for an image with none yet (118-122 on average, measured 2026-12-22). Too high leaves slots half empty and
+    // libraries out of a new image (260: 988 of 1103 were out).
     let built: Vec<&ChunkRec> = man0.chunks.values().filter(|r| r.blocks >= 256 && r.used > 0 && r.state == "built").collect();
     let mean_bpb = if built.is_empty() { HOT_BYTES_PER_BLOCK } else { built.iter().map(|r| r.used).sum::<u64>() as f64 / built.iter().map(|r| r.blocks).sum::<u64>() as f64 };
     // Perf 22: a truncated chunk's own bytes per block too (its blocks are as dense as the full set's): with the mean
