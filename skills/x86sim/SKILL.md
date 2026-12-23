@@ -174,6 +174,7 @@ colours, images, rendering, or when the snapshot shows too little (games, Metal 
 
 ```sh
 x86sim --phone qa screenshot out.png 3        # newest frame; the number divides the size (3 on a 3x phone = points)
+x86sim --phone qa screenshot out.png --populated   # after a boot or an app's first open: wait until icons and widgets are drawn (exit 3: not in 180 s)
 x86sim --phone qa screenshot out.png --marks  # in points, every element outlined with its @ref beside it
 x86sim --phone qa screenshot out.png --marks actionable   # only what tap acts on (controls, links, fields, [ocr])
 x86sim --phone qa screenshot el.png --target @e7          # one element, cropped with a margin

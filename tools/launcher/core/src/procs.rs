@@ -78,12 +78,17 @@ pub(crate) fn mb(kb: f64) -> f64 {
 }
 
 /// The program a process runs: argv[0], or for the translator's loader (arm64host) the Mach-O it loads
-fn program(host_pid: u32) -> String {
+pub(crate) fn program(inst: &Instance, host_pid: u32) -> String {
     let cl = read(&format!("/proc/{host_pid}/cmdline"));
     let mut a = cl.split('\0');
     let a0 = a.next().unwrap_or("");
-    // a retail device's processes all run ikernel: the name the guest gave its process (launchd's job, SpringBoard...)
+    // a retail device's processes all run ikernel: the executable it records for jetsam (docs/RETAIL.md), else the name
+    // the guest gave its process (launchd's job, SpringBoard...)
     if a0.ends_with("/ikernel") {
+        let exe = read(inst.state_dir.join(format!("jetsam/exe/{}", ns_pid(host_pid))));
+        if !exe.is_empty() {
+            return exe;
+        }
         let c = read(&format!("/proc/{host_pid}/comm"));
         if !c.trim().is_empty() {
             return c.trim().to_string();
@@ -125,7 +130,7 @@ pub fn list(inst: &Instance, filter: Option<&str>, sort: Option<&str>) -> Result
         .filter_map(|&hp| {
             let r = procs.get(&hp)?;
             let pid = guest[&hp];
-            let path = program(hp);
+            let path = program(inst, hp);
             let path = if path.is_empty() { r.comm.clone() } else { linux_path(&path).replace("/Volumes/SystemRoot", "") };
             let label = jobs.get(&pid).cloned();
             let bundle_id = label.as_deref().and_then(|l| l.strip_prefix("UIKitApplication:")).map(|b| b.split('[').next().unwrap_or(b).to_string());

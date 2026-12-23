@@ -145,9 +145,9 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	echo "retail: $G (gpu-host, libreims_vgpu.so, reims-graphics.bundle wire $WIRE for every platform)"
 fi
 # The guest's daemons and drivers (docs/RETAIL.md): idroid-dns (name lookups and en0's service for configd: the
-# network), idroid-installd (app installs), the Mac's idroid-mac-input, the speaker's HAL driver (iDroidAudio.driver),
-# in guest/ for iPhone and iPad and guest-mac/ for the Mac. The boot puts them in the
-# device's root and registers the daemons with launchd (fwprep job).
+# network), idroid-installd (app installs), idroid-location (the boot's location fix to locationd, and Location Services
+# on), the Mac's idroid-mac-input, the speaker's HAL driver (iDroidAudio.driver), in guest/ for iPhone and iPad and
+# guest-mac/ for the Mac. The boot puts them in the device's root and registers the daemons with launchd (fwprep job).
 apk
 GD=$X86SIM_SCRATCH/retail/guest-$APK_VER
 rm -rf "$GD" && mkdir -p "$GD" && unzip -q "$APK" 'assets/daemons*/*' 'assets/audio*/iDroidAudio.driver/*' -d "$GD"
@@ -155,9 +155,9 @@ for g in guest guest-mac; do
 	rm -rf "$DEST/$g" && mkdir -p "$DEST/$g/usr/libexec" "$DEST/$g/Library/Audio/Plug-Ins/HAL"
 	cp -a "$GD/assets/audio${g#guest}/iDroidAudio.driver" "$DEST/$g/Library/Audio/Plug-Ins/HAL/"
 done
-cp "$GD/assets/daemons/idroid-dns" "$GD/assets/daemons/idroid-installd" "$DEST/guest/usr/libexec/"
+for d in dns installd location; do cp "$GD/assets/daemons/idroid-$d" "$DEST/guest/usr/libexec/"; done
 cp "$GD/assets/daemons-mac/idroid-dns" "$GD/assets/daemons-mac/idroid-mac-input" "$DEST/guest-mac/usr/libexec/"
 chmod 755 "$DEST/guest/usr/libexec/"* "$DEST/guest-mac/usr/libexec/"*
-echo "retail: $DEST/guest (idroid-dns, idroid-installd, iDroidAudio.driver) and guest-mac (idroid-dns, idroid-mac-input, iDroidAudio.driver) from iDroid $APK_VER"
+echo "retail: $DEST/guest (idroid-dns, idroid-installd, idroid-location, iDroidAudio.driver) and guest-mac (idroid-dns, idroid-mac-input, iDroidAudio.driver) from iDroid $APK_VER"
 git -C "$SRC" rev-parse HEAD > "$DEST/VERSION" 2>/dev/null || true
 echo "retail: $DEST/ikernel $DEST/fwprep"

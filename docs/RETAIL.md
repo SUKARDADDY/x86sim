@@ -234,8 +234,11 @@ machine reads ~43 fps for every build. Compare builds in alternating fresh boots
   (`retail/net.rs`). That is `network-v4`, with the default route's address, mask, gateway and interface, and
   `network-dns`, with resolv.conf's servers (systemd-resolved's upstream ones behind its stub). iDroid's guest
   `idroid-dns` answers name lookups through ikernel and gives configd en0's service. Sockets are the host's.
-  Safari loads pages. A location fix goes over ikernel's battery link (`X86SIM_RETAIL_LOCATION=lat,lon`, else
-  Apple Park).
+  Safari loads pages.
+- **Location:** a fix goes over ikernel's battery link at boot (`X86SIM_RETAIL_LOCATION=lat,lon`, else Apple Park).
+  On an iPhone and iPad iDroid's guest `idroid-location` hands it to locationd as its simulated location and switches
+  Location Services on once per device. Apps still ask the user. iOS sets the time zone from it (Set Automatically),
+  in some boots within minutes; until then it is UTC.
 - **Sound:** ikernel's speaker link becomes an output stream of the device's simaudio service, run in the boot as
   a simulator boot runs it (`retail/audio.rs`). So the hub's sound, `x86sim audio record` and the host's playback
   (`X86SIM_AUDIO=1`) work as for a simulator device.
@@ -243,9 +246,9 @@ machine reads ~43 fps for every build. Compare builds in alternating fresh boots
   inbox (`retail/install.rs`). The device's root is reached through its ikernel's `/proc` root, because the
   overlay is only in the boot's mount namespace. The daemon makes the containers, signs unsigned code ad hoc and
   has LaunchServices register the app. FairPlay-encrypted App Store apps are refused.
-- **Guest components:** idroid-dns, idroid-installd and the speaker's HAL driver come from iDroid's release APK,
-  pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into the
-  device's root where they differ and registers the daemons (`fwprep job`).
+- **Guest components:** idroid-dns, idroid-installd, idroid-location and the speaker's HAL driver come from iDroid's
+  release APK, pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into
+  the device's root where they differ and registers the daemons (`fwprep job`).
 
 ## A program's logs
 
@@ -283,10 +286,20 @@ launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/
   device does not imitate. Its launch is in launchd's log
   (`<device>/volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log`, "Successfully spawned AppStore").
 
-- **The Weather widget** says Unavailable: Weather has no location authorization on a new Data volume (not
-  confirmed).
-- **A new device's first boot:** the Home Screen shows icon placeholders that fill in over ~90 s, as iOS builds
-  its icon caches.
+- **The Weather widget** says Unavailable, and stays so. With a location and Weather's authorization it asks for the
+  forecast, but the request must be signed with Mescal, which FairPlay does with the phone's hardware identity ("Mescal
+  Failed: Failed to fetch hardware info"), as the App Store's.
+- **Blank icons and widgets that fill in** (iPhone, cachy, RTX 5090, host at load 30-50): a new device's first boot
+  shows the Home Screen after ~75 s, its icons one by one over the next ~45 s and its widgets, white until then, last
+  (seven first boots: complete 100-150 s after the start, the same with jetsam off). Later boots have both ~27 s after
+  the start. Settings' first open draws grey squares for its row icons for ~15 s, a second open none. `x86sim
+  screenshot --populated` waits for all of it ([AGENT-TOOLS.md](AGENT-TOOLS.md)). For minutes after a first boot
+  iconservicesagent and the widget and poster extensions work on for galleries that are not on screen (StandBy's
+  posters; RunningBoard ends some with "Error during snapshotting").
+- **chronod crashes once in some boots** (SIGTRAP, ~10 s after it started): QuartzCore's `query_displays` aborts when
+  backboardd has no display for it yet. launchd starts it again at once; the widgets come that much later.
+- **A wallpaper that is black at first**, on a GPU without ASTC: PosterBoard's screen-sized snapshot (ASTC 4x4) is
+  refused; the live poster draws over it a few seconds later.
 - **The guest's Mach-Os** (the Metal driver, the daemons, the HAL driver) are iDroid's builds. x86Sim builds none
   of them yet: that needs an iPhoneOS SDK (Xcode.xip) and its no-Xcode toolchain.
 - **simhid commands without a panel-link equivalent:** wheel, orientation, shake, biometric and gamepad. `x86sim

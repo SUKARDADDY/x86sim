@@ -90,6 +90,16 @@ status bar: 2:23 AM | Cellular: No signal | 100% battery power: Not charging
   still takes 15-30 ms (it took 1.5 s, the whole settle wait, before); a full-resolution 1206x2622 one about 50 ms
   as JPEG, 40 ms as PNG (PNGs are written with fast compression: about 15% larger than zlib's default level, 5 to 35
   times faster to make).
+- **A complete screenshot**: a still screen can show grey placeholders. After a boot the Home Screen's icons and
+  widgets, after an app's first open its row icons, are drawn by other processes seconds to minutes later.
+  `populated=true` (or a number of seconds, default 180; `--populated[=SECONDS]`) waits first until this boot reached
+  its home screen, nothing moved for 3 s and SpringBoard, the apps, iconservicesagent, chronod, the widget and poster
+  extensions and the Metal compiler used under 5% of a core each over those 3 s. After a new device's first boot they
+  work on for minutes on what is not on this screen: then nothing having moved for 20 s is enough, and the answer names
+  them. So it takes at least 3 s, and 20 s after the last change at most. When the time runs out (a video, a game, an
+  endless animation) the picture is taken all the same and the answer says what it waited on; the command then exits 3,
+  and `--json` has it as `populated` (`populated`, `waited_ms`, `home`, `still`, `busy`). It knows nothing of content an
+  app still waits for from the network behind a spinner, nor of a blank that stays (docs/RETAIL.md).
 - **Forms and controls**: `fill` types a whole form in one call (each field scrolled into view, tapped, focused,
   emptied and typed; optionally a submit). `set_value` sets a slider, switch, stepper, segmented control, picker
   wheel or date picker as a touch would. `drag` presses, holds to lift, moves and drops.
@@ -114,6 +124,7 @@ x86sim --phone ram2 scroll-to "Privacy & Security"
 x86sim --phone ram2 wait-for "Wi-Fi" --timeout 10
 x86sim --phone ram2 wait still 5              # until nothing moves (a caret or spinner aside), at most 5 s
 x86sim --phone ram2 screenshot shot.png 3    # device pixels divided by 3: points on a 3x phone
+x86sim --phone ram2 screenshot shot.png --populated   # wait for icons, widgets and the app's content first
 x86sim --phone ram2 fill Email=me@example.com Password=s3cret --submit-tap "Sign In"
 x86sim --phone ram2 set-value "Volume" 75%
 x86sim --phone ram2 expect "Total" --contains "$42" --timeout 5
