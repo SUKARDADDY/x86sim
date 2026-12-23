@@ -411,11 +411,11 @@ Mac's SimulatorKit does, and gets the Indigo messages SimulatorKit would send fo
 `<device>/data/simhid.sock` ([protocols/SIMHID.md](protocols/SIMHID.md)), used by the hub (`core/src/hid.rs`),
 `x86sim serve` and `x86sim ctl simtouch`. The glue also does what the Mac's side does outside SimulatorHID
 (biometrics, Shake, StandBy, orientation, the hardware keyboard's connection); an iPhone Duo's hinge is a small bundle
-beside Apple's (`host/indigohid/hinge.m`; x86Sim's own adds the same services, `hinge.h`).
+beside Apple's (`host/indigohid/hinge.m`; x86Sim's own adds the same service, `hinge.h`).
 
 The hinge: `hinge <degrees> [ms]` moves the angle between 0 (closed) and 180 (flat) in reports of at least one per
 whole degree, and repeats it every 100 ms while the phone is part open, as a hinge sensor streams. CoreMotion reads
-it from the hinge service and SpringBoard's device pose picks the outer or inner display (it swaps at 85 degrees).
+it from locationd's relay and SpringBoard's device pose picks the outer or inner display (it swaps at 85 degrees).
 The hub's hinge panel and MCP `sim_fold` offer the poses of Xcode's DeviceHub: closed, half open
 portrait, half open landscape, open; each also sets the orientation.
 
