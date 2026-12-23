@@ -1425,7 +1425,8 @@ Handler special_handler(const std::string &n, int *nfixed, const char **native_n
 }
 
 // ---- setjmp family as guest code -----------------------------------------------------------------------------------
-// jmp_buf (ours, private to these functions): x19-x28, x29, x30, sp, d8-d15. The signal mask is not saved.
+// jmp_buf (ours, private to these functions): x19-x28, x29, x30, sp, d8-d15, and at 104 the signal mask with a flag
+// at 108. As on Darwin setjmp and sigsetjmp(buf, 1) save the mask, _setjmp does not (h_setjmp, h_longjmp: signals.cpp).
 // pthread_getspecific/setspecific/_pthread_setspecific_static: guest code on the guest's TSD array (jit.cpp).
 bool is_guest_code_export(const std::string &n) {
     if (is_guest_libc_export(n)) return true;
@@ -1461,16 +1462,16 @@ size_t emit_guest_code(const std::string &n, uint32_t *o, u32 slow) {
         0xA9036819,  // stp x25, x26, [x0, #48]
         0xA904701B,  // stp x27, x28, [x0, #64]
         0xA905781D,  // stp x29, x30, [x0, #80]
-        0x910003E1,  // mov x1, sp
-        0xF9003001,  // str x1, [x0, #96]
+        0x910003E2,  // mov x2, sp
+        0xF9003002,  // str x2, [x0, #96]
         0x6D07A408,  // stp d8, d9, [x0, #120]
         0x6D08AC0A,  // stp d10, d11, [x0, #136]
         0x6D09B40C,  // stp d12, d13, [x0, #152]
         0x6D0ABC0E,  // stp d14, d15, [x0, #168]
-        0x52800000,  // mov w0, #0
-        0xD65F03C0,  // ret
     };
     static const uint32_t longjmp_code[] = {
+        0x10000002,  // adr x2, #0 (where a jump out of a handler starts again)
+        0xD4000001,  // svc #slow: h_longjmp
         0xA9405013,  // ldp x19, x20, [x0]
         0xA9415815,  // ldp x21, x22, [x0, #16]
         0xA9426017,  // ldp x23, x24, [x0, #32]
@@ -1487,11 +1488,23 @@ size_t emit_guest_code(const std::string &n, uint32_t *o, u32 slow) {
         0x1A9F1420,  // csinc w0, w1, wzr, ne
         0xD65F03C0,  // ret
     };
-    bool lj = n.find("longjmp") != std::string::npos;
-    const uint32_t *src = lj ? longjmp_code : setjmp_code;
-    size_t cnt = lj ? sizeof longjmp_code / 4 : sizeof setjmp_code / 4;
-    memcpy(o, src, cnt * 4);
-    return cnt;
+    if (n.find("longjmp") != std::string::npos) {
+        memcpy(o, longjmp_code, sizeof longjmp_code);
+        o[1] |= slow << 5;
+        return sizeof longjmp_code / 4;
+    }
+    memcpy(o, setjmp_code, sizeof setjmp_code);
+    o += sizeof setjmp_code / 4;
+    size_t cnt = sizeof setjmp_code / 4;
+    if (n == "__setjmp") {
+        o[0] = 0xB9006C1F;  // str wzr, [x0, #108]
+        o[1] = 0x52800000;  // mov w0, #0
+    } else {
+        o[0] = n == "_setjmp" ? 0x52800021 : 0xD503201F;  // mov w1, #1 (sigsetjmp: its own argument; nop)
+        o[1] = 0xD4000001 | slow << 5;                    // svc #slow: h_setjmp
+    }
+    o[2] = 0xD65F03C0;  // ret
+    return cnt + 3;
 }
 
 }  // namespace a64
