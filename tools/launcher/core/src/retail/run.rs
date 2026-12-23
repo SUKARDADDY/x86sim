@@ -59,6 +59,21 @@ fn enter(lower: &Path, upper: &Path, work: &Path, root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The saved translations on 2 MB pages: a launch of a Mac app waited for code from memory 70 % of its cycles. A
+/// tmpfs in the device's mount namespace, so that it goes with the device, holds the copy of the image that the first
+/// process to map it makes (dynarmic's HugeImageFd; every other inherits that mapping); its size (the Mac's: 150 MB) is RAM.
+fn huge_code(dir: &Path) -> Result<()> {
+    let at = dir.join(".code");
+    std::fs::create_dir_all(&at)?;
+    let target = cstr(&at);
+    // SAFETY: mount(2) with NUL-terminated strings that live across the call
+    sys(unsafe { libc::mount(c"x86sim-code".as_ptr(), target.as_ptr(), c"tmpfs".as_ptr(), libc::MS_NOSUID | libc::MS_NODEV, c"huge=advise,size=1g,mode=700".as_ptr().cast()) }, "a tmpfs with huge pages")?;
+    std::env::set_var("X86SIM_A64_AOT_HUGE", "1");
+    std::env::set_var("X86SIM_A64_AOT_HUGE_DIR", &at);
+    std::env::set_var("X86SIM_A64_AOT_HUGE_FG", "1");
+    Ok(())
+}
+
 /// Forks the middle process, which makes ikernel pid 1 of a new PID namespace and waits for it; its pid
 fn spawn_ikernel(dir: &Path, argv: &[CString], log: &Path) -> Result<libc::pid_t> {
     let prog = argv[0].clone();
@@ -443,6 +458,14 @@ pub fn run(dir: &Path) -> Result<i32> {
             std::env::set_var("IDROID_JIT_CACHE_TRAINER", fw.trainer);
         }
         args.extend(["--jit-cache".into(), jc.display().to_string()]);
+        // a Mac's many apps share little code with its WindowServer: the image of what every process ran (ikernel's
+        // union image, made anew on a boot that finds enough new code)
+        if fw.driver == super::Driver::Mac && std::env::var_os("IDROID_JIT_UNION").is_none() {
+            std::env::set_var("IDROID_JIT_UNION", "1");
+        }
+        if let Err(e) = huge_code(dir) {
+            eprintln!("retail: the saved translations on 4 KB pages: {e:#}");
+        }
     }
     // ikernel options by hand (experiments): X86SIM_RETAIL_ARGS, split at spaces
     args.extend(std::env::var("X86SIM_RETAIL_ARGS").unwrap_or_default().split_whitespace().map(String::from));
