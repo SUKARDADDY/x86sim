@@ -882,6 +882,25 @@ pub fn home_marker(dir: &Path) -> PathBuf {
     dir.join(".home-reached")
 }
 
+/// Whether the boot with this launchd, started at `boot_time` (unix seconds), reached its home screen: its marker says
+/// so (which boot: launchd's pid; the file's existence: the device has booted to home once, `fresh`), or a home frame
+/// is on screen now, and the marker is written. The marker also tells other processes: a home frame may be long gone
+/// from the ring (an app on screen, the ring trimmed), which kept a healthy phone "starting" for every new MCP server
+/// or CLI call.
+pub fn reached_home(inst: &Instance, launchd: u32, boot_time: f64) -> bool {
+    if std::fs::read_to_string(home_marker(&inst.dir)).is_ok_and(|t| t.trim() == launchd.to_string()) {
+        return true;
+    }
+    // a two-screen phone opened past the screen swap draws on its inner screen only (the outer one goes dark), so a
+    // launcher started then would never see a home frame on the outer ring
+    let home = |ring: &Path| crate::ring::Ring::new(ring).home_frame(boot_time - 2.0, inst.platform == "tvos");
+    let ok = home(&inst.ring) || inst.inner.as_ref().is_some_and(|d| home(&d.ring));
+    if ok {
+        let _ = std::fs::write(home_marker(&inst.dir), launchd.to_string());
+    }
+    ok
+}
+
 /// A fresh phone's first boot that sits idle without reaching home: restart it once. One that is waiting (a loaded
 /// host, its disk: crate::bootwatch::waiting) is left to the boot watchdog, which still watches it (#451, #592).
 pub fn first_boot_stalled(st: &Status) -> bool {
@@ -1345,24 +1364,10 @@ impl Monitor {
             let uptime_s = boot_time.map(|b| (crate::now() - b).max(0.0));
             let home = match launchd {
                 Some(l) if self.home_seen.get(&inst.id) == Some(&l) => true,
-                // another process saw this boot reach home (its marker names the boot's launchd): a home frame may
-                // be long gone from the ring (an app on screen, the ring trimmed), which kept a healthy phone
-                // "starting" for every new MCP server or CLI call
-                Some(l) if std::fs::read_to_string(home_marker(&inst.dir)).is_ok_and(|t| t.trim() == l.to_string()) => {
-                    self.home_seen.insert(inst.id.clone(), l);
-                    true
-                }
                 Some(l) => {
-                    // a two-screen phone opened past the screen swap draws on its inner screen only (the outer one
-                    // goes dark), so a launcher started then would never see a home frame on the outer ring
-                    let after = boot_time.unwrap_or(0.0) - 2.0;
-                    let tvos = inst.platform == "tvos";
-                    let ok = crate::ring::Ring::new(&inst.ring).home_frame(after, tvos) || inst.inner.as_ref().is_some_and(|d| crate::ring::Ring::new(&d.ring).home_frame(after, tvos));
+                    let ok = reached_home(inst, l, boot_time.unwrap_or(0.0));
                     if ok {
                         self.home_seen.insert(inst.id.clone(), l);
-                        // which boot reached home: its launchd's pid (the file's existence: the device has booted
-                        // to home once, `fresh`)
-                        let _ = std::fs::write(home_marker(&inst.dir), l.to_string());
                     }
                     ok
                 }

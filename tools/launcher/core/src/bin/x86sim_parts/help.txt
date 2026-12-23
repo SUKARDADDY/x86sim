@@ -157,11 +157,15 @@ Agents (read the screen as text, act on elements; same core as the MCP server's 
 
 Display and input
   view [DEVICE]        the same as open: the device in the hub
-  screenshot [out.png] [divisor] [--fresh[=MS]] [--json]
+  screenshot [out.png] [divisor] [--fresh[=MS]] [--populated[=SECONDS]] [--json]
                        newest frame as PNG, upright as the front app stands (default ./x86sim-<time>.png, full size;
                        an open iPhone Duo: its inner screen); --fresh: if no frame came since the command started, waits
                        up to MS (default 1000, at most 10000) for one; --json: the file, the frame's seq and publish
-                       time (time_ns, age_ms) and, with --fresh, whether it came after the start ("fresh")
+                       time (time_ns, age_ms) and, with --fresh, whether it came after the start ("fresh").
+                       --populated: first waits, up to SECONDS (default 180), until the screen is filled in: the home
+                       screen reached, nothing moving, and SpringBoard, the apps and what draws icons and widgets idle
+                       for 3 s (or, while they work on off screen, nothing changed for 20 s). Not in time (a video, a game): the picture as it is, what was still busy on stderr
+                       (--json: "populated"), exit 3. Also with --scale, --marks and --target
   screenshot [out.png] --scale N | --marks [actionable] | --target TARGET [--scale N]
                        the screen in use, upright as the front app stands, N times smaller (default: in points); every
                        element outlined with its @ref (actionable: controls and [ocr] text only); or one element cropped

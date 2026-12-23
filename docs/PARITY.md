@@ -173,6 +173,7 @@ benchmarks. Full table, diagnosis and perf ratios: [tests/web/webcov/COVERAGE.md
 | Apple TV | the focus in the snapshot; `tap` moves the focus with the remote and selects (as XCUIRemote), `scroll` / `swipe` move it | better |
 | Apple Watch | face, app grid, the text input sheet (type into it); crown | better |
 | Vision Pro | windows' elements in their own points; `tap` through accessibility (activate, else a tap made in the app), `scroll` the front app's scroll view; no display points | close: no tap at a display point (windows float in 3D); `sim_pointer` for that |
+| Screenshot of a finished screen | `screenshot --populated` (MCP `populated`) waits until the icons, widgets and app content that other processes draw late are there ([AGENT-TOOLS.md](AGENT-TOOLS.md)) | better: `simctl io screenshot` takes the newest frame, placeholders included |
 | Screenshot in points | MCP `screenshot` (default) | better: coordinates match the snapshot |
 | Text in pixels | OCR of views with no elements (Metal, games, canvas): `[ocr]` text elements with refs, found by `tap` / `wait_for` too; `screenshot --marks` outlines every element with its ref | better |
 | Forms and controls | `fill` (a whole form), `set_value` (sliders, switches, steppers, pickers, dates), `drag`, `expect` (checks with conditions), `batch` (several tools in one call) | better |
