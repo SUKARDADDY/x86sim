@@ -111,7 +111,7 @@ boot. On a host with page cache to spare the gain is smaller (#592: a cold boot 
 
 ## Many devices on one host
 
-Two host settings let more devices fit. x86Sim never changes them on its own; both need root.
+Three host settings let more devices fit. x86Sim never changes them on its own; all need root.
 
 **Swap on zram.** Devices never swapped (`MemorySwapMax=0`): swap on a disk made a device that hit it crawl, every
 touch waiting on page-ins. zram is swap in compressed RAM, and device memory compresses about 4:1 with zstd. Without
@@ -141,6 +141,15 @@ ksmd scans 1000 pages every 20 ms while devices boot. Once they are up, little o
 scan keeps merging going for about a tenth of ksmd's CPU (not measured on x86Sim's own hosts yet). `pool up` slows it after the last boot
 when it may write the setting, and otherwise says to run `x86sim pool ksm idle` (sudo); `pool ksm boot` sets 1000 again.
 `X86SIM_KSM_IDLE_SCAN` changes the idle rate.
+
+**inotify instances.** Every guest process that watches a file holds one: 70 per device during its boot, about 40 after
+it (iPhone, iOS 27.2). Linux caps them for all of a user's processes together (`fs.inotify.max_user_instances`), at 128
+unless the distribution raises it: not enough for two devices booting at once. Past the cap file watches in the devices
+fail, and `fseventsd` exits each time it is started. `x86sim check` warns below four devices' worth. To raise it:
+
+```sh
+echo fs.inotify.max_user_instances=1024 | sudo tee /etc/sysctl.d/60-x86sim.conf && sudo sysctl --system
+```
 
 **Idle pool members.** A device at its home screen that nobody uses still takes about a tenth of a core (0.11 measured
 on an iPhone 17 Pro, iOS 27.2, 2026-12-17): its timers and its services' polls. A pool freezes its free members (the

@@ -1221,7 +1221,13 @@ pub fn up(pool: &str, n: usize, o: &UpOpts, log: &mut dyn FnMut(&str)) -> Result
         if !lv.contains_key(&id) {
             continue;
         }
-        if lv.get(&id).is_some_and(|s| s.state != "off") {
+        if let Some(s) = lv.get(&id).filter(|s| s.state != "off") {
+            // frozen: at its home screen and answering when it was (freeze_idle), so it stays frozen, and the boots
+            // below have the host to themselves
+            if s.paused {
+                up.push(id);
+                continue;
+            }
             let watch = with_state(pool, |st| Ok(st.members.get(&id).and_then(|m| m.watch.clone())))?;
             if boot(&id, watch.as_deref(), log)? {
                 up.push(id);

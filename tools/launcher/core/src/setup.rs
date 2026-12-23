@@ -269,6 +269,18 @@ fn relink_prefix(data: &Path, opt: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The user's inotify instances (`max`): every guest process that watches a file holds one (Darling's libkqueue), 70 in
+/// all during a boot and about 40 after it (iPhone, iOS 27.2). Past the limit file watches fail, and fseventsd exits.
+fn inotify_check(max: u64) -> Check {
+    const BOOT: u64 = 70;
+    let detail = format!("{max} inotify instances (a device takes about {BOOT})");
+    if max / BOOT >= 4 {
+        return check("File watches", Level::Ok, detail, "");
+    }
+    let fix = "Past the limit apps and daemons in a device cannot watch files. For several devices: sudo sysctl -w fs.inotify.max_user_instances=1024 (and the same line in /etc/sysctl.d/ to keep it).";
+    check("File watches", Level::Warn, detail, fix)
+}
+
 /// Host checks: CPU, kernel, memory, disk, GPU, tools. Cheap (a few file reads and one dlopen); run on a thread.
 pub fn checks() -> Vec<Check> {
     let mut v = vec![];
@@ -328,6 +340,7 @@ pub fn checks() -> Vec<Check> {
         format!("{:.0} GB free in {}", d.free_gb, repo_root().display()),
         if d.free_gb >= need { String::new() } else { format!("About {need:.0} GB needed{}.", if have_rt { "" } else { " to download and unpack iOS (30 GB once unpacked)" }) },
     ));
+    v.extend(crate::fsx::read("/proc/sys/fs/inotify/max_user_instances").trim().parse().ok().map(inotify_check));
     // GPU: a Vulkan loader and a driver (ICD); software rendering otherwise
     let loader = unsafe { !libc::dlopen(c"libvulkan.so.1".as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL).is_null() };
     let mut icds: Vec<String> = vulkan_icd_files()

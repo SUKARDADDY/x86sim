@@ -12,6 +12,7 @@ runners, and what the machine needs.
 | **Kernel** | Linux 6.11 or newer recommended: older kernels lack `PROCMAP_QUERY`, and darlingserver then reads `/proc/<pid>/maps` for each memory lookup (boots run, slower). On Ubuntu 24.04 (6.8) install its HWE kernel, `linux-generic-hwe-24.04`. `x86sim check` warns when the kernel lacks it |
 | **Memory** | about 2.5-3 GB per booted device, plus the job's own needs. A 16 GB runner holds 3-4 devices; more with zram ([LIMITS.md](LIMITS.md#many-devices-on-one-host)) |
 | **Disk** | about 45 GB free while the runtime unpacks, about 30 GB after; a device adds little on btrfs / XFS (reflinks), about 3 GB elsewhere (an erase reset there writes only what the device changed). On GitHub's hosted runners `/mnt` has the room, the home directory does not |
+| **inotify** | `fs.inotify.max_user_instances` of 70 per device or more; the kernel's default, 128, is too low for two booting at once ([LIMITS.md](LIMITS.md#many-devices-on-one-host)) |
 | **CPU** | any x86-64 with SSE4.1, POPCNT and CX16; boots and the first pre-translation take longer on 2-4 cores |
 | **KVM** | not needed: x86Sim translates, it does not virtualize |
 | **GPU** | not needed: without one, Metal draws through lavapipe on the CPU (slower, the same pictures) |

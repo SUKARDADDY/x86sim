@@ -403,7 +403,7 @@ does the same).
   once `pool up` booted it or its reset is done, and its paired watch with it: it uses no CPU (an idle phone at its
   home screen otherwise uses about a tenth of a core) and keeps its memory. A take thaws it before handing it out
   (about 0.1 s), as does anything the pool does to it; a stop (`pool down`, a boot that needs its room) thaws it
-  first. `pool status` shows it `frozen`. While frozen its clock goes on: on thaw, timers that came due fire at once
+  first. `pool up` leaves the frozen ones frozen. `pool status` shows it `frozen`. While frozen its clock goes on: on thaw, timers that came due fire at once
   and apps see the time jump, as after `x86sim pause` ([LIMITS.md](LIMITS.md#many-devices-on-one-host)). A command
   aimed at a frozen member without a take answers that it is paused. `pool up --freeze off` keeps a pool's free
   members running (`--freeze on` again; kept for the pool, on for a new one).

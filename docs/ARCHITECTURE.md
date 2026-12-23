@@ -357,7 +357,7 @@ The simulator has no memorystatus, and every process carries a few hundred MB un
 reclaims what a device's jetsam would (idle extensions, suspended background apps, clean idle-exit daemons, system XPC
 services), reading the records Darling's `libsystem_kernel` keeps in the container
 (`/private/var/run/x86sim-suspended/<pid>`, `/private/var/run/x86sim-jetsam/<pid>`: band, dirty flags, background
-state). An app is killed only on a positive background signal (RunningBoard suspended it, `PRIO_DARWIN_BG`, its
+state; those of processes that ended are removed every 30 s). An app is killed only on a positive background signal (RunningBoard suspended it, `PRIO_DARWIN_BG`, its
 role, RunningBoard's state as the openurl job reports it) and never while it is visible or was in front at the last
 touch; an app going to the background also raises the simulator's memory warning. Daemons every app launch talks to
 get a longer grace, as do all daemons while an app is in front; something relaunched right after a kill doubles its
