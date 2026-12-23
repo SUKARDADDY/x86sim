@@ -226,7 +226,9 @@ any client's message.
                                  the simulated game controller (b: up down left right a b x y l1 r1 l2 r2; sticks
                                  -1..1, y up): IndigoHIDMessageForGameControllerEvent, its value order
   pointer move <dx> <dy> | pointer at <nx> <ny> | pointer click | pointer button down|up | pointer scroll <dx> <dy> |
-  pointer remove
+  pointer remove | pointer at <nx> <ny> <buttons> | pointer click|button down|up left|right|middle
+                                 (the buttons held, 1 left + 2 right + 4 middle, and the named ones: a retail Mac only,
+                                 core retail/panel.rs, whose "wheel" scrolls where the pointer is)
                                  Vision Pro: its pointer. iPad: a mouse, added at the first pointer command as Apple's
                                  simulator adds one for pointer capture (IndigoHIDMessageToCreateMouseService: Generic-
                                  Desktop Mouse + Pointer, not built in; pointeruid draws iPadOS's pointer); points,

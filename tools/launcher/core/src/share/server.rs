@@ -1484,6 +1484,7 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
         let _ = w.lock().unwrap().shutdown(std::net::Shutdown::Both);
     });
     let control = g.role == Role::Control;
+    let mouse = crate::retail::of_dir(&inst.dir).is_some_and(|f| f.mouse());
     // running: the phone's launchd_sim is up and its ring holds a frame of this boot. A ring outlives its phone (a phone
     // that stopped, crashed or is rebooting leaves its last frame there), so frames alone said "running" for an off phone.
     let running = |inst: &Instance| {
@@ -1493,7 +1494,7 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     };
     let state = |inst: &Instance| json!({"t": "state", "orientation": inst.orientation(), "hinge": inst.hinge(), "inner_active": inst.inner_active(), "running": running(inst)});
     let _ = tx.send(Out::Text(
-        json!({"t": "hello", "role": g.role, "phone": inst.id, "name": inst.name, "model": inst.model, "platform": inst.platform, "corner": inst.corner, "two_screens": inst.inner.is_some(), "model3d": model3d,
+        json!({"t": "hello", "role": g.role, "phone": inst.id, "name": inst.name, "model": inst.model, "platform": inst.platform, "corner": inst.corner, "two_screens": inst.inner.is_some(), "model3d": model3d, "mouse": mouse,
                "codec": if codec == Codec::H264 { "h264" } else { "jpeg" }, "expires": g.expires, "audio": true, "build": web_build(), "poses": hid::HINGE_POSES.iter().map(|p| json!({"key": p.key, "label": p.label, "angle": p.angle, "orientation": p.orientation})).collect::<Vec<_>>()})
         .to_string(),
     ));
@@ -1501,7 +1502,7 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     let (streamer, sub) = video::join(&inst, key(if both { Screen::Inner } else { Screen::Auto }, width), tx.clone());
     let outer = both.then(|| video::join(&inst, key(Screen::Outer, width2), tx.clone()));
     let mut r = s;
-    let _ = r.set_read_timeout(Some(Duration::from_millis(if inst.inner.is_some() { 250 } else { 1000 })));
+    let _ = r.set_read_timeout(Some(Duration::from_millis(if mouse { 50 } else if inst.inner.is_some() { 250 } else { 1000 })));
     let mut input = Input::new(&inst);
     // the phone's sound once the page asks for it ({"t": "audio", "on": true, "codec": "opus" | "pcm"}), the viewer's
     // microphone once it sends one (control role)
@@ -1510,7 +1511,17 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     static MIC_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
     let mut last_state = Value::Null;
     let mut last_check = Instant::now() - Duration::from_secs(5);
+    // a Mac's cursor, for the viewer's own pointer (retail/panel.rs writes the message)
+    let cursor = (mouse && control).then(|| crate::retail::panel::cursor_file(&inst.ring));
+    let mut cursor_time = None;
     loop {
+        if let Some(f) = &cursor {
+            let t = std::fs::metadata(f).and_then(|m| m.modified()).ok();
+            if t.is_some() && t != cursor_time {
+                cursor_time = t;
+                let _ = tx.send(Out::Text(crate::fsx::read(f)));
+            }
+        }
         // a two-screen phone's hinge is drawn as it moves: its state is looked at more often
         if last_check.elapsed() >= Duration::from_millis(if inst.inner.is_some() { 250 } else { 900 }) {
             last_check = Instant::now();
@@ -1607,13 +1618,15 @@ pub(super) struct Input {
     size: (u32, u32),
     down_buttons: Vec<String>,
     down_keys: Vec<u32>,
+    /// a Mac's mouse button is held
+    mouse_held: bool,
 }
 
 const BUTTONS: [&str; 14] = ["home", "lock", "side", "volup", "voldown", "siri", "action", "wallet", "playpause", "tv", "select", "menu", "back", "mute"];
 
 impl Input {
     pub(super) fn new(inst: &Instance) -> Input {
-        let mut i = Input { inst: inst.clone(), hid: Hid::new(&inst.sock), orient: 0, size: inst.screen, down_buttons: vec![], down_keys: vec![] };
+        let mut i = Input { inst: inst.clone(), hid: Hid::new(&inst.sock), orient: 0, size: inst.screen, down_buttons: vec![], down_keys: vec![], mouse_held: false };
         i.aim();
         i
     }
@@ -1649,6 +1662,9 @@ impl Input {
         }
         for k in std::mem::take(&mut self.down_keys) {
             self.hid.key(false, k);
+        }
+        if std::mem::take(&mut self.mouse_held) {
+            self.hid.send("pointer remove");
         }
     }
 
@@ -1743,10 +1759,15 @@ impl Input {
                 self.hid.wheel(unit, dx.clamp(-4000.0, 4000.0), dy.clamp(-4000.0, 4000.0), f("x"), f("y"));
             }
             // the system pointer (Vision Pro: the mouse is the pointer there, touches reach nothing; an iPad's mouse):
-            // a place on the screen as shown (0..1), the button, a scroll
+            // a place on the screen as shown (0..1), the button, a scroll. A Mac's (hello's "mouse"): each place with the
+            // buttons held there (b, as MouseEvent.buttons)
             "pointer" => {
                 let line = match v["a"].as_str().unwrap_or("") {
-                    "at" => format!("pointer at {:.5} {:.5}", f("x").clamp(0.0, 1.0), f("y").clamp(0.0, 1.0)),
+                    "at" => {
+                        let held = v["b"].as_u64().map(|b| b & 7);
+                        self.mouse_held = held.is_some_and(|b| b != 0);
+                        format!("pointer at {:.5} {:.5}{}", f("x").clamp(0.0, 1.0), f("y").clamp(0.0, 1.0), held.map(|b| format!(" {b}")).unwrap_or_default())
+                    }
                     "down" => "pointer button down".into(),
                     "up" => "pointer button up".into(),
                     "click" => "pointer click".into(),

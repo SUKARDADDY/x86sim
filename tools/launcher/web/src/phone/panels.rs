@@ -117,7 +117,7 @@ pub fn SidePanels() -> Element {
         Group { title: "This browser",
             if owner { ShareFold {} }
             Fold { id: "av", title: "Sound and stream", SoundStream {} }
-            if control { Fold { id: "keys", title: "Keyboard and mouse", Keys { platform: platform.clone() } } }
+            if control { Fold { id: "keys", title: "Keyboard and mouse", Keys { platform: platform.clone(), mouse: hl["mouse"] == true } } }
         }
     }
 }
@@ -1232,7 +1232,7 @@ fn SoundStream() -> Element {
 }
 
 #[component]
-fn Keys(platform: String) -> Element {
+fn Keys(platform: String, mouse: bool) -> Element {
     let mut l: Vec<(&str, &str, &str)> = if platform == "xros" {
         vec![("Mouse", "the system pointer: hover, click, drag", ""), ("Wheel", "scroll where it points", ""), ("Keys", "the keyboard", "Click the screen first"), ("Tab", "leaves the screen", "Send Tab (a tool beside the screen): Tab to the device until the screen loses the focus; F6 leaves it"), ("Ctrl+V", "paste", "")]
     } else {
@@ -1240,6 +1240,9 @@ fn Keys(platform: String) -> Element {
     };
     if platform == "tvos" {
         l.splice(0..3, [("Arrows, Enter, Esc", "remote: move, select, back", ""), ("Click", "select", "")]);
+    }
+    if mouse {
+        l.splice(0..3, [("Mouse", "the Mac's: hover, click, drag", "Left, right and middle button"), ("Ctrl", "Command", "The right Ctrl is Control. On an Apple keyboard each key is its own")]);
     }
     rsx! {
         dl { class: "grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs",

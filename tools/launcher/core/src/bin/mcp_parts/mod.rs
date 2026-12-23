@@ -140,8 +140,8 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["enroll", "unenroll", "match", "nomatch"]}, "kind": {"type": "string", "enum": ["face", "touch", "optic"]}, "wait": {"type": "number"}}, "required": ["action"]}},
         {"name": "sim_gamepad", "description": "The simulated game controller (\"Gamepad\", an extended gamepad; iPhone, iPad, Apple TV, Vision Pro; GCController.controllers() lists it): press a button (or hold it down / let it up), or set a thumbstick (stick left|right, x, y in -1..1, y up).",
          "inputSchema": {"type": "object", "properties": {"phone": phone, "button": {"type": "string", "enum": ["up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2"]}, "action": {"type": "string", "enum": ["press", "down", "up"]}, "stick": {"type": "string", "enum": ["left", "right"]}, "x": {"type": "number"}, "y": {"type": "number"}}}},
-        {"name": "sim_pointer", "description": "An iPad's mouse, as Apple's simulator's pointer capture (the iPad gets a mouse at the first call and draws its pointer; remove takes it away), or a Vision Pro's pointer: move by dx, dy points (the iPad speeds large moves up), at: put it at x, y (0..1 of the screen as shown, exact), click, button down / up, scroll by dx, dy (positive dy: down the page).",
-         "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["move", "at", "click", "down", "up", "scroll", "remove"]}, "dx": {"type": "number"}, "dy": {"type": "number"}, "x": {"type": "number"}, "y": {"type": "number"}}, "required": ["action"]}},
+        {"name": "sim_pointer", "description": "An iPad's mouse, as Apple's simulator's pointer capture (the iPad gets a mouse at the first call and draws its pointer; remove takes it away), a Vision Pro's pointer, or a Mac's mouse: move by dx, dy points (the iPad speeds large moves up), at: put it at x, y (0..1 of the screen as shown, exact), click, button down / up (button: a Mac's left, right or middle), scroll by dx, dy (positive dy: down the page).",
+         "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["move", "at", "click", "down", "up", "scroll", "remove"]}, "button": {"type": "string", "enum": ["left", "right", "middle"]}, "dx": {"type": "number"}, "dy": {"type": "number"}, "x": {"type": "number"}, "y": {"type": "number"}}, "required": ["action"]}},
         {"name": "sim_system", "description": "Apple simulator controls without a button of their own: lock / unlock (iPhone, iPad; Device > Lock, and past the Lock Screen: a side button press to lock; to unlock, Home presses, then a swipe up from the bottom edge, until SpringBoard says unlocked; answers once it does, an error if it does not; phones_list, app_state and snapshot say locked), app_switcher (iPhone / iPad: the home button pressed twice), standby_show / standby_hide (iPhone StandBy; SpringBoard shows it when the device is locked and in landscape: sim_orientation, sim_button lock then home), double_tap / wrist_flick (Apple Watch hand gestures: the Smart Stack opens / closes on the watch face), trackpad_on / trackpad_off (an iPad's trackpad device, as Apple's Simulate Trackpad; its gestures are not simulated).",
          "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["lock", "unlock", "app_switcher", "standby_show", "standby_hide", "double_tap", "wrist_flick", "trackpad_on", "trackpad_off"]}}, "required": ["action"]}},
         {"name": "sim_memory_warning", "description": "Simulate Memory Warning: every process gets the memory-pressure event (apps: didReceiveMemoryWarning).", "inputSchema": {"type": "object", "properties": {"phone": phone}}},
@@ -715,13 +715,14 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
         }
         "sim_pointer" => {
             let (dx, dy) = (a["dx"].as_f64().unwrap_or(0.0), a["dy"].as_f64().unwrap_or(0.0));
+            let button = a["button"].as_str().map(|b| format!(" {b}")).unwrap_or_default();
             let line = match a["action"].as_str().unwrap_or("") {
                 "move" => format!("pointer move {dx:.2} {dy:.2}"),
                 "at" => format!("pointer at {:.5} {:.5}", a["x"].as_f64().unwrap_or(0.5), a["y"].as_f64().unwrap_or(0.5)),
                 "scroll" => format!("pointer scroll {dx:.2} {dy:.2}"),
-                "click" => "pointer click".into(),
-                "down" => "pointer button down".into(),
-                "up" => "pointer button up".into(),
+                "click" => format!("pointer click{button}"),
+                "down" => format!("pointer button down{button}"),
+                "up" => format!("pointer button up{button}"),
                 "remove" => "pointer remove".into(),
                 o => anyhow::bail!("action {o:?}: move, at, click, down, up, scroll or remove"),
             };
