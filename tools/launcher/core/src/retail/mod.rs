@@ -33,6 +33,32 @@ pub const COMM: &str = "x86sim-retail";
 /// A device's marker file: it is a retail device, of this firmware
 pub const MARKER: &str = "retail.json";
 
+/// The guest's Metal driver a firmware takes, of build/retail.sh's gpu/ (reims-graphics.bundle built for each platform)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Driver {
+    /// iOS and iPadOS
+    Phone,
+    Watch,
+    Mac,
+    /// the watch's, made tvOS's by `fwprep tv-graphics` (Apple TV, HomeView)
+    Tv,
+    /// the watch's, made visionOS's the same way
+    Vision,
+}
+
+impl Driver {
+    /// Its folder under [`gpu_dir`]
+    pub fn folder(self) -> &'static str {
+        match self {
+            Driver::Phone => "reims-graphics.bundle",
+            Driver::Watch => "watch/reims-graphics.bundle",
+            Driver::Mac => "mac/reims-graphics.bundle",
+            Driver::Tv => "tv/reims-graphics.bundle",
+            Driver::Vision => "vision/reims-graphics.bundle",
+        }
+    }
+}
+
 /// A firmware x86Sim knows how to fetch and boot
 #[derive(Debug, Clone, Copy)]
 pub struct Firmware {
@@ -40,28 +66,116 @@ pub struct Firmware {
     pub model_id: &'static str,
     /// "iPhone 14"
     pub model: &'static str,
+    /// "iOS"
+    pub system: &'static str,
     pub version: &'static str,
     pub build: &'static str,
-    /// Apple's restore IPSW
+    /// Apple's restore IPSW, or the full update of a device Apple publishes none for (Apple TV; no `members`)
     pub url: &'static str,
     /// the members a boot needs: path in the IPSW, compressed size (checked against the IPSW's directory)
     pub members: &'static [(&'static str, u64)],
     /// the panel: pixels, scale
     pub screen: (u32, u32),
     pub scale: f32,
+    pub driver: Driver,
+    /// the program whose translations of the shared cache are saved for the next boots (ikernel --jit-cache)
+    pub trainer: &'static str,
 }
 
-/// The firmwares x86Sim knows (iDroid's fwprep knows how to prepare these: tools/fwprep `firmwares`)
-pub const FIRMWARES: &[Firmware] = &[Firmware {
-    model_id: "iPhone14,7",
-    model: "iPhone 14",
-    version: "27.2.1",
-    build: "24B156",
-    url: "https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw",
-    members: &[("Firmware/all_flash/DeviceTree.d27ap.im4p", 51588), ("141-09773-235.dmg.aea", 2415919104), ("141-10327-223.dmg.aea", 8388608000)],
-    screen: (1170, 2532),
-    scale: 3.0,
-}];
+/// The firmwares x86Sim knows (iDroid's fwprep knows how to prepare these: tools/fwprep `firmwares2731`)
+pub const FIRMWARES: &[Firmware] = &[
+    Firmware {
+        model_id: "iPhone14,7",
+        model: "iPhone 14",
+        system: "iOS",
+        version: "27.3.1",
+        build: "24C101",
+        url: "https://updates.cdn-apple.com/2026FallFCS/991bb617-e029-4f55-b750-b7481b36af1e/iPhone14,7_27.3.1_24C101_Restore.ipsw",
+        members: &[("Firmware/all_flash/DeviceTree.d27ap.im4p", 51588), ("141-82350-115.dmg", 9162870), ("141-81792-113.dmg.aea", 2483027968), ("141-80802-107.dmg.aea", 8455716864)],
+        screen: (1170, 2532),
+        scale: 3.0,
+        driver: Driver::Phone,
+        trainer: "SpringBoard",
+    },
+    Firmware {
+        model_id: "iPad14,1",
+        model: "iPad mini (6th generation)",
+        system: "iPadOS",
+        version: "27.3.1",
+        build: "24C101",
+        url: "https://updates.cdn-apple.com/2026FallFCS/6c843025-0002-494a-8094-688dfca927a4/iPad_Fall_2021_27.3.1_24C101_Restore.ipsw",
+        members: &[("Firmware/all_flash/DeviceTree.j310ap.im4p", 40095), ("141-82350-115.dmg", 9162870), ("141-80839-113.dmg.aea", 2483027968), ("141-81552-105.dmg.aea", 8120172544)],
+        screen: (1488, 2266),
+        scale: 2.0,
+        driver: Driver::Phone,
+        trainer: "SpringBoard",
+    },
+    Firmware {
+        model_id: "Watch7,1",
+        model: "Apple Watch Series 9",
+        system: "watchOS",
+        version: "27.3.1",
+        build: "24S320",
+        url: "https://updates.cdn-apple.com/2026WinterFCS/fullrestores/142-82548/D1FC3C5C-02F6-4949-9365-72D7AB626A61/Watch7,1_27.3.1_24S320_Restore.ipsw",
+        members: &[("Firmware/all_flash/DeviceTree.n207sap.im4p", 39629), ("141-82969-077.dmg.aea", 5033164800)],
+        screen: (352, 430),
+        scale: 2.0,
+        driver: Driver::Watch,
+        trainer: "Carousel",
+    },
+    Firmware {
+        model_id: "AppleTV14,1",
+        model: "Apple TV 4K (3rd generation)",
+        system: "tvOS",
+        version: "27.3.1",
+        build: "24K330",
+        url: "https://updates.cdn-apple.com/2026FallFCS/34d43620-5439-480a-b8b6-1b97cd4690f5/com_apple_MobileAsset_SoftwareUpdate/84644fe77a035fdeb2e3631d223cffde200c96a229137a13fcbcfa386e2284ae.aea",
+        members: &[],
+        screen: (3840, 2160),
+        scale: 2.0,
+        driver: Driver::Tv,
+        trainer: "PineBoard",
+    },
+    Firmware {
+        model_id: "HomeAccessory17,1",
+        model: "Apple HomeView",
+        system: "HomeView Software",
+        version: "27.3.1",
+        build: "24V690",
+        url: "https://updates.cdn-apple.com/2026FallFCS/139a9ff9-719c-46d2-a193-1d8fcbca0154/HomeAccessory17,1,HomeAccessory17,2_27.3.1_24V690_Restore.ipsw",
+        members: &[("Firmware/all_flash/DeviceTree.j490ap.im4p", 48783), ("141-74088-085.dmg.aea", 7449083904)],
+        screen: (1088, 1088),
+        scale: 2.0,
+        driver: Driver::Tv,
+        trainer: "BreadBoard",
+    },
+    Firmware {
+        model_id: "MacBookAir10,1",
+        model: "MacBook Air (M1)",
+        system: "macOS",
+        version: "27.3.1",
+        build: "26C91",
+        url: "https://updates.cdn-apple.com/2026FallFCS/b4fd2908-58c9-4027-b19b-0a631089ba22/UniversalMac_27.3.1_26C91_Restore.ipsw",
+        members: &[("Firmware/all_flash/DeviceTree.j313ap.im4p", 43148), ("141-78526-093.dmg", 33372814), ("141-78703-092.dmg.aea", 2415919104), ("141-78788-090.dmg.aea", 11274289152)],
+        screen: (2560, 1600),
+        scale: 2.0,
+        driver: Driver::Mac,
+        trainer: "WindowServer",
+    },
+    Firmware {
+        model_id: "RealityDevice14,1",
+        model: "Apple Vision Pro (M2)",
+        system: "visionOS",
+        version: "27.3.1",
+        build: "24N340",
+        url: "https://updates.cdn-apple.com/2026FallFCS/fe30979f-2cfd-4e84-be08-16a13cbae7a3/Apple_Vision_Pro_27.3.1_24N340_Restore.ipsw",
+        members: &[("Firmware/all_flash/DeviceTree.n301ap.im4p", 47100), ("141-78498-080.dmg.aea", 12348030976)],
+        screen: (2732, 2048),
+        scale: 2.0,
+        driver: Driver::Vision,
+        trainer: "SpringBoard",
+    },
+];
 
 impl Firmware {
     /// Its folder name under runtimes/retail ("iPhone14-7_27.2.1_24B156"): no comma (overlayfs's options are
@@ -89,9 +203,9 @@ impl Firmware {
         self.dir().join(".ready").is_file() && self.root().join(".system-volume").is_file()
     }
 
-    /// "iOS 27.2.1"
+    /// "iOS 27.3.1"
     pub fn os(&self) -> String {
-        format!("iOS {}", self.version)
+        format!("{} {}", self.system, self.version)
     }
 }
 
@@ -155,7 +269,7 @@ pub fn gpu_dir() -> PathBuf {
 /// GPU build is there and the setting finds a GPU (not `cpu`: on lavapipe ikernel's own software rendering is faster)
 pub fn gpu_for(inst: &crate::instance::Instance) -> Option<crate::gpu::Gpu> {
     let env = std::env::var("X86SIM_RETAIL_GPU").unwrap_or_default();
-    if env == "0" || !gpu_dir().join("bin/gpu-host").is_file() || !gpu_dir().join("reims-graphics.bundle").is_dir() {
+    if env == "0" || !gpu_dir().join("bin/gpu-host").is_file() || !of_dir(&inst.dir).is_some_and(|f| gpu_dir().join(f.driver.folder()).is_dir()) {
         return None;
     }
     let want = crate::instance::load_settings(&inst.dir).gpu;
@@ -385,6 +499,7 @@ pub fn fetch(fw: &Firmware, out: &mut dyn std::io::Write) -> Result<()> {
     let dl = fw.download_dir();
     std::fs::create_dir_all(&dl)?;
     writeln!(out, "downloading {} ({}, {}) from Apple: {} GB", fw.model, fw.os(), fw.build, fw.members.iter().map(|m| m.1).sum::<u64>() / 1_000_000_000)?;
+    anyhow::ensure!(!fw.members.is_empty(), "{}: Apple publishes only its full update, which x86Sim does not fetch yet", fw.model);
     ipsw::fetch(fw.url, fw.members, &dl, out)?;
     writeln!(out, "preparing {} (fwprep install)", fw.root().display())?;
     // fwprep install removes the root it makes first: a half-prepared one from an earlier try goes

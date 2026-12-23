@@ -190,21 +190,18 @@ const GPU_HOST_JEMALLOC: &str = "background_thread:true,dirty_decay_ms:1000,muzz
 
 /// gpu-host on `g` (MESA_VK_DEVICE_SELECT: the library's pick, reims-vgpu device_choice.rs), serving `sock`; the
 /// guest's Metal driver put in the device's root where it is not the build's. Waits for its socket.
-fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path) -> Result<std::process::Child> {
+fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path, fw: &super::Firmware) -> Result<std::process::Child> {
     use std::os::unix::process::CommandExt;
     let dir = super::gpu_dir();
     let ext = root.join("System/Library/Extensions/reims-graphics.bundle");
-    let want = dir.join("reims-graphics.bundle");
-    let same = |a: &Path, b: &Path| std::fs::read(a.join("reims-graphics")).ok().zip(std::fs::read(b.join("reims-graphics")).ok()).is_some_and(|(x, y)| x == y);
+    let want = dir.join(fw.driver.folder());
+    // (macOS's has its program in Contents/MacOS)
+    let prog = if fw.driver == super::Driver::Mac { "Contents/MacOS/reims-graphics" } else { "reims-graphics" };
+    let same = |a: &Path, b: &Path| std::fs::read(a.join(prog)).ok().zip(std::fs::read(b.join(prog)).ok()).is_some_and(|(x, y)| x == y);
     if !same(&ext, &want) {
         let _ = std::fs::remove_dir_all(&ext);
         std::fs::create_dir_all(&ext)?;
-        for e in std::fs::read_dir(&want)? {
-            let e = e?;
-            if e.file_type()?.is_file() {
-                std::fs::copy(e.path(), ext.join(e.file_name()))?;
-            }
-        }
+        copy_tree(&want, &ext, &mut false)?;
     }
     let home = state.join("gpu");
     std::fs::create_dir_all(home.join("tmp"))?;
@@ -249,6 +246,23 @@ fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path) -
     Ok(c)
 }
 
+/// `from`'s files into `to`, those that differ; `changed`: there was one
+fn copy_tree(from: &Path, to: &Path, changed: &mut bool) -> Result<()> {
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let (s, d) = (e.path(), to.join(e.file_name()));
+        if e.file_type()?.is_dir() {
+            std::fs::create_dir_all(&d)?;
+            copy_tree(&s, &d, changed)?;
+        } else if std::fs::read(&s).ok() != std::fs::read(&d).ok() {
+            let _ = std::fs::remove_file(&d);
+            std::fs::copy(&s, &d)?;
+            *changed = true;
+        }
+    }
+    Ok(())
+}
+
 /// build/retail.sh's guest/ (usr/libexec/idroid-dns, idroid-installd, the HAL driver) into the device's root where
 /// it differs, then launchd's job cache gets their jobs (fwprep job: iDroid's own daemons)
 fn install_guest(root: &Path) -> Result<()> {
@@ -257,22 +271,7 @@ fn install_guest(root: &Path) -> Result<()> {
         return Ok(());
     }
     let mut changed = false;
-    fn walk(from: &Path, to: &Path, changed: &mut bool) -> Result<()> {
-        for e in std::fs::read_dir(from)? {
-            let e = e?;
-            let (s, d) = (e.path(), to.join(e.file_name()));
-            if e.file_type()?.is_dir() {
-                std::fs::create_dir_all(&d)?;
-                walk(&s, &d, changed)?;
-            } else if std::fs::read(&s).ok() != std::fs::read(&d).ok() {
-                let _ = std::fs::remove_file(&d);
-                std::fs::copy(&s, &d)?;
-                *changed = true;
-            }
-        }
-        Ok(())
-    }
-    walk(&src, root, &mut changed)?;
+    copy_tree(&src, root, &mut changed)?;
     if changed || !root.join("System/Library/xpc/.launchd.own").exists() {
         let st = std::process::Command::new(super::bin("fwprep")).args(["job", "-root"]).arg(root).stdout(std::process::Stdio::null()).status()?;
         anyhow::ensure!(st.success(), "fwprep job: {st}");
@@ -357,8 +356,11 @@ pub fn run(dir: &Path) -> Result<i32> {
         std::fs::write(&reset, "new\n")?;
     }
     // the guest's daemons and drivers (build/retail.sh's guest/), registered with launchd (fwprep job)
-    if let Err(e) = install_guest(&p.root) {
-        eprintln!("retail: the guest's daemons: {e:#}");
+    // (they are iOS programs: iPhone and iPad)
+    if fw.driver == super::Driver::Phone {
+        if let Err(e) = install_guest(&p.root) {
+            eprintln!("retail: the guest's daemons: {e:#}");
+        }
     }
     let alive = Arc::new(AtomicBool::new(true));
     // the host's network for the guest: network-v4 / network-dns beside the root, as iDroid's app publishes them
@@ -405,7 +407,7 @@ pub fn run(dir: &Path) -> Result<i32> {
     let mut host = None;
     let gpu_sock = crate::rundir::run_dir().join(format!("x86sim-{}-gpu.sock", inst.id));
     if let Some(g) = &gpu {
-        match start_gpu_host(&inst.state_dir, &gpu_sock, g, &p.root) {
+        match start_gpu_host(&inst.state_dir, &gpu_sock, g, &p.root, fw) {
             Ok(c) => {
                 eprintln!("retail: GPU {} ({}, {})", g.name, g.pci, g.driver);
                 host = Some(c);
@@ -436,6 +438,9 @@ pub fn run(dir: &Path) -> Result<i32> {
     if std::env::var("X86SIM_RETAIL_JITCACHE").as_deref() != Ok("0") {
         let jc = super::jit_cache_dir(fw, host.is_some());
         let _ = std::fs::create_dir_all(&jc);
+        if std::env::var_os("IDROID_JIT_CACHE_TRAINER").is_none() {
+            std::env::set_var("IDROID_JIT_CACHE_TRAINER", fw.trainer);
+        }
         args.extend(["--jit-cache".into(), jc.display().to_string()]);
     }
     // ikernel options by hand (experiments): X86SIM_RETAIL_ARGS, split at spaces
