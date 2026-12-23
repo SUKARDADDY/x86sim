@@ -1637,6 +1637,10 @@ pub fn stop_gpu_helper(state_dir: &Path, prefix: &Path) {
 
 /// Stops a phone's container only (the dirs the running boot really uses, from its status).
 fn stop_container(inst: &Instance, st: Option<&Status>) -> Result<()> {
+    // a retail device has none: its own stop (the simulator's took its frame ring and left it running)
+    if inst.retail.is_some() {
+        return crate::retail::stop(inst);
+    }
     let state_dir = st.map(|s| s.state_dir.clone()).unwrap_or_else(|| inst.state_dir.clone());
     let prefix = st.map(|s| s.prefix.clone()).unwrap_or_else(|| inst.prefix.clone());
     // a paused phone's darlingserver must answer darling shutdown
