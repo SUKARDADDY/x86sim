@@ -824,7 +824,9 @@ mod tests {
         assert!(std::os::unix::net::UnixStream::connect(&sock).is_err());
         assert!(crate::dev::macos::server_answers(&sock));
         drop(server);
-        assert!(sock.exists() && !crate::dev::macos::server_answers(&sock));
+        // a child another test is starting keeps a copy of the socket until its exec
+        let gone = (0..500).any(|_| !crate::dev::macos::server_answers(&sock) || { std::thread::sleep(std::time::Duration::from_millis(10)); false });
+        assert!(sock.exists() && gone);
         let _ = std::fs::remove_dir_all(&d);
     }
 
