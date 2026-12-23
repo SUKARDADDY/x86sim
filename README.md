@@ -296,6 +296,10 @@ x86Sim builds on these projects, and thanks their authors:
   [x86sim fork](https://github.com/x86sim/dynarmic)
 - [metal2vulkan](https://github.com/steelbrain/metal2vulkan): Metal on Vulkan, every device's graphics; used through
   the [x86sim fork](https://github.com/x86sim/metal2vulkan)
+- [iDroid](https://github.com/tiann/iDroid): the stand-in for Apple's kernel that retail devices run on, with the tools
+  that prepare their firmware; used in a changed version of x86Sim's own, which the iDroid project does not make,
+  test or support
+- [reims-vgpu](https://github.com/steelbrain/reims-vgpu): the Metal device of retail devices, on metal2vulkan
 - [omarchy-apple-dev](https://github.com/joshuaswarren/omarchy-apple-dev): the app toolchain `x86sim dev` derives from
 - [AssetKit](https://github.com/joshuaswarren/AssetKit): the asset catalog compiler behind `x86sim dev`'s actool; used
   through the [x86sim fork](https://github.com/x86sim/AssetKit)
