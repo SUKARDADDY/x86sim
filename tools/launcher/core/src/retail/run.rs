@@ -434,7 +434,7 @@ pub fn run(dir: &Path) -> Result<i32> {
     let mut args: Vec<String> = vec![ikernel.display().to_string(), "--root".into(), p.root.display().to_string(), "--panel-port".into(), "0".into()];
     args.extend(["--panel-ring".into(), inst.ring.display().to_string()]);
     args.extend(["--panel-socket".into(), p.panel.display().to_string(), "--audio-socket".into(), p.audio.display().to_string()]);
-    args.extend(["--battery-socket".into(), battery.display().to_string(), "--refresh".into(), refresh, "--log".into(), "missing".into()]);
+    args.extend(["--battery-socket".into(), battery.display().to_string(), "--refresh".into(), refresh]);
     let mut env: Vec<&str> = Vec::new();
     if host.is_some() {
         // no GPU for cameracaptured (its video pipelines)
@@ -487,7 +487,8 @@ pub fn run(dir: &Path) -> Result<i32> {
             eprintln!("retail: the saved translations on 4 KB pages: {e:#}");
         }
     }
-    // ikernel options by hand (experiments): X86SIM_RETAIL_ARGS, split at spaces
+    // ikernel options by hand (experiments): X86SIM_RETAIL_ARGS, split at spaces; "--log missing" logs what ikernel does
+    // not know, at every call (a Mac in use: 200 MB an hour)
     args.extend(std::env::var("X86SIM_RETAIL_ARGS").unwrap_or_default().split_whitespace().map(String::from));
     args.push("/sbin/launchd".into());
     let argv: Vec<CString> = args.iter().map(cstr).collect();
