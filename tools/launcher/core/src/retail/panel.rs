@@ -24,6 +24,7 @@ const TOUCH: u32 = magic(b"IDTC");
 const BUTTON: u32 = magic(b"IDKY");
 const KEYBOARD: u32 = magic(b"IDKB");
 const KEY: u32 = magic(b"IDKK");
+const WHEEL: u32 = magic(b"IDCR");
 
 // ---- the frame ring (writer side of ring.rs) ----
 
@@ -265,7 +266,7 @@ pub fn serve_frames(sock: PathBuf, ring: PathBuf, link: Link, alive: Arc<AtomicB
 /// down; home is Consumer Menu, which SpringBoard takes as the home button (Apple's simulator sends the same)
 pub fn button_usage(name: &str) -> Option<(u32, u32)> {
     Some(match name {
-        "home" => (0x0c, 0x40),
+        "home" | "crown" => (0x0c, 0x40),
         "lock" | "side" | "power" => (0x0c, 0x30),
         "volup" => (0x0c, 0xe9),
         "voldown" => (0x0c, 0xea),
@@ -334,7 +335,9 @@ pub fn command(link: &Link, line: &str) -> Result<(), String> {
             }
         }
         "hwkb" => link.keyboard(w.next() != Some("disconnect")),
-        // the rest of simhid's (wheel, orientation, shake, biometric, gamepad, hinge, crown): not on this link yet
+        // the Digital Crown: positive towards the bottom, on the link up
+        "crown" => link.words(&[WHEEL, (-f(w.next()).ok_or("crown: DELTA")?).to_bits(), 0, 0, 0]),
+        // the rest of simhid's (wheel, orientation, shake, biometric, gamepad, hinge): not on this link yet
         "" => {}
         c => return Err(format!("{c}: not supported on a retail device")),
     }
@@ -413,7 +416,7 @@ mod tests {
         *link.w.lock().unwrap() = Some(a);
         command(&link, "touch down 0.25 0.5 bottom").unwrap();
         command(&link, "button side down").unwrap();
-        assert!(command(&link, "button crown down").is_err());
+        assert!(command(&link, "button action down").is_err());
         assert!(command(&link, "shake").is_err());
         let mut buf = [0u8; 40];
         b.read_exact(&mut buf).unwrap();

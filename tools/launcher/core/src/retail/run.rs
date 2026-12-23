@@ -138,13 +138,15 @@ fn location_fix() -> Vec<u8> {
     r
 }
 
-/// A full battery on ikernel's battery link ('IDBT', kernel/hostlink.h): 100 %, full, on AC power. Sent once each
-/// time the link is there (it is served from launchd's start; MobileGestalt reads whether there is a battery once).
-fn serve_battery(sock: std::path::PathBuf, alive: Arc<AtomicBool>) {
+/// A full battery on ikernel's battery link ('IDBT', kernel/hostlink.h): 100 %, full, on AC power, or `worn`, on
+/// itself (a Watch on its charger shows Nightstand). Sent once each time the link is there (it is served from launchd's
+/// start; MobileGestalt reads whether there is a battery once).
+fn serve_battery(sock: std::path::PathBuf, worn: bool, alive: Arc<AtomicBool>) {
     let mut rec = Vec::with_capacity(40);
     rec.extend_from_slice(b"IDBT");
-    // percent, status (BatteryManager FULL), plugged (AC), present, 0.1 °C, mV, mA, mAh left, cycles
-    for v in [100i32, 5, 1, 1, 250, 4300, 0, -1, -1] {
+    let (status, plugged) = if worn { (3, 0) } else { (5, 1) };
+    // percent, status (BatteryManager: 3 discharging, 5 full), plugged (AC), present, 0.1 °C, mV, mA, mAh left, cycles
+    for v in [100i32, status, plugged, 1, 250, 4300, 0, -1, -1] {
         rec.extend_from_slice(&v.to_le_bytes());
     }
     while alive.load(Ordering::SeqCst) {
@@ -400,7 +402,7 @@ pub fn run(dir: &Path) -> Result<i32> {
     let _ = std::fs::remove_file(&battery);
     {
         let (sock, alive) = (battery.clone(), alive.clone());
-        std::thread::spawn(move || serve_battery(sock, alive));
+        std::thread::spawn(move || serve_battery(sock, fw.driver == super::Driver::Watch, alive));
     }
     // the GPU: gpu-host on the device's GPU, the guest's Metal driver in its root (docs/RETAIL.md "GPU")
     let gpu = super::gpu_for(&inst);
