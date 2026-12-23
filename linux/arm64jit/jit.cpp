@@ -1034,7 +1034,7 @@ void GuestThread::ensure_stack(u64 requested) {
 // destroying it could assert) and the thread gets a fresh one for whatever guest code still runs on it (TSD
 // destructors at thread exit).
 void GuestThread::reset_after_unwind() {
-    depth = 0; done = nullptr; in_thunk = -1; native = false;
+    depth = 0; done = nullptr; in_thunk = -1; native = false; sig_frame = nullptr;
     (void)jit.release();
     jit = make_jit(cfg);
     st = jit->GetStatePointers();

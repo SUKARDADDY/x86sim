@@ -324,7 +324,8 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
         u64 at = kCodeStart + code.size() * 4;
         if (is_guest_code_export(name)) {
             const void *nat = dsym(name.c_str() + 1);  // slow path of guest-code fast paths
-            uint32_t buf[64]; size_t n = emit_guest_code(name, buf, nat ? add_thunk(name, h_generic, nat) : 0);
+            const Handler slow = name.find("longjmp") != name.npos ? h_longjmp : name.find("setjmp") != name.npos ? h_setjmp : h_generic;
+            uint32_t buf[64]; size_t n = emit_guest_code(name, buf, nat ? add_thunk(name, slow, nat) : 0);
             code.insert(code.end(), buf, buf + n);
             entries.push_back({name, 0, at}); nfunc++; continue;
         }

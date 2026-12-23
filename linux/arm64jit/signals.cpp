@@ -149,23 +149,48 @@ void h_sigaltstack(GuestThread &t, u32) {
 // and is what it reads back. (XNU's trap signals are not held off by the mask either: a fault still ends the process.)
 constexpr uint32_t kFaultBits = (1u << (kDSIGBUS - 1)) | (1u << (kDSIGSEGV - 1));
 constexpr int kSIG_UNBLOCK = 2;
-void h_sigmask(GuestThread &t, u32 i) {
-    const int how = (int)t.x(0);
-    const auto *set = (const uint32_t *)t.x(1);
-    auto *oset = (uint32_t *)t.x(2);
+// The signals whose handler runs (in_handler) are blocked too, until the guest unblocks them.
+static int guest_sigmask(GuestThread &t, int how, const uint32_t *set, uint32_t *oset, const void *native) {
     uint32_t in = set ? *set : 0;
+    const uint32_t running = t.in_handler >> 1;
     const uint32_t had = t.blocked_faults;
     uint32_t now = had;
     if (set) {
         if (how == kSIG_BLOCK) now |= in & kFaultBits;
         else if (how == kSIG_UNBLOCK) now &= ~in;
         else if (how == kSIG_SETMASK) now = in & kFaultBits;
-        in &= ~kFaultBits;
     }
-    const int r = ((int (*)(int, const uint32_t *, uint32_t *))g_thunks[i].native)(how, set ? &in : nullptr, oset);
-    if (r == 0 && oset) *oset = (*oset & ~kFaultBits) | had;
-    if (r == 0 && set) t.blocked_faults = now & kFaultBits;
-    t.set_x(0, (u32)r);
+    const uint32_t open = !set ? 0 : how == kSIG_UNBLOCK ? in : how == kSIG_SETMASK ? ~in : 0;
+    in &= ~kFaultBits;
+    const int r = ((int (*)(int, const uint32_t *, uint32_t *))native)(how, set ? &in : nullptr, oset);
+    if (r == 0 && oset) *oset = (*oset & ~kFaultBits) | had | running;
+    if (r == 0 && set) t.blocked_faults = now & kFaultBits, t.in_handler &= ~(open << 1);
+    return r;
+}
+void h_sigmask(GuestThread &t, u32 i) {
+    t.set_x(0, (u32)guest_sigmask(t, (int)t.x(0), (const uint32_t *)t.x(1), (uint32_t *)t.x(2), g_thunks[i].native));
+}
+
+// The setjmp family's part that is not guest code (emit_guest_code: the jmp_buf's layout).
+static const void *native_sigmask() { static const void *f = dsym("pthread_sigmask"); return f; }
+void h_setjmp(GuestThread &t, u32) {
+    auto *b = (uint32_t *)(t.x(0) + 104);
+    b[1] = t.x(1) && guest_sigmask(t, kSIG_BLOCK, nullptr, b, native_sigmask()) == 0;
+    t.set_x(0, 0);
+}
+// A handler runs as a nested call() of deliver_one. A jump out of it (a target outside the handler's stack) ends that
+// call; deliver_one then starts longjmp again (x2: its address) in the interrupted context, where the next handler out,
+// if any, is looked at the same way. Not with native code in between (its frames can't be skipped): the jump is made
+// inside the nested call.
+void h_longjmp(GuestThread &t, u32) {
+    const u64 buf = t.x(0), sp = *(const u64 *)(buf + 96);
+    const auto *b = (const uint32_t *)(buf + 104);
+    if (b[1]) guest_sigmask(t, kSIG_SETMASK, b, nullptr, native_sigmask());
+    const auto *f = t.sig_frame;
+    if (!f || t.depth != f->depth || (sp >= f->lo && sp <= f->sp)) return;
+    t.jump = {t.x(2), buf, t.x(1), b[1] != 0};
+    *t.done = true;
+    t.jit->HaltExecution();
 }
 // Also for threads: mldr starts a Darling thread with its creator's Linux mask, and a creator with every signal blocked
 // (Darling's helper threads, a thread inside a handler) passed SIGSEGV blocked on to GCD workers; and libpthread's thread
@@ -229,7 +254,16 @@ static bool deliver_one(GuestThread &t, int sig) {
     // the handler runs as a nested call below the frame
     j.SetSP(sp);
     u64 args[3] = {(u64)sig, (u64)si, (u64)uc};
+    GuestThread::SigFrame frame{sp, to_alt || was_on ? t.alt_sp : 0, t.depth + 1, t.sig_frame};
+    t.sig_frame = &frame;
     t.call(h, args, (flags & kSA_SIGINFO) ? 3 : 1);
+    t.sig_frame = frame.outer;
+    if (t.jump.pc) {  // h_longjmp: the mask is what it left
+        regs[0] = t.jump.buf; regs[1] = t.jump.val;
+        j.SetRegisters(regs); j.SetSP(cur); j.SetPC(t.jump.pc);
+        t.jump.pc = 0;
+        return true;
+    }
     t.in_handler = old_in;
     if (dsigmask) dsigmask(kSIG_SETMASK, &uc->uc_sigmask, nullptr);
     const bool changed = memcmp(&before, mc, offsetof(ArmMcontext, v)) != 0;
@@ -267,7 +301,7 @@ bool guest_sync_signal(GuestThread &t, int sig, int code, u64 addr, u64 pc, u64 
 
 extern "C" void a64_call_on_stack(void (*fn)(void *), void *arg, void *stack_top);  // callconv.S
 namespace {
-struct FaultCall { GuestThread *t; int sig; bool changed, switched; unsigned long mask; };
+struct FaultCall { GuestThread *t; int sig; bool changed, switched; unsigned long mask; bool jumped; unsigned long jump_mask; };
 // rt_sigprocmask without glibc's filtering (its sigprocmask leaves its own internal signals alone)
 void raw_mask(int how, const unsigned long *set, unsigned long *old) { syscall(SYS_rt_sigprocmask, how, set, old, sizeof(unsigned long)); }
 void fault_call(void *p) {
@@ -285,7 +319,9 @@ void fault_call(void *p) {
     off.ss_flags = SS_DISABLE;
     const bool alt = f->switched && sigaltstack(nullptr, &old) == 0 && !(old.ss_flags & SS_DISABLE) && sigaltstack(&off, nullptr) == 0;
     if (f->switched) raw_mask(SIG_SETMASK, &f->mask, nullptr);
+    f->t->jump.mask = false;
     f->changed = deliver_one(*f->t, f->sig);
+    if ((f->jumped = f->t->jump.mask)) raw_mask(SIG_SETMASK, nullptr, &f->jump_mask);
     if (f->switched) {
         const unsigned long all = ~0ul;
         raw_mask(SIG_SETMASK, &all, nullptr);
@@ -349,7 +385,7 @@ int guest_fault_now(GuestThread &t, int sig, int code, u64 addr, u64 pc, uint32_
     const int osig = t.fault_sig;
     const u64 opc = t.fault_pc, oaddr = t.fault_addr;
     t.fault_sig = sig, t.fault_pc = pc, t.fault_addr = addr;
-    FaultCall f{&t, sig, false, !(here < irsp && irsp - here < (1u << 20)), 0};
+    FaultCall f{&t, sig, false, !(here < irsp && irsp - here < (1u << 20)), 0, false, 0};
     if (f.switched) {
         // blocked across the switches (fault_call); the guest's handler runs with this handler's mask
         const unsigned long all = ~0ul;
@@ -357,6 +393,7 @@ int guest_fault_now(GuestThread &t, int sig, int code, u64 addr, u64 pc, uint32_
         a64_call_on_stack(fault_call, &f, (void *)((irsp - 256) & ~15ull));
         raw_mask(SIG_SETMASK, &f.mask, nullptr);
     } else fault_call(&f);
+    if (f.jumped) memcpy(&uc->uc_sigmask, &f.jump_mask, sizeof f.jump_mask);  // siglongjmp's mask, not the fault's
     t.fault_sig = osig, t.fault_pc = opc, t.fault_addr = oaddr;
     // rare, and what a crash or a runtime's fault handling (NullReferenceException) went through: one line each
     logf("guest signal %d (code %d) at pc %#lx addr %#lx%s: handler %s%s", sig, code, (unsigned long)pc, (unsigned long)addr,
