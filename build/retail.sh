@@ -124,8 +124,8 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	clang++ -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers \
 		-I "$X86SIM_SCRATCH/retail/gpu-inc" -I "$RVG/crates/reims-vgpu-graphics/include" -I "$RVG/crates/reims-vgpu-c/include" \
 		-I "$RVG/guest/kext/src" -I "$SRC/kernel" "$SRC/gpu/host/gpu-host.cpp" "$SRC/gpu/host/linux/android_stubs.cpp" "$SRC/gpu/host/linux/keepalive.cpp" \
-		-o "$G/bin/.gpu-host.new" -L "$G/lib" -lreims_vgpu -lpthread -ldl -Wl,-rpath,'$ORIGIN/../lib' &&
-		mv -f "$G/bin/.gpu-host.new" "$G/bin/gpu-host"
+		-o "$G/bin/.gpu-host.new" -L "$G/lib" -lreims_vgpu -lpthread -ldl -Wl,-rpath,'$ORIGIN/../lib'
+	mv -f "$G/bin/.gpu-host.new" "$G/bin/gpu-host"
 	# the guest's Metal drivers, from iDroid's release (gpu_dir's folders: core/src/retail/mod.rs `Driver`)
 	apk
 	B=$X86SIM_SCRATCH/retail/bundle-$APK_VER

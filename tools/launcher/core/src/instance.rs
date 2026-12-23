@@ -439,6 +439,12 @@ impl Instance {
                 self.ios = fw.os();
                 self.build = fw.build.into();
                 self.platform = "ios".into();
+                // round where the device's glass is: a Mac's menu bar reaches into the corners
+                self.corner = match fw.driver {
+                    crate::retail::Driver::Phone => self.corner,
+                    crate::retail::Driver::Watch => corner_of(fw.model_id, "watchos"),
+                    _ => 0.0,
+                };
                 self.unavailable = None;
             }
             None => {

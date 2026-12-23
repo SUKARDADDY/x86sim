@@ -173,7 +173,7 @@ pub const FIRMWARES: &[Firmware] = &[
         screen: (2732, 2048),
         scale: 2.0,
         driver: Driver::Vision,
-        trainer: "SpringBoard",
+        trainer: "SurfBoard",
     },
 ];
 
