@@ -28,7 +28,7 @@ x86sim gpu qa list                            # the host's GPUs; `x86sim gpu qa 
 x86sim translator qa set --program SpringBoard CODECACHE_MB=1024   # translator knobs per device / program (MCP sim_translator)
 ```
 
-Each device renders on its own GPU setting (auto by default; `cpu` = no GPU, lavapipe), applied at its next start.
+Each device renders on its own GPU setting (auto by default; `cpu` = no GPU, lavapipe; `vrooom` = another CPU driver, less tested), applied at its next start.
 Devices on the same GPU share one GPU helper (mtlvk); `phones_list` says which GPU a running one renders on (`gpu_name`).
 
 `device delete` also removes the Darling overlay's root-owned work folder (`a64prefix-qa.workdir`) through Darling's

@@ -7,7 +7,8 @@ pub const USAGE: &str = "  gpu [list] [--json]                  the host's GPUs 
   gpu floor                            each Vulkan device below the GPU helper's floor, with every item it lacks
   gpu set auto|cpu|NAME|ID|INDEX       the device's GPU, at its next start: auto (the GPU helper's pick), cpu (no
                                        GPU: lavapipe, everything on the CPU), or a GPU by part of its name (nvidia,
-                                       amd, 5090), id or list index; devices on the same GPU share one helper";
+                                       amd, 5090), id or list index; vrooom: the CPU through another driver, newer
+                                       and less tested; devices on the same GPU share one helper";
 
 /// `args`: what follows `gpu`; `phone`: the device (a list works without one)
 pub fn run(phone: Option<instance::Instance>, mut args: Vec<String>) -> Result<()> {
@@ -24,15 +25,14 @@ pub fn run(phone: Option<instance::Instance>, mut args: Vec<String>) -> Result<(
             println!("   #  type        name");
             for g in l.iter().filter(|g| g.usable) {
                 let mark = if chosen == Some(Some(g.index)) { "*" } else { " " };
-                let id = if g.kind == "cpu" { "cpu".to_string() } else { g.id.clone() };
-                println!(" {mark} {}  {:<10}  {}{}\n      {}  ({})", g.index, g.kind, gpu::short_name(&g.name), if g.auto { "  [auto]" } else { "" }, id, g.driver);
+                println!(" {mark} {}  {:<10}  {}{}\n      {}  ({})", g.index, g.kind, gpu::short_name(&g.name), if g.auto { "  [auto]" } else { "" }, g.setting(), g.driver);
             }
             for g in l.iter().filter(|g| !g.usable) {
                 let n = g.missing.len();
                 let why = if n == 0 { String::new() } else { format!(": lacks {n} item{} (x86sim gpu floor names them)", if n == 1 { "" } else { "s" }) };
                 println!("   ({} {}: below the translator's floor{why})", g.kind, gpu::short_name(&g.name));
             }
-            if !l.iter().any(|g| g.usable && g.kind == "cpu") {
+            if !l.iter().any(|g| g.usable && g.is_cpu()) {
                 println!("   (cpu: {})", gpu::NO_CPU_DEVICE);
             }
             if let (Some(i), Some(s)) = (&phone, &setting) {

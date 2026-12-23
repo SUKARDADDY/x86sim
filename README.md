@@ -300,6 +300,8 @@ x86Sim builds on these projects, and thanks their authors:
 - [AssetKit](https://github.com/joshuaswarren/AssetKit): the asset catalog compiler behind `x86sim dev`'s actool; used
   through the [x86sim fork](https://github.com/x86sim/AssetKit)
 - [Mesa](https://mesa3d.org)'s lavapipe: Vulkan on the CPU, for machines without a usable GPU
+- [vrooom](https://github.com/google/vrooom): another Vulkan driver for the CPU, a device's choice; used through the
+  [x86sim fork](https://github.com/x86sim/vrooom)
 - [WebKit](https://webkit.org)'s Web Inspector: the inspector for Safari and web views on a device
 - [rcodesign](https://github.com/indygreg/apple-platform-rs): signing apps without a Mac
 - [ipsw](https://github.com/blacktop/ipsw) and [7-Zip](https://www.7-zip.org): taking apart Apple's downloads (runtimes,

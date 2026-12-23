@@ -56,6 +56,9 @@ strip --strip-debug "$P/linux/mtlvk/target/release/mtlvk" "$P/tools/launcher/tar
 # (build.sh builds it; CI may restore it from its cache, on a runner without Mesa's build tools)
 [ -f "$OUT/lavapipe/libvulkan_lvp.so" ] || LAVAPIPE_DL=$OUT/lavapipe-build "$X/build/lavapipe.sh" "$OUT/lavapipe"
 cp -a "$OUT/lavapipe" "$P/linux/mtlvk/target/lavapipe"
+# and vrooom beside it, for a device whose GPU setting names it
+[ -f "$OUT/vrooom/libvulkan_vrooom.so" ] || VROOOM_DL=$OUT/vrooom-build "$X/build/vrooom.sh" "$OUT/vrooom"
+cp -a "$OUT/vrooom" "$P/linux/mtlvk/target/vrooom"
 echo "$VERSION" > "$S/VERSION"
 
 echo "== Darling (installed by the setup wizard into /opt/x86sim)"
@@ -113,6 +116,7 @@ cp "$X/LICENSE" "$S/licenses/x86sim-LICENSE"
 cp "$X/tools/dev/LICENSE" "$S/licenses/omarchy-apple-dev-LICENSE"
 cp "$S/webinspector/LICENSE" "$S/licenses/webinspector-LICENSE"
 cp "$P/linux/mtlvk/target/lavapipe/LICENSE" "$S/licenses/lavapipe-LICENSE"
+cp "$P/linux/mtlvk/target/vrooom/LICENSE" "$S/licenses/vrooom-LICENSE"
 cp "$OUT/dscbuilder/LICENSE" "$S/licenses/dscbuilder-LICENSE"
 cp "$X/NOTICE" "$S/NOTICE"
 

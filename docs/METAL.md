@@ -250,6 +250,15 @@ and the one a running device renders on.
   `dlopen("libvulkan.so.1")` finds it loaded. Checked in a container with no Vulkan and no DRM libraries
   (`mtlvk --list-gpus` lists llvmpipe as usable) and with an iPhone 17 Pro booted on it to its home screen and
   Settings.
+- **vrooom, a second CPU driver**: `x86sim gpu [PHONE] set vrooom` renders on
+  [Google's vrooom](https://github.com/google/vrooom) (Rust, shaders compiled by Cranelift) instead of lavapipe. It is
+  newer and less tested, so neither `auto` nor `cpu` ever takes it; the setting stores its id like a GPU's.
+  `build/vrooom.sh` (`make vrooom`; an AppImage's payload has it) builds a pinned commit of
+  [our fork](https://github.com/x86sim/vrooom), which holds what iOS's shaders need to run fast, without its window
+  systems: one 16 MB library that needs libc, libm and libgcc_s, and no LLVM to build, in
+  `linux/mtlvk/target/vrooom`. mtlvk gives it at most 8 threads (`VROOOM_THREADS` in the environment wins): on a
+  Core Ultra 7 155U 13 threads cost a core more and drew no more frames. There, scrolling Settings for 8 s drew 120-124
+  frames on it and 94-102 on lavapipe, for about 280 and 257 ms of CPU time a frame.
 
 ## How buffers reach the GPU
 

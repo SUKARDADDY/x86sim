@@ -46,6 +46,9 @@ usr/share/x86sim/
                                sha256 pinned, LLVM 20 linked in; MIT + Apache-2.0 with LLVM exceptions, its LICENSE),
                                with libdrm.so.2 and the Vulkan loader beside it. About 76 MiB unpacked, 18 MiB of the
                                AppImage ([METAL.md](METAL.md#gpu-selection))
+  payload/linux/mtlvk/target/vrooom/
+                               vrooom, the other CPU driver (build/vrooom.sh: a pinned commit of our fork; Apache-2.0,
+                               its LICENSE lists the crates linked in). About 16 MiB unpacked
   webinspector/                WebKit's Web Inspector frontend for `x86sim inspect` (build/webinspector.sh: the
                                WebInspectorUI files of Arch's webkit2gtk-4.1 2.54.3-1 package, sha256 pinned; BSD-2 + MIT,
                                its LICENSE); AppRun copies it to <app>/webinspector. 227 files, 6.3 MiB unpacked,
@@ -55,7 +58,7 @@ usr/share/x86sim/
   darling-nonroot.sh           the no-root, no-namespace Darling wrapper (nonroot mode)
   licenses/                    Darling (GPL-3 / APSL parts), dynarmic (0BSD), metal2vulkan (GPL-2+/LGPL-3+), astcenc (Apache-2),
                                lzfse (BSD-3), omarchy-apple-dev (MIT), webinspector (BSD-2 + MIT), lavapipe (MIT +
-                               Apache-2.0 with LLVM exceptions), x86Sim's own (GPL-3); NOTICE lists them all
+                               Apache-2.0 with LLVM exceptions), vrooom (Apache-2.0), x86Sim's own (GPL-3); NOTICE lists them all
 ```
 
 The committed simulator-side binaries in `host/` (simfb, indigohid, simhid, simshim, simax, simnet, simaudio, metalhostd,
@@ -263,7 +266,7 @@ for the result and any phones to restart.
 - `build/release/docker-build.sh`: the same in an `ubuntu:24.04` container with the checkout mounted read-only (local
   check of the CI build).
 - `.github/workflows/build.yml` (reusable): builds only what changed. `build/release/ci.sh keys` gives each component
-  (Darling + arm64host, arm64jit, mtlvk, launcher, lavapipe) a cache key from the git objects of its inputs (its dirs, its
+  (Darling + arm64host, arm64jit, mtlvk, launcher, lavapipe, vrooom) a cache key from the git objects of its inputs (its dirs, its
   submodule's commit, the build scripts, files it compiles in); a component whose key is cached is restored
   (`ci.sh stage`; Darling's setuid/sticky modes are reapplied, the cache's tar drops them), the others are built and
   cached (`ci.sh collect`, which also keeps their submodules' licenses for appimage.sh). Free disk, the submodule

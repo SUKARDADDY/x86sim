@@ -695,7 +695,7 @@ fn summaries_for(insts: Vec<Instance>, sample_ms: u64, probe: bool, poll: Poll<'
                 gpu_shared_by: s.gpu.as_ref().map(|g| g.users),
                 gpu_name: s.gpu.as_ref().and_then(|g| g.device.as_ref()).map(|d| d.label()),
                 gpu_short: s.gpu.as_ref().and_then(|g| g.device.as_ref()).map(|d| d.compact()),
-                gpu_id: s.gpu.as_ref().and_then(|g| g.device.as_ref()).map(|d| if d.kind == "cpu" { "cpu".into() } else { d.id.clone() }),
+                gpu_id: s.gpu.as_ref().and_then(|g| g.device.as_ref()).map(|d| d.setting()),
                 gpu_buffers: s.gpu.as_ref().and_then(|g| g.buffers.as_ref()).map(|b| b.summary()),
                 cpu_pct: s.cpu_pct.round(),
                 processes: s.procs.len(),
