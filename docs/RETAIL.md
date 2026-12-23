@@ -113,7 +113,7 @@ guest draws with. Everything else about a movie (file, clock, sound, drawing) st
   the decoder's own picture as the surface's Vulkan image: gpu-host would have to import it (CUDA external memory, or
   a VA-API DMA-BUF) in place of the shared memory, and tell the guest that the CPU cannot read it.
 
-Measured 2026-12-23 on cachy (Ryzen 9800X3D), macOS and iOS 27.3.1, cores of the whole device, in software and on the
+Measured 2026-12-23 on a Ryzen 9800X3D with an RTX 5090, macOS and iOS 27.3.1, cores of the whole device, in software and on the
 GPU (one boot each, 7-12 s readings; the clips are 1080p30):
 
 | | GPU | Software | On the GPU |
@@ -128,7 +128,7 @@ GPU (one boot each, 7-12 s readings; the clips are 1080p30):
 The Aerial movies play in the screen saver; on the desktop they stand still and cost nothing either way. VA-API copies a
 picture with the CPU (0.35 cores for the 4K movie, 0.05 on NVIDIA).
 
-## Measured (t3wsl: WSL 2, 14 cores, 23 GB, Intel iGPU through Mesa Dozen)
+## Measured (WSL 2, 14 cores, 23 GB, Intel iGPU through Mesa Dozen)
 
 - Firmware fetch and prepare: ~4 min download (~50 MB/s), ~1 min `fwprep install`.
 - Boot to the Home Screen (the launcher's "running"):
@@ -194,9 +194,9 @@ translator's ~13 MB in every process, a widget extension's 30 MB would kill it a
 turns it off. Its kills are in the boot's log (`retail: killed ...`); ikernel's log says who else sends SIGKILL
 (launchd, RunningBoard).
 
-## Dozen with dual-source blending (t3wsl)
+## Dozen with dual-source blending (WSL 2)
 
-t3wsl's Dozen (`~/.local/share/x86sim/dozen`, which `~/.profile`'s `VK_ADD_DRIVER_FILES` names for every simulator
+That machine's Dozen (`~/.local/share/x86sim/dozen`, which `~/.profile`'s `VK_ADD_DRIVER_FILES` names for every simulator
 phone and retail boot) is built from x86sim/mesa `4221a1365f` plus one commit, `t3/dzn-dual-src` (`dualSrcBlend`,
 one dual-source attachment; Direct3D 12 blends a second output on render target 0 alone), with the same meson
 options; `SOURCE` beside it says so. It is no package: nothing updates it but a hand build. The retail library no
@@ -234,7 +234,7 @@ A retail device runs a real iPhone's daemons, so the guest's own memory (~1.1-1.
 What x86Sim adds is the overhead: the translator's `[anon:a64:*]`, the host heap and other host anon (ikernel's,
 gpu-host's, the frame bridge's) and the shared cache image's copy-on-write pages. Measured as overhead per process
 (that total over the device's processes), at 10 min after the Home Screen and after opening Settings and Safari
-(apple.com, wikipedia.org), with Settings' fps and the boot time beside it (2026-12-20, t3wsl):
+(apple.com, wikipedia.org), with Settings' fps and the boot time beside it (2026-12-20, WSL 2):
 
 | | Settings | Boot | Overhead, 10 min | After use |
 |---|---|---|---|---|
@@ -279,7 +279,7 @@ Switches, all for ikernel (the boot passes the environment on):
 - `IDROID_IDLE_LOG=1`: log each drop (`jit: NAME pid N idle: dropped its own translations (K KB of code)`), each drop
   put off, and each helper's start. A helper that cannot start is always logged.
 
-Reading the fps: t3wsl's host is a 15 W laptop CPU (Core Ultra 7 155U). Under load it falls from ~4.7 GHz to 2.7-3.5
+Reading the fps: the WSL 2 host is a 15 W laptop CPU (Core Ultra 7 155U). Under load it falls from ~4.7 GHz to 2.7-3.5
 GHz within about 30 s. At the same average clock, one Settings reading still varies by about ±4 fps, and a warm
 machine reads ~43 fps for every build. Compare builds in alternating fresh boots, and log the clock
 (`typeperf "\Processor Information(_Total)\% Processor Performance"` on the Windows side).
@@ -324,6 +324,26 @@ environment variable; its writes to fd 1 and 2 are copied all the same. launchd'
 `volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log` (failed service lookups, spawns, exits);
 launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/disabled.plist`.
 
+## A Mac in use
+
+Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and an RTX 5090.
+
+- **Services.** iDroid's fwprep leaves out agents a guest does not need. Some of them other programs wait for: Photos could
+  not open its library, its widget stayed grey, the App Store and Games could not connect, Podcasts had no shows. They
+  start on demand now. A grey, empty or "Cannot Connect" app: look for `failed lookup` in the guest's
+  `private/var/log/com.apple.xpc.launchd/launchd.log`, and for the service in `macDisabledAgents`.
+- **Forty of Apple's apps** open without a crash of their own. TV and Music show error -42408 (FairPlay); with `fairplayd`
+  they hang instead, so it stays off. `diagnostics_agent` and `mobileactivationd` crash now and then.
+- **The first launch after a boot:** Contacts, Notes, Dictionary and Reminders 1.4-2.3 s (2.4-3.3 before the saved
+  translations held what forty apps run). A window dragged on its own: 59-60 frames a second. Beside other windows it
+  sticks to their edges, as on any Mac.
+- **A click in an app is slow.** A card in Weather takes about 1.2 s on the RTX 5090 (0.9-1.8), 1.7-1.9 s on the
+  processor's own graphics. It is the app's main thread, busy with ordinary SwiftUI layout at 1.0-1.5 instructions a
+  cycle: its translated code does not fit a core's 1 MB cache and is fetched again tens of millions of times. Steady loops
+  run at 3.3. Tried without gain: linked import stubs (kept, they were meant to be), a hand-written objc_msgSend, longer
+  blocks (side exits), the hot blocks side by side. Not tried: smaller blocks, their exits elsewhere.
+- **Menus** open after about 150 ms, nearly the same each time: not looked into.
+
 ## Not done yet
 
 - **Web pages, what is left:** WebKit's GPU process has a buffer-to-texture copy into a two-plane `RGB10A8_2P_XR10`
@@ -345,7 +365,7 @@ launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/
 - **The Weather widget** says Unavailable, and stays so. With a location and Weather's authorization it asks for the
   forecast, but the request must be signed with Mescal, which FairPlay does with the phone's hardware identity ("Mescal
   Failed: Failed to fetch hardware info"), as the App Store's.
-- **Blank icons and widgets that fill in** (iPhone, cachy, RTX 5090, host at load 30-50): a new device's first boot
+- **Blank icons and widgets that fill in** (iPhone, RTX 5090, host at load 30-50): a new device's first boot
   shows the Home Screen after ~75 s, its icons one by one over the next ~45 s and its widgets, white until then, last
   (seven first boots: complete 100-150 s after the start, the same with jetsam off). Later boots have both ~27 s after
   the start. Settings' first open draws grey squares for its row icons for ~15 s, a second open none. `x86sim

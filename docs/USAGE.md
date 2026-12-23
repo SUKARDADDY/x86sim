@@ -505,6 +505,10 @@ x86sim serve link --agent --devices --phone qa   # the same, the device tools on
 x86sim serve rotate                              # new main tokens (links stay)
 ```
 
+Where the system has FFmpeg and an NVIDIA GPU, NVENC encodes the picture; a page on this machine or its network then gets
+the device's own size at 60 frames a second unless you chose otherwise (Sound and stream). Elsewhere the CPU does, at the
+size of the window and 30. `X86SIM_SHARE_ENCODER=cpu` keeps it on the CPU.
+
 It listens on loopback unless told otherwise and has no TLS of its own: remote access goes through Tailscale or
 cloudflared, which bring HTTPS. Only a browser on this machine gets in without a token; everything else, tunnels
 included, needs the token in the link. `--ttl` makes the printed links expire. Tokens and links are kept across
