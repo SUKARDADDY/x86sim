@@ -304,6 +304,7 @@ Apps (as xcrun simctl install/uninstall/launch)
                        the host's GPUs and the one the device renders on (Metal through the GPU helper, mtlvk); set
                        picks it for the next start: auto, cpu (no GPU: lavapipe), or a GPU by name (nvidia, amd), id
                        or list index. Devices on the same GPU share one helper (launcher: Advanced > GPU; MCP sim_gpu).
+                       vrooom: the CPU through another driver than cpu's, newer and less tested.
                        floor: each Vulkan device below the GPU helper's floor, with every item it lacks
   translator [PHONE] [show] | set [--program P] KEY=VALUE... | unset [--program P|--all] KEY... | clear
                        the device's translator settings (X86SIM_A64_* knobs, <device>/translator.conf) for all its

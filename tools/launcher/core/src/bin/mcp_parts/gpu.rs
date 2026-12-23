@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use x86sim_core::{gpu, instance};
 
 pub fn tools(phone: &Value) -> Vec<Value> {
-    vec![json!({"name": "sim_gpu", "description": "The GPU a device renders on (Metal runs on Vulkan through the GPU helper, mtlvk). Without gpu: the host's GPUs (name, type discrete / integrated / cpu, driver, id), the device's setting, and the GPU it renders on now while running. With gpu: sets it, applied at the device's next start (sim_restart): auto (the helper's own pick: a discrete GPU first), cpu (no GPU: everything on the CPU through lavapipe, slow; needs lavapipe installed), or a GPU by id, list index or part of its name (\"nvidia\", \"amd\", \"5090\"). Devices on the same GPU share one helper; a device on another GPU gets its own.",
+    vec![json!({"name": "sim_gpu", "description": "The GPU a device renders on (Metal runs on Vulkan through the GPU helper, mtlvk). Without gpu: the host's GPUs (name, type discrete / integrated / cpu, driver, id), the device's setting, and the GPU it renders on now while running. With gpu: sets it, applied at the device's next start (sim_restart): auto (the helper's own pick: a discrete GPU first), cpu (no GPU: everything on the CPU through lavapipe, slow; needs lavapipe installed), or a GPU by id, list index or part of its name (\"nvidia\", \"amd\", \"5090\"; \"vrooom\": the CPU through another driver, newer and less tested). Devices on the same GPU share one helper; a device on another GPU gets its own.",
            "inputSchema": {"type": "object", "properties": {"phone": phone, "gpu": {"type": "string", "description": "auto | cpu | a GPU's id, index or part of its name"}}}})]
 }
 

@@ -20,9 +20,10 @@ pub fn flags() -> u64 {
 }
 
 /// What the cache keys hold (jitcache.cpp `x86sim_a64_key_scheme`): 1 codegen, code-shaping flags and placement table;
-/// 2 also the host CPU's features (host_feature_hash). build_id and chunk_key below build scheme-2 keys, so a translator
+/// 2 also the host CPU's features (host_feature_hash); 3 and whether multiply-adds are unfused (code_features).
+/// build_id and chunk_key below build scheme-3 keys, so a translator
 /// of another scheme never finds an image or chunk this program names.
-pub const KEY_SCHEME: u64 = 2;
+pub const KEY_SCHEME: u64 = 3;
 
 /// The installed translator (what boots and what the builder runs): in the configured Darling (X86SIM_PREFIX, #503)
 pub fn translator() -> PathBuf {
@@ -329,9 +330,21 @@ pub fn host_features() -> u64 {
     0
 }
 
-/// FNV-1a (32-bit) over host_features()' 8 bytes, little-endian: jitcache.cpp's host_feature_hash.
+/// `features` (host_features()) with bit 63 set where the translator unfuses multiply-adds: without AVX or FMA, unless
+/// X86SIM_A64_EXACT_FMA=1 (jit.cpp unfused_fma).
+fn with_unfused(features: u64, exact_fma: bool) -> u64 {
+    const AVX_FMA: u64 = 1 << 3 | 1 << 14;
+    features | ((features & AVX_FMA != AVX_FMA && !exact_fma) as u64) << 63
+}
+
+/// What of the host shapes translated code: part of every key.
+fn code_features() -> u64 {
+    with_unfused(host_features(), std::env::var("X86SIM_A64_EXACT_FMA").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// FNV-1a (32-bit) over code_features()' 8 bytes, little-endian: jitcache.cpp's host_feature_hash.
 pub fn host_feature_hash() -> u32 {
-    fnv32(&host_features().to_le_bytes())
+    fnv32(&code_features().to_le_bytes())
 }
 
 pub fn image_name(cache_uuid: &str, build: u64) -> String {
@@ -345,7 +358,7 @@ pub fn chunk_key(name: &str, ident: &str, addr: u64) -> String {
     h.u64(addr);
     h.u64(codegen());
     h.u64(flags());
-    h.u64(host_features());
+    h.u64(code_features());
     format!("{:016x}", h.finish())
 }
 
@@ -462,11 +475,11 @@ mod tests {
     }
 
     #[test]
-    fn translator_with_host_features_but_no_marker_matches() {
+    fn translator_with_host_features_but_no_marker_is_scheme_2() {
         // built between a663a2dd and the marker: Jit::HostFeatures is there, so its keys hold the features
         let f = facts_of(&[(G_BUILD, Some(0x46)), (HOST_FEATURES, Some(0xc3))]);
         assert_eq!(f.key_scheme, Some(2));
-        assert_eq!(mismatch_of(&f), None);
+        assert!(mismatch_of(&f).is_some_and(|m| m.contains("is an older kind")));
     }
 
     #[test]
@@ -503,9 +516,21 @@ mod tests {
     fn feature_hash_is_fnv1a_of_the_mask() {
         // jitcache.cpp's host_feature_hash: FNV-1a (32-bit) over the mask's 8 little-endian bytes
         let mut h: u32 = 2_166_136_261;
-        for c in host_features().to_le_bytes() {
+        for c in code_features().to_le_bytes() {
             h = (h ^ c as u32).wrapping_mul(16_777_619);
         }
         assert_eq!(host_feature_hash(), h);
+    }
+
+    #[test]
+    fn unfused_multiply_adds_have_their_own_key_only_without_fma() {
+        let (avx, fma) = (1 << 3, 1 << 14);
+        // a host with both keeps the key it had before the unfused translation, whatever the setting
+        assert_eq!(with_unfused(avx | fma, false), avx | fma);
+        assert_eq!(with_unfused(avx | fma, true), avx | fma);
+        for m in [0, avx, fma] {
+            assert_eq!(with_unfused(m, false), m | 1 << 63);
+            assert_eq!(with_unfused(m, true), m);
+        }
     }
 }

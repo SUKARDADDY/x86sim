@@ -644,8 +644,7 @@ impl World for Retail {
 /// A retail boot's jetsam, until `alive` goes false: `dir` is ikernel's IDROID_JETSAM_DIR; the processes are those of
 /// this process's cgroup (the boot's scope)
 pub fn run_retail(dir: &Path, alive: &std::sync::atomic::AtomicBool) -> anyhow::Result<()> {
-    let own = std::fs::read_to_string("/proc/self/cgroup")?;
-    let rel = own.lines().find_map(|l| l.strip_prefix("0::")).ok_or_else(|| anyhow::anyhow!("no cgroup v2 of its own"))?;
+    let rel = crate::boot::proc::Proc(std::process::id()).cgroup().ok_or_else(|| anyhow::anyhow!("no cgroup v2 of its own"))?;
     let cg = Path::new("/sys/fs/cgroup").join(rel.trim_start_matches('/'));
     // without a scope of its own (no systemd user manager) the cgroup is the caller's: nothing to reclaim from
     anyhow::ensure!(rel.rsplit('/').next().is_some_and(|u| u.starts_with("x86sim-retail-") && u.ends_with(".scope")), "{}: not a device's scope", cg.display());

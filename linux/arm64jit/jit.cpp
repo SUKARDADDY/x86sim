@@ -54,21 +54,29 @@ static std::atomic<u64> g_key_dtor[GuestThread::kGuestTsdSlots];
 void set_guest_key_destructor(u64 key, u64 guest_dtor) {
     if (key < GuestThread::kGuestTsdSlots) g_key_dtor[key].store(guest_dtor);
 }
-// As libpthread's _pthread_tsd_cleanup: up to PTHREAD_DESTRUCTOR_ITERATIONS (4) passes over the keys, each value
-// cleared before its destructor runs (a destructor may set values again). Slots 0-9 are the reserved shared ones.
+// As libpthread's _pthread_tsd_cleanup_new: the dynamic keys (pthread_key_create, 256 and up), then the static ones
+// (pthread_key_init_np); each up to PTHREAD_DESTRUCTOR_ITERATIONS (4) passes, each value cleared before its destructor
+// runs (a destructor may set values again). dyld counts on the order: C++ thread_local destructors hang off a dynamic
+// key, and a dyld cache built by CoreSimulator frees the storage they run on through static keys
+// (tests/arm64/tsdorder.c). Slots 0-9 are the reserved shared ones.
 void GuestThread::run_guest_tsd_destructors() {
     open_fault_signals();  // after libpthread's thread exit blocked every signal
-    for (int pass = 0; pass < 4; pass++) {
-        bool any = false;
-        for (int k = 10; k < kGuestTsdSlots; k++) {
-            const u64 v = tsd[k], d = g_key_dtor[k].load(std::memory_order_relaxed);
-            if (!v || !d) continue;
-            tsd[k] = 0;
-            any = true;
-            call(d, {v});
+    constexpr int kFirstDynamic = 256;  // libpthread's __pthread_tsd_start
+    const auto run = [this](int lo, int hi) {
+        for (int pass = 0; pass < 4; pass++) {
+            bool any = false;
+            for (int k = lo; k < hi; k++) {
+                const u64 v = tsd[k], d = g_key_dtor[k].load(std::memory_order_relaxed);
+                if (!v || !d) continue;
+                tsd[k] = 0;
+                any = true;
+                call(d, {v});
+            }
+            if (!any) break;
         }
-        if (!any) break;
-    }
+    };
+    run(kFirstDynamic, kGuestTsdSlots);
+    run(10, kFirstDynamic);
 }
 
 static void destroy_guest_thread(void *p) {
@@ -902,6 +910,20 @@ bool memcheck() {
     return v;
 }
 
+// A host without usable AVX and FMA (an old CPU, or a VM whose CPU model hides them) has no fused multiply-add, and
+// dynarmic calls its software one for every fmadd / fmla / frecps / frsqrts, which CoreGraphics and CoreAnimation's
+// software renderer do per pixel. There they are translated as a multiply and an add (Unsafe_UnfuseFMA): rounded twice,
+// so the last bit of a result can differ from Apple's. Hosts with both never take this path.
+// X86SIM_A64_EXACT_FMA=1 keeps the exact software one. The choice is in the cache key (host_feature_hash).
+bool unfused_fma() {
+    static const bool v = [] {
+        constexpr u64 kAvxFma = 1ull << 3 | 1ull << 14;  // dynarmic's HostFeature::AVX | FMA (host_feature.h)
+        const char *e = getenv("X86SIM_A64_EXACT_FMA");
+        return (Dynarmic::A64::Jit::HostFeatures() & kAvxFma) != kAvxFma && !(e && atoi(e) == 1);
+    }();
+    return v;
+}
+
 static std::unique_ptr<Dynarmic::A64::Jit> make_jit(const Dynarmic::A64::UserConfig &cfg) {
     if (shared_translations()) return std::make_unique<Dynarmic::A64::Jit>(cfg, shared_code(cfg));
     return std::make_unique<Dynarmic::A64::Jit>(cfg);
@@ -990,6 +1012,10 @@ GuestThread::GuestThread() {
     }();
     c.ptrauth_generic_key = pacga_key;
     native_objc_configure_jit(c);
+    if (unfused_fma()) {
+        c.unsafe_optimizations = true;
+        c.optimizations |= Dynarmic::OptimizationFlag::Unsafe_UnfuseFMA;
+    }
     // Per-thread caches (X86SIM_A64_SHARED=0): a full cache is cleared, which also drops its block metadata (in
     // glibc malloc, ~3x the code). 16 MB bounds a thread at ~60 MB.
     c.code_cache_size = (getenv("X86SIM_A64_CODECACHE_MB") ? atoi(getenv("X86SIM_A64_CODECACHE_MB")) : 16) << 20;

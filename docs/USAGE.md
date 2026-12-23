@@ -163,6 +163,8 @@ A model can be created only on a runtime that takes it (the runtime's own profil
 
 Each device renders on its own GPU setting: `auto` (a discrete GPU first), one GPU, or `cpu` (lavapipe, Mesa's CPU
 Vulkan driver: no GPU is used). `cpu` is always there: x86Sim comes with its own lavapipe and needs no driver installed.
+`vrooom` is a second CPU driver, often faster at drawing the screen than lavapipe but newer and less tested; try it with
+`x86sim gpu [PHONE] set vrooom`, and go back with `set cpu` or `set auto`.
 `x86sim gpu [PHONE] list` shows the host's GPUs, the setting and the GPU a running device uses; `x86sim gpu [PHONE]
 set auto|cpu|NAME|ID` changes it for the next start, however the device is started (the hub: the device's GPU fold;
 MCP `sim_gpu`). Devices on the same GPU share one GPU helper process (mtlvk). On an AMD GPU, give your user read-write access to `/dev/udmabuf`
@@ -560,6 +562,8 @@ x86Sim runs on Windows inside WSL 2, as on any other Linux. Two things differ:
 
 **NixOS.** Run the AppImage with `appimage-run`.
 - **Vulkan:** the drivers in `/run/opengl-driver` are found by themselves.
+- **X11 libraries:** a phone needs libX11, libXrandr and libXext, also on a computer without X. A minimal container
+  image may lack them (Debian, Ubuntu: `libx11-6 libxrandr2 libxext6`); `x86sim check` names the missing ones.
 - **No-root mode** needs `/opt` to exist, and NixOS has none. Create it once with `sudo mkdir /opt`, or permanently
   with `systemd.tmpfiles.rules = [ "d /opt 0755 root root -" ];`. Without it, Setup offers the install that asks for
   your password.

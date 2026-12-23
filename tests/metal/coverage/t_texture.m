@@ -108,6 +108,43 @@ MC_TEST(texture, views_swizzle, "MTLTexture newTextureViewWithPixelFormat:;MTLTe
 	return MC_PASS;
 }
 
+// a 1D texture seen as a 1D array of one slice, and one slice of a 1D array as a 1D texture, read by a kernel
+MC_TEST(texture, views_1d, "MTLTexture newTextureViewWithPixelFormat:textureType:levels:slices:") {
+	NSError* err = nil;
+	NSString* src = MC_MSL
+		"kernel void rd(texture1d_array<float, access::read> a [[texture(0)]], texture1d<float, access::read> l [[texture(1)]],\n"
+		"    device float2* out [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
+		"    out[i] = float2(a.read(i, 0).r, l.read(i).r);\n"
+		"}\n";
+	id<MTLComputePipelineState> ps = mc_cps(dev, src, @"rd", &err);
+	MC_NOTNIL(ps, err);
+	float px[2][16];
+	for (int i = 0; i < 32; i++) px[i / 16][i % 16] = i + 1;
+	id<MTLTexture> t[2];
+	for (int k = 0; k < 2; k++) {
+		MTLTextureDescriptor* d = [MTLTextureDescriptor new];
+		d.textureType = k ? MTLTextureType1DArray : MTLTextureType1D; d.pixelFormat = MTLPixelFormatR32Float;
+		d.width = 16; d.arrayLength = k + 1; d.storageMode = MTLStorageModeShared; d.usage = MTLTextureUsageShaderRead;
+		t[k] = [dev newTextureWithDescriptor:d];
+		MC_NOTNIL(t[k], nil);
+		[t[k] replaceRegion:MTLRegionMake1D(0, 16) mipmapLevel:0 slice:k withBytes:px[k] bytesPerRow:64 bytesPerImage:64];
+	}
+	id<MTLTexture> array = [t[0] newTextureViewWithPixelFormat:MTLPixelFormatR32Float textureType:MTLTextureType1DArray levels:NSMakeRange(0, 1) slices:NSMakeRange(0, 1)];
+	id<MTLTexture> line = [t[1] newTextureViewWithPixelFormat:MTLPixelFormatR32Float textureType:MTLTextureType1D levels:NSMakeRange(0, 1) slices:NSMakeRange(1, 1)];
+	MC_NOTNIL(array, nil); MC_NOTNIL(line, nil);
+	id<MTLBuffer> out = mc_buf(dev, 16 * 8);
+	id<MTLCommandBuffer> cb = [mc_queue(dev) commandBuffer];
+	id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+	[e setComputePipelineState:ps]; [e setTexture:array atIndex:0]; [e setTexture:line atIndex:1]; [e setBuffer:out offset:0 atIndex:0];
+	[e dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(16, 1, 1)];
+	[e endEncoding];
+	NSString* bad = mc_run(cb);
+	MC_CHECK(!bad, @"%@", bad);
+	const float* v = out.contents;
+	for (int i = 0; i < 16; i++) MC_CHECK(v[2 * i] == px[0][i] && v[2 * i + 1] == px[1][i], @"texel %d: array %g, line %g", i, v[2 * i], v[2 * i + 1]);
+	return MC_PASS;
+}
+
 MC_TEST(texture, over_buffer, "MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:;MTLTexture buffer;MTLTexture bufferOffset;MTLTexture bufferBytesPerRow") {
 	NSUInteger align = [dev minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatRGBA8Unorm];
 	NSUInteger bpr = ((16 * 4 + align - 1) / align) * align;
