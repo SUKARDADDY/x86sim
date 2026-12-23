@@ -161,30 +161,18 @@ fn serve_battery(sock: std::path::PathBuf, worn: bool, alive: Arc<AtomicBool>) {
     }
 }
 
-/// iDroid's options for a GPU boot (its scripts/boot-gpu.sh): no GPU for cameracaptured (its video pipelines);
-/// Core Animation without its precompiled pipelines and compressed images, its blurs and backdrops as render
-/// passes rather than compute kernels, SwiftUI's RenderBox on the CPU (its framebuffer fetch), vibrancy clamped
-/// to the 8-bit framebuffer
-const GPU_ARGS: &[&str] = &[
-    "--gpu-not",
-    "cameracaptured",
-    "--system-env",
-    "CA_DISABLE_PRECOMPILED_PIPELINES=1",
-    "--system-env",
-    "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
-    "--system-env",
-    "RB_DISABLE_GPU=1",
-    "--system-env",
-    "CA_DISABLE_COMPUTE_BLUR=1",
-    "--system-env",
-    "CA_DISABLE_BACKDROP_COMPUTE=1",
-    "--system-env",
-    "CA_DISABLE_COMPUTE_COPY_BASE_MIP=1",
-    "--system-env",
-    "CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1",
-    "--system-env",
-    "CA_VIBRANT_CLAMP_LIMIT=1",
-];
+/// iDroid's environment for a GPU boot (its Gpu.java `addRenderingEnvironment`): Core Animation's blurs and backdrops
+/// as render passes rather than compute kernels; a Mac's SwiftUI (RenderBox) on the GPU, the others' on the CPU; and
+/// for all but a Mac no precompiled pipelines or compressed images, and vibrancy clamped to the 8-bit framebuffer
+fn gpu_env(driver: super::Driver) -> Vec<&'static str> {
+    let mut env = vec!["CA_DISABLE_COMPUTE_BLUR=1", "CA_DISABLE_BACKDROP_COMPUTE=1", "CA_DISABLE_COMPUTE_COPY_BASE_MIP=1", "CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1"];
+    if driver == super::Driver::Mac {
+        env.push("RB_DISABLE_GPU=0");
+    } else {
+        env.extend(["RB_DISABLE_GPU=1", "CA_DISABLE_PRECOMPILED_PIPELINES=1", "CA_DISABLE_COMPRESSED_CG_IMAGES=1", "CA_VIBRANT_CLAMP_LIMIT=1"]);
+    }
+    env
+}
 
 /// gpu-host's jemalloc: background threads purge freed pages after 1 s, with no muzzy stage (round 13: 10-30 MB less
 /// in gpu-host after Settings and Safari, no cost in fps or idle CPU)
@@ -265,8 +253,9 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// build/retail.sh's daemons and HAL driver for this system (guest/, the Mac's guest-mac/; there are none for the
-/// others) into the device's root where they differ, then fwprep job, at every boot as in iDroid's app: their jobs in
-/// launchd's cache, and what this fwprep prepares otherwise than the one that made the root (stamped: ms when current)
+/// others) into the device's root where they differ, then fwprep registry and fwprep job, at every boot as in iDroid's
+/// app: the hardware this ikernel expects, their jobs in launchd's cache, and what else this fwprep prepares otherwise
+/// than the one that made the root (stamped: ms when current)
 fn install_guest(root: &Path, driver: super::Driver) -> Result<()> {
     let from = match driver {
         super::Driver::Phone => Some("guest"),
@@ -280,8 +269,10 @@ fn install_guest(root: &Path, driver: super::Driver) -> Result<()> {
         // interrupted boots counted here send PreBoard into its hardware recovery
         let _ = std::fs::remove_file(root.join("private/var/mobile/Library/Caches/com.apple.PreBoard/BootCount"));
     }
-    let st = std::process::Command::new(super::bin("fwprep")).args(["job", "-root"]).arg(root).stdout(std::process::Stdio::null()).status()?;
-    anyhow::ensure!(st.success(), "fwprep job: {st}");
+    for cmd in ["registry", "job"] {
+        let st = std::process::Command::new(super::bin("fwprep")).args([cmd, "-root"]).arg(root).stdout(std::process::Stdio::null()).status()?;
+        anyhow::ensure!(st.success(), "fwprep {cmd}: {st}");
+    }
     Ok(())
 }
 
@@ -421,17 +412,25 @@ pub fn run(dir: &Path) -> Result<i32> {
     let mut args: Vec<String> = vec![ikernel.display().to_string(), "--root".into(), p.root.display().to_string(), "--panel-port".into(), "0".into()];
     args.extend(["--panel-socket".into(), p.panel.display().to_string(), "--audio-socket".into(), p.audio.display().to_string()]);
     args.extend(["--battery-socket".into(), battery.display().to_string(), "--refresh".into(), refresh, "--log".into(), "missing".into()]);
+    let mut env: Vec<&str> = Vec::new();
     if host.is_some() {
-        args.extend(["--gpu".into(), gpu_sock.display().to_string()]);
-        for a in GPU_ARGS {
-            args.push((*a).into());
-        }
+        // no GPU for cameracaptured (its video pipelines)
+        args.extend(["--gpu".into(), gpu_sock.display().to_string(), "--gpu-not".into(), "cameracaptured".into()]);
+        env.extend(gpu_env(fw.driver));
     } else {
         // Core Animation's commits drawn as they come (software rendering: the asynchronous path's extra thread only
         // waits)
-        args.extend(["--system-env".into(), "CA_DISABLE_ASYNCHRONOUS=1".into()]);
+        env.push("CA_DISABLE_ASYNCHRONOUS=1");
     }
-    for kv in std::env::var("X86SIM_RETAIL_ENV").unwrap_or_default().split_whitespace() {
+    // experiments: X86SIM_RETAIL_ENV's NAME=VALUE added, its -NAME left out
+    let by_hand = std::env::var("X86SIM_RETAIL_ENV").unwrap_or_default();
+    for kv in by_hand.split_whitespace() {
+        match kv.strip_prefix('-') {
+            Some(name) => env.retain(|e| e.split('=').next() != Some(name)),
+            None => env.push(kv),
+        }
+    }
+    for kv in env {
         args.extend(["--system-env".into(), kv.into()]);
     }
     // the shared cache's translations saved across boots (ikernel --jit-cache; X86SIM_RETAIL_JITCACHE=0: off):
