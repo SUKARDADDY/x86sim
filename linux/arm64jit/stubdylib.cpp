@@ -175,9 +175,9 @@ std::string stub_real_copy(const std::string &install, const std::vector<uint8_t
     struct stat st;
     if (stat(file.c_str(), &st) != 0) {
         mkdir(dir.c_str(), 0755);
-        const std::string tmp = file + ".tmp." + std::to_string(getpid());
-        int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-        if (fd < 0) return "";
+        const std::string tmp = unique_tmp_path(file);
+        int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        if (fd < 0) return stat(file.c_str(), &st) == 0 ? "/Volumes/SystemRoot" + file : "";
         const bool ok = write(fd, f.data(), f.size()) == (ssize_t)f.size();
         close(fd);
         if (!ok || rename(tmp.c_str(), file.c_str()) != 0) { unlink(tmp.c_str()); if (stat(file.c_str(), &st) != 0) return ""; }

@@ -134,13 +134,17 @@ static void count_start() {
                 dirty = false;
                 std::unordered_map<u64, u32> all = base;
                 for (auto &[pc, h] : mine) all[pc] += h;
-                const std::string tmp = path + ".tmp." + std::to_string(getpid());
-                FILE *f = fopen(tmp.c_str(), "wb");
-                if (!f) continue;
+                const std::string tmp = unique_tmp_path(path);
+                int wfd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+                if (wfd < 0) continue;
+                FILE *f = fdopen(wfd, "wb");
+                if (!f) { close(wfd); unlink(tmp.c_str()); continue; }
                 char h[16]{}; memcpy(h, "A64CNT1", 8); const u64 n = all.size(); memcpy(h + 8, &n, 8);
-                fwrite(h, 1, 16, f);
-                for (auto &[pc, k] : all) { u64 e[2]{pc, k}; fwrite(e, 1, 16, f); }
-                if (fclose(f) != 0 || rename(tmp.c_str(), path.c_str()) != 0) unlink(tmp.c_str());
+                bool ok = fwrite(h, 1, 16, f) == 16;
+                for (auto &[pc, k] : all) { u64 e[2]{pc, k}; if (fwrite(e, 1, 16, f) != 16) { ok = false; break; } }
+                const bool flushed = fflush(f) == 0;
+                const bool closed = fclose(f) == 0;
+                if (!ok || !flushed || !closed || rename(tmp.c_str(), path.c_str()) != 0) unlink(tmp.c_str());
             }
         }).detach();
         pthread_sigmask(SIG_SETMASK, &old, nullptr);

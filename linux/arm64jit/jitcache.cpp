@@ -58,6 +58,27 @@ extern "C" __attribute__((visibility("default"), used)) const unsigned long long
 
 namespace a64 {
 
+std::string unique_tmp_path(const std::string &base) {
+    static std::atomic<u64> seq{0};
+    u64 rnd = 0;
+#ifdef SYS_getrandom
+    if (syscall(SYS_getrandom, &rnd, sizeof rnd, 0) != (ssize_t)sizeof rnd) {
+        rnd = 0;
+    }
+#endif
+    if (!rnd) {
+        timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        rnd = ((u64)ts.tv_sec * 1000000000ull + (u64)ts.tv_nsec) ^
+              ((u64)(uintptr_t)&ts * 0x9e3779b97f4a7c15ull) ^
+              ((u64)syscall(SYS_gettid) << 32) ^
+              seq.fetch_add(1, std::memory_order_relaxed);
+    }
+    char suf[48];
+    snprintf(suf, sizeof suf, ".tmp.%d.%016llx", (int)getpid(), (unsigned long long)rnd);
+    return base + suf;
+}
+
 namespace {
 
 // Platforms 1: the window starts at 0x180000000, where tvOS and watchOS map their dyld cache (iOS's is at
@@ -343,8 +364,16 @@ void jitcache_try_load(Dynarmic::A64::Jit::SharedCode &shared) {
         if (f && fscanf(f, "%llx", &want) != 1) want = 0;
         if (f) fclose(f);
         if (!want) {
-            const std::string tmp = hp + ".tmp." + std::to_string(getpid());
-            if (FILE *w = fopen(tmp.c_str(), "w")) { fprintf(w, "%016llx\n", (unsigned long long)stub_code_hash()); fclose(w); }
+            const std::string tmp = unique_tmp_path(hp);
+            int wfd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+            if (wfd >= 0) {
+                if (FILE *w = fdopen(wfd, "w")) {
+                    fprintf(w, "%016llx\n", (unsigned long long)stub_code_hash());
+                    fclose(w);
+                } else {
+                    close(wfd);
+                }
+            }
             if (link(tmp.c_str(), hp.c_str()) != 0 && (f = fopen(hp.c_str(), "r"))) { if (fscanf(f, "%llx", &want) != 1) want = 0; fclose(f); }
             unlink(tmp.c_str());
         }
@@ -377,9 +406,11 @@ void jitcache_try_save(Dynarmic::A64::Jit::SharedCode &shared, const std::string
     const std::string &dst = to.empty() ? g_path : to;
     if (jitcache_off()) return;
     mkdir(g_dir.c_str(), 0755);
-    std::string tmp = dst + ".tmp." + std::to_string(getpid());  // Speed 8: two sim instances save the same <exe>.bin
+    // Unique across Linux PID namespaces (multiple sim instances share identical inner PIDs such as launchd_sim=99).
+    const std::string tmp = unique_tmp_path(dst);
     size_t bytes = Dynarmic::A64::Jit::SavePersistentCache(shared, tmp, g_uuid, g_build, kCacheLo, kCacheHi);
     if (!bytes) {
+        unlink(tmp.c_str());
         if (getenv("X86SIM_A64_STATS")) logf("jitcache: nothing to save");
         return;
     }
@@ -448,9 +479,11 @@ static void save_live(Dynarmic::A64::Jit::SharedCode &sc, const char *why) {
     auto translated = Dynarmic::A64::Jit::GetDynamicDescriptors(sc, kCacheLo, kCacheHi);
     auto used = Dynarmic::A64::Jit::GetUsedImageDescriptors(sc, kCacheLo, kCacheHi);
     live::merge(*g_live_set, std::move(translated), std::move(used));
-    const std::string tmp = path + ".tmp." + std::to_string(getpid());
-    FILE *f = fopen(tmp.c_str(), "wb");
-    if (!f) return;
+    const std::string tmp = unique_tmp_path(path);
+    int wfd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (wfd < 0) return;
+    FILE *f = fdopen(wfd, "wb");
+    if (!f) { close(wfd); unlink(tmp.c_str()); return; }
     uint8_t h[160]{};
     memcpy(h, "A64JC06", 8);
     memcpy(h + 8, g_uuid, 16);
@@ -460,7 +493,9 @@ static void save_live(Dynarmic::A64::Jit::SharedCode &sc, const char *why) {
     h[48] = 2;
     size_t live_n = 0, cur = 0;
     const bool ok = fwrite(h, 1, sizeof h, f) == sizeof h && live::write(f, *g_live_set, live_n, cur);
-    if (fclose(f) == 0 && ok && rename(tmp.c_str(), path.c_str()) == 0) {
+    const bool flushed = fflush(f) == 0;
+    const bool closed = fclose(f) == 0;
+    if (ok && flushed && closed && rename(tmp.c_str(), path.c_str()) == 0) {
         g_live_saved = n;
         logf("jitcache: %s live save: %zu descriptors (%zu used this session, %zu ever translated live) to %s", why, g_live_set->size(), cur, live_n, path.c_str());
     } else {
@@ -708,13 +743,14 @@ static void aot_job(GuestThread &t, Dynarmic::A64::Jit::SharedCode &sc, const ch
             work.push_back(stat[i]);
         }
         const u64 used = Dynarmic::A64::Jit::ChunkCodeEnd(sc) - ch.off;
-        const std::string tmp = ch.out + ".tmp." + std::to_string(getpid());
+        const std::string tmp = unique_tmp_path(ch.out);
         // Never save code that ran past the slot: it would overlap the next chunk in the image (assembly refuses it).
         const bool past_slot = used > ch.size;
         if (past_slot) logf("aot: %s: code ran %llu bytes past its %llu-byte slot; not saved", ch.name.c_str(),
                             (unsigned long long)(used - ch.size), (unsigned long long)ch.size);
         size_t bytes = blocks && !past_slot ? Dynarmic::A64::Jit::SaveChunk(sc, tmp, g_uuid, g_build, kCacheLo, kCacheHi, ch.off) : 0;
-        if (bytes && rename(tmp.c_str(), ch.out.c_str()) != 0) { unlink(tmp.c_str()); bytes = 0; }
+        if (!bytes) { unlink(tmp.c_str()); }
+        else if (rename(tmp.c_str(), ch.out.c_str()) != 0) { unlink(tmp.c_str()); bytes = 0; }
         Dynarmic::A64::Jit::DiscardCode(sc, ch.off, ch.off + used);
         clock_gettime(CLOCK_MONOTONIC, &c1);
         emit("{\"event\":\"chunk\",\"name\":\"%s\",\"i\":%zu,\"state\":\"%s\",\"blocks\":%llu,\"used\":%llu,\"bytes\":%zu,\"overflow\":%s,\"secs\":%.2f,\"pool\":%zu,\"hot_used\":%llu,\"hot_blocks\":%llu}",
