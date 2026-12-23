@@ -25,7 +25,8 @@ Its pages:
   feature toggles, memory, CPU and processes, and its logs (copied or saved). **Detach window** (beside the screen;
   **Open in own window** in the ⋯ menus) moves the screen and its buttons into a window of their own, fitted to them,
   as Simulator gives each device a window. The device's page shows **Reattach** meanwhile, and the window has
-  **Reattach** where Detach was; closing the window also brings the screen back. Not offered on a phone or tablet, or
+  **Reattach** where Detach was; closing the window also brings the screen back. In a low window
+  the buttons go into columns beside each other. Not offered on a phone or tablet, or
   below 640 px.
   Its Simulate section sets appearance, text size, Increase Contrast, fidelity and the hardware keyboard, and erases
   or clones the device. Location sets the simulated location (as `x86sim location`): a place (latitude, longitude, or a

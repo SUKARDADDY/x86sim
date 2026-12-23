@@ -266,6 +266,12 @@ for (const [w, hh] of [[1280, 860], [800, 700], [390, 760]]) {
     await vp(w, hh);
   }
   await hoverAll(`in a device's own window ${w}×${hh}`, "[role=toolbar] [data-tip]");
+  // made lower than its tools: they go into columns beside each other, all inside the window and off the screen
+  for (const [lw, lh] of [[630, 344], [360, 260]]) {
+    await vp(lw, lh);
+    ok(await waitFor(`(() => { const s = document.querySelector('.screenwrap').getBoundingClientRect(), b = [...document.querySelectorAll('[role=toolbar] [data-tip]')].map(e => e.getBoundingClientRect()).filter(r => r.width > 0); // (not the closed menu's)
+      return b.length > 10 && new Set(b.map(r => Math.round(r.left))).size > 1 && b.every(r => r.top >= 40 && r.bottom <= innerHeight && r.right <= innerWidth && r.left >= s.right); })()`, 3000), `Own window ${lw}×${lh}: every tool inside it, beside the screen`);
+  }
   await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: fit.result.identifier });
 }
 await vp(1280, 860);
