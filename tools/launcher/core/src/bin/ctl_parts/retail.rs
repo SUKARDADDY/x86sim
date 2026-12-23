@@ -58,11 +58,15 @@ fn find(key: &str) -> Result<&'static retail::Firmware> {
 enum Ctl {
     /// A retail device's boot, in the foreground (the launcher starts it detached)
     Run { dir: PathBuf },
+    /// The video decoder of a retail device's boot, on GPU (its id, x86sim gpu list --json): with CODECS (a mask),
+    /// sessions from the listening socket on stdin; without, prints the mask of the codecs that GPU decodes
+    Video { gpu: String, codecs: Option<u8> },
 }
 
 /// x86sim ctl retail
 pub fn ctl(a: Vec<String>) -> Result<i32> {
     match super::parse("x86sim ctl retail", a) {
         Ctl::Run { dir } => retail::run::run(&dir),
+        Ctl::Video { gpu, codecs } => retail::video::run(&gpu, codecs).map(|()| 0),
     }
 }

@@ -17,9 +17,11 @@
 pub mod audio;
 pub mod install;
 pub mod ipsw;
+mod libav;
 pub mod net;
 pub mod panel;
 pub mod run;
+pub mod video;
 
 use crate::aot::repo_root;
 use anyhow::{bail, Context, Result};
