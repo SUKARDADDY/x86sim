@@ -52,10 +52,11 @@
 // What this library puts in a cache key (g_build and the chunk keys), for the tools that name images and chunks
 // without running it: tools/launcher key.rs reads this symbol's value from the installed library and compares it with
 // its own KEY_SCHEME (`x86sim-aot status`, `x86sim check`, the hub). 1: codegen, code-shaping flags, placement table;
-// 2: also the host CPU's features (host_feature_hash). Bump it with every change to what a key holds: a launcher that
-// keys images one way and a translator that looks them up another never match, and nothing else says so (a translator
-// installed before the host features went in left every phone without an image while the status said "current").
-extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_key_scheme = 2;
+// 2: also the host CPU's features (host_feature_hash); 3: and whether multiply-adds are unfused (its bit 63). Bump it
+// with every change to what a key holds: a launcher that keys images one way and a translator that looks them up
+// another never match, and nothing else says so (a translator installed before the host features went in left every
+// phone without an image while the status said "current").
+extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_key_scheme = 3;
 
 namespace a64 {
 
@@ -143,9 +144,11 @@ std::string g_key, g_aot_path;
 // what every Jit's BlockOfCode reads). Code saved on one CPU and loaded on one without a feature it used dies of
 // SIGILL: a cache built with AVX-512 and reused after the CPU lost it (another host, a VM moved or given a CPU template,
 // a shared home directory) killed launchd_sim at once and the phone never booted. So the key holds them.
+// Bit 63: multiply-adds are unfused (unfused_fma), so a host without FMA never loads code from before that, or from
+// the other setting of X86SIM_A64_EXACT_FMA; a host with FMA keeps its key.
 // FNV-1a (32-bit) over the feature mask's 8 bytes, little-endian (core/src/key.rs host_feature_hash mirrors it).
 u32 host_feature_hash() {
-    const u64 m = Dynarmic::A64::Jit::HostFeatures();
+    const u64 m = Dynarmic::A64::Jit::HostFeatures() | (u64)unfused_fma() << 63;
     u32 h = 2166136261u;
     for (int i = 0; i < 8; i++) h = (h ^ (uint8_t)(m >> (8 * i))) * 16777619u;
     return h;
