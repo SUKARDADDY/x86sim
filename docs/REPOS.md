@@ -63,7 +63,10 @@ releases, which that xtool branch downloads) with its `llvm-project`, and dynarm
 `fmt`, `mcl`, `oaknut`, `robin-map`, `xbyak`, `zycore-c`, `zydis`): darlinghq/dynarmic is a fork of ours and its
 `.gitmodules` still names those x86sim copies, so upstream Darling's recursive clone needs them.
 
-One fork is not a submodule: **`mesa`** (`git@github.com:x86sim/mesa.git`, default branch `x86sim`), Mesa's
+Two forks are not submodules. **`vrooom`** (`git@github.com:x86sim/vrooom.git`, default branch `x86sim`; upstream
+`https://github.com/google/vrooom.git`, `main`) is the CPU Vulkan driver behind the GPU setting `vrooom`
+([METAL.md](METAL.md#gpu-selection)): `build/vrooom.sh` fetches the commit it pins, so a change there takes effect here
+when `VROOOM_COMMIT` moves. The other is **`mesa`** (`git@github.com:x86sim/mesa.git`, default branch `x86sim`), Mesa's
 Dozen driver (Vulkan on Direct3D 12, `src/microsoft/vulkan`), the only GPU Vulkan driver under WSL 2 (#362). Mesa's
 upstream is on freedesktop's GitLab (`https://gitlab.freedesktop.org/mesa/mesa.git`), which GitHub cannot fork, so the
 repository is a plain one: `main` mirrors upstream's `main` unchanged and `x86sim` holds our Dozen commits on top of
