@@ -80,7 +80,7 @@ static CFStringRef kNConfigCommitted, kNConfigLive, kNDidStart, kNDidStop, kNLoc
 	kNDidStopPreviewing, kNFirstPreviewFrame, kNPrepared, kNWillBegin, kNWillCapture, kNDidCapture, kNStillComplete, kNReady;
 static CFStringRef kPConfigID, kPError, kPSection, kPSettings, kPSurface, kPSurfaceSize, kPCodec, kPFileType, kPMetadata,
 	kPPTS, kPHostTime, kPLocalQueue, kPImageQueue, kPRotation, kPIQWidth, kPIQHeight, kPStillW, kPStillH, kPManifest;
-static CFStringRef kSAttributes, kSFormats, kSLocked, kFMinRate, kFMaxRate, kFSensorW, kFSensorH, kTCCCamera;
+static CFStringRef kSAttributes, kSFormats, kSLocked, kFMinRate, kFMaxRate, kFFov, kFSensorW, kFSensorH, kTCCCamera;
 static CFStringRef kBCount, kBArray, kBTimestamp, kBRect, kBCorners, kBDecode, kBType, kBRaw, kBQRVersion, kBQRECC, kBQRMask,
 	kBarcodeTypeQR;
 
@@ -144,6 +144,7 @@ static int resolve(void)
 	kSLocked = K("kFigCaptureSourceProperty_LockedForConfiguration");
 	kFMinRate = K("kFigSupportedFormat_VideoMinFrameRate");
 	kFMaxRate = K("kFigSupportedFormat_VideoMaxFrameRate");
+	kFFov = K("kFigSupportedFormat_VideoFieldOfView");
 	kFSensorW = K("kFigCaptureStreamVideoFormatKey_SensorWidth");
 	kFSensorH = K("kFigCaptureStreamVideoFormatKey_SensorHeight");
 	kTCCCamera = K("kTCCServiceCamera");
@@ -407,6 +408,8 @@ static NSArray* make_formats(int position)
 				(__bridge NSString*) kFMaxRate : @30.0f,
 				@"VideoDefaultMinFrameRate" : @30.0f,
 				@"VideoDefaultMaxFrameRate" : @30.0f,
+				// the horizontal angle of make_source's 6.86 mm lens over 4032 pixels of 2.44 um (9.84 mm); 16:9 crops only the height
+				(__bridge NSString*) kFFov : @71.3f,
 				(__bridge NSString*) kFSensorW : @4032,
 				(__bridge NSString*) kFSensorH : @3024,
 				// degrees; 0 / 180 would be a sensor mounted in portrait (AVCaptureIsSensorMountedInPortraitOrientation)
