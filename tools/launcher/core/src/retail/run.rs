@@ -203,7 +203,7 @@ fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path, f
     if !same(&ext, &want) {
         let _ = std::fs::remove_dir_all(&ext);
         std::fs::create_dir_all(&ext)?;
-        copy_tree(&want, &ext, &mut false)?;
+        copy_tree(&want, &ext)?;
     }
     let home = state.join("gpu");
     std::fs::create_dir_all(home.join("tmp"))?;
@@ -248,36 +248,40 @@ fn start_gpu_host(state: &Path, sock: &Path, g: &crate::gpu::Gpu, root: &Path, f
     Ok(c)
 }
 
-/// `from`'s files into `to`, those that differ; `changed`: there was one
-fn copy_tree(from: &Path, to: &Path, changed: &mut bool) -> Result<()> {
+/// The files of `from` into `to`, those that differ
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let (s, d) = (e.path(), to.join(e.file_name()));
         if e.file_type()?.is_dir() {
             std::fs::create_dir_all(&d)?;
-            copy_tree(&s, &d, changed)?;
+            copy_tree(&s, &d)?;
         } else if std::fs::read(&s).ok() != std::fs::read(&d).ok() {
             let _ = std::fs::remove_file(&d);
             std::fs::copy(&s, &d)?;
-            *changed = true;
         }
     }
     Ok(())
 }
 
-/// build/retail.sh's guest/ (usr/libexec/idroid-dns, idroid-installd, the HAL driver) into the device's root where
-/// it differs, then launchd's job cache gets their jobs (fwprep job: iDroid's own daemons)
-fn install_guest(root: &Path) -> Result<()> {
-    let src = super::bin("ikernel").parent().map(|d| d.join("guest")).unwrap_or_default();
-    if !src.is_dir() {
-        return Ok(());
+/// build/retail.sh's daemons and HAL driver for this system (guest/, the Mac's guest-mac/; there are none for the
+/// others) into the device's root where they differ, then fwprep job, at every boot as in iDroid's app: their jobs in
+/// launchd's cache, and what this fwprep prepares otherwise than the one that made the root (stamped: ms when current)
+fn install_guest(root: &Path, driver: super::Driver) -> Result<()> {
+    let from = match driver {
+        super::Driver::Phone => Some("guest"),
+        super::Driver::Mac => Some("guest-mac"),
+        _ => None,
+    };
+    if let Some(src) = from.and_then(|f| Some(super::bin("ikernel").parent()?.join(f))).filter(|d| d.is_dir()) {
+        copy_tree(&src, root)?;
     }
-    let mut changed = false;
-    copy_tree(&src, root, &mut changed)?;
-    if changed || !root.join("System/Library/xpc/.launchd.own").exists() {
-        let st = std::process::Command::new(super::bin("fwprep")).args(["job", "-root"]).arg(root).stdout(std::process::Stdio::null()).status()?;
-        anyhow::ensure!(st.success(), "fwprep job: {st}");
+    if driver == super::Driver::Tv {
+        // interrupted boots counted here send PreBoard into its hardware recovery
+        let _ = std::fs::remove_file(root.join("private/var/mobile/Library/Caches/com.apple.PreBoard/BootCount"));
     }
+    let st = std::process::Command::new(super::bin("fwprep")).args(["job", "-root"]).arg(root).stdout(std::process::Stdio::null()).status()?;
+    anyhow::ensure!(st.success(), "fwprep job: {st}");
     Ok(())
 }
 
@@ -357,12 +361,8 @@ pub fn run(dir: &Path) -> Result<i32> {
         }
         std::fs::write(&reset, "new\n")?;
     }
-    // the guest's daemons and drivers (build/retail.sh's guest/), registered with launchd (fwprep job)
-    // (they are iOS programs: iPhone and iPad)
-    if fw.driver == super::Driver::Phone {
-        if let Err(e) = install_guest(&p.root) {
-            eprintln!("retail: the guest's daemons: {e:#}");
-        }
+    if let Err(e) = install_guest(&p.root, fw.driver) {
+        eprintln!("retail: the guest's daemons: {e:#}");
     }
     let alive = Arc::new(AtomicBool::new(true));
     // the host's network for the guest: network-v4 / network-dns beside the root, as iDroid's app publishes them
@@ -376,7 +376,7 @@ pub fn run(dir: &Path) -> Result<i32> {
         let (speaker, alive) = (p.audio.clone(), alive.clone());
         std::thread::spawn(move || super::audio::serve(speaker, sk, alive));
     }
-    let link = super::panel::Link::new(fw.model_id.starts_with("AppleTV"));
+    let link = super::panel::Link::new(fw.driver == super::Driver::Mac || fw.model_id.starts_with("AppleTV"));
     {
         let (sock, ring, link, alive) = (p.panel.clone(), inst.ring.clone(), link.clone(), alive.clone());
         std::thread::spawn(move || super::panel::serve_frames(sock, ring, link, alive));

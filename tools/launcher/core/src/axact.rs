@@ -195,6 +195,11 @@ pub fn tap_focus(inst: &Instance, target: &str) -> Result<(El, Value)> {
 /// already have it. The text goes in as ax::type_text sends it; the answer names the field that got it and its value.
 /// The focus moving elsewhere while typing (an app moving it on its own) is an error, not silent.
 pub fn type_into(inst: &Instance, target: Option<&str>, text: &str, clear: bool, submit: bool, keys: bool, after: After) -> Result<Outcome> {
+    if crate::retail::is_retail(&inst.dir) {
+        // no reader of ours in it: the keys go to whatever has the focus
+        anyhow::ensure!(target.is_none() && !clear, "a retail device names no fields: tap the field, then type without a target");
+        return ax::type_text(inst, text, false, submit, true, After::None);
+    }
     let (el, f) = match target.filter(|t| !t.trim().is_empty()) {
         Some(t) => {
             let (e, f) = tap_focus(inst, t)?;

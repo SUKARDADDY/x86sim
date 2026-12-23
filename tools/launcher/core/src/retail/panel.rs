@@ -141,14 +141,15 @@ pub struct Link {
     w: Arc<Mutex<Option<UnixStream>>>,
     /// the hardware keyboard is attached (slot 0)
     kb: Arc<AtomicBool>,
-    /// an Apple TV: its focus engine takes the remote's keys, on the buttons' record, and none of an attached keyboard
-    remote: bool,
+    /// an Apple TV or a Mac: keys go on the buttons' record (the remote's, the built-in keyboard's), as from iDroid's
+    /// app; neither takes those of an attached keyboard
+    builtin: bool,
     pub frames: Arc<AtomicU64>,
 }
 
 impl Link {
-    pub fn new(remote: bool) -> Link {
-        Link { remote, ..Default::default() }
+    pub fn new(builtin: bool) -> Link {
+        Link { builtin, ..Default::default() }
     }
 
     fn send(&self, b: &[u8]) {
@@ -196,7 +197,7 @@ impl Link {
     }
 
     pub fn key(&self, page: u32, usage: u32, down: bool) {
-        if self.remote {
+        if self.builtin {
             return self.button(page, usage, down);
         }
         if !self.kb.load(Ordering::SeqCst) {
@@ -314,7 +315,7 @@ pub fn command(link: &Link, line: &str) -> Result<(), String> {
         "button" => {
             let name = w.next().ok_or("button NAME down|up")?;
             let down = w.next() != Some("up");
-            let (page, usage) = match (name, link.remote) {
+            let (page, usage) = match (name, link.builtin) {
                 ("home", true) => (0x0c, 0x60), // the remote's TV button (Consumer Data On Screen)
                 _ => button_usage(name).ok_or_else(|| format!("button {name}: a retail device has no such button"))?,
             };
@@ -432,7 +433,7 @@ mod tests {
         assert_eq!(&kb[188..192], b"IDKK");
         assert_eq!(u32::from_le_bytes(kb[200..204].try_into().unwrap()), 4);
         // a TV's: the remote's, no keyboard
-        let tv = Link { remote: true, ..link };
+        let tv = Link { builtin: true, ..link };
         command(&tv, "key down 0x4f").unwrap();
         command(&tv, "button home down").unwrap();
         b.read_exact(&mut buf).unwrap();
