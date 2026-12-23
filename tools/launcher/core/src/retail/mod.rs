@@ -17,7 +17,7 @@
 pub mod audio;
 pub mod install;
 pub mod ipsw;
-mod libav;
+pub(crate) mod libav;
 pub mod net;
 pub mod panel;
 pub mod run;

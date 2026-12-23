@@ -1,10 +1,11 @@
 //! Share: frames of a phone's screen for the browser. A `Streamer` per (phone, codec, width, quality, fps) reads the
 //! phone's frame ring (sleeping on its futex while the screen is still), turns the frame upright as the launcher's
 //! viewer does (the device orientation, a two-screen phone's inner panel), scales it with an area filter and encodes
-//! it once for every viewer of that stream: H.264 (OpenH264, built from source into the binary: the AppImage carries
-//! no ffmpeg) or JPEG. A viewer that falls behind skips to the next key frame instead of queueing.
+//! it once for every viewer of that stream: H.264 (NVIDIA's encoder where there is one, retail/libav.rs; else OpenH264,
+//! built from source into the binary: the AppImage carries no ffmpeg) or JPEG. A viewer that falls behind skips to the next key frame instead of queueing.
 use crate::hid;
 use crate::instance::Instance;
+use crate::retail::libav::{Encoder, Picture};
 use crate::ring::{Frame, Ring};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tracing::{debug, warn};
 
 /// What a browser sees of a phone and where its touches go (the launcher's Viewer::set_display rule)
 #[derive(Clone, Debug, PartialEq)]
@@ -487,7 +489,9 @@ impl Streamer {
         let mut tgt = target_of(&inst, which, &mut orient);
         let mut ring = Ring::new(&tgt.ring);
         let mut scaler = I420Scaler::default();
-        let mut enc: Option<(openh264::encoder::Encoder, (u32, u32))> = None;
+        // a picture that is encoded as it is in the ring
+        let (mut own, mut as_is) = (Vec::new(), false);
+        let mut enc: Option<(H264, (u32, u32))> = None;
         let mut bs_buf: Vec<u8> = Vec::new();
         let mut sent_seq = 0u64;
         let mut next_enc = Instant::now();
@@ -555,7 +559,14 @@ impl Streamer {
                 Codec::H264 => {
                     let Some((ow, oh, fseq, t_ns)) = ring.latest_with(|f, px| {
                         let (ow, oh) = out_size(f.w, f.h, rot, max_w);
-                        scaler.convert(f, px, rot, ow, oh);
+                        // upright and at its own size: the GPU converts it
+                        as_is = rot == 0 && (ow, oh) == (f.w, f.h) && gpu_encodes();
+                        if as_is {
+                            own.clear();
+                            own.extend_from_slice(px);
+                        } else {
+                            scaler.convert(f, px, rot, ow, oh);
+                        }
                         (ow, oh, f.seq, f.t_ns)
                     }) else {
                         std::thread::sleep(Duration::from_millis(5));
@@ -585,31 +596,36 @@ impl Streamer {
                     (packet(2 + kind_add, true, rgb.w, rgb.h, t_us, &rgb.jpeg(q)), true)
                 }
                 Codec::H264 => {
-                    if enc.as_ref().map(|e| e.1) != Some((ow, oh)) {
-                        enc = new_encoder(ow, oh, self.key.quality, self.key.fps).map(|e| (e, (ow, oh)));
+                    if enc.as_ref().is_none_or(|(e, size)| *size != (ow, oh) || matches!(e, H264::Gpu(_, own) if *own != as_is)) {
+                        enc = H264::new(ow, oh, self.key.quality, self.key.fps, as_is).map(|e| (e, (ow, oh)));
                         self.want_key.store(true, Ordering::Relaxed);
                     }
                     let Some((e, _)) = enc.as_mut() else {
                         std::thread::sleep(Duration::from_millis(200));
                         continue;
                     };
-                    if self.want_key.swap(false, Ordering::Relaxed) {
-                        e.force_intra_frame();
-                    }
-                    let yuv = scaler.yuv_slices(ow, oh);
-                    match e.encode_at(&yuv, openh264::Timestamp::from_millis(t0.elapsed().as_millis() as u64)) {
-                        Ok(bs) => {
-                            let ft = bs.frame_type();
-                            if matches!(ft, openh264::encoder::FrameType::Skip | openh264::encoder::FrameType::Invalid) {
-                                sent_seq = fseq;
-                                continue;
-                            }
-                            let key = matches!(ft, openh264::encoder::FrameType::IDR | openh264::encoder::FrameType::I);
-                            bs_buf.clear();
-                            bs.write_vec(&mut bs_buf);
-                            (packet(1 + kind_add, key, ow, oh, t_us, &bs_buf), key)
+                    bs_buf.clear();
+                    let want_key = self.want_key.swap(false, Ordering::Relaxed);
+                    let done = match e {
+                        H264::Gpu(e, _) => {
+                            let picture = if as_is { Picture::Bgr0(&own, own.len() / oh as usize) } else { Picture::I420([&scaler.y, &scaler.u, &scaler.v]) };
+                            e.encode(picture, want_key, &mut bs_buf).map(Some)
                         }
-                        Err(_) => {
+                        H264::Cpu(e) => cpu_encode(e, &scaler.yuv_slices(ow, oh), want_key, t0.elapsed(), &mut bs_buf),
+                    };
+                    match done {
+                        Ok(Some(key)) => (packet(1 + kind_add, key, ow, oh, t_us, &bs_buf), key),
+                        // left out by the rate control
+                        Ok(None) => {
+                            sent_seq = fseq;
+                            continue;
+                        }
+                        Err(e) => {
+                            // a GPU that stopped encoding (its driver, its limit of sessions): the CPU does from here on
+                            if matches!(enc, Some((H264::Gpu(..), _))) {
+                                warn!("the stream's encoder: {e:#}; encoding on the CPU");
+                                GPU_ENCODES.store(false, Ordering::Relaxed);
+                            }
                             enc = None;
                             continue;
                         }
@@ -631,11 +647,69 @@ impl Streamer {
     }
 }
 
-fn new_encoder(w: u32, h: u32, quality: u8, fps: u32) -> Option<openh264::encoder::Encoder> {
-    use openh264::encoder::*;
-    // bits per pixel per second, scaled to the picture: a phone UI at 720 x 1560 gets ~1.5 / 3.5 / 8 Mbit/s
+static GPU_ENCODES: AtomicBool = AtomicBool::new(false);
+
+/// Whether H.264 streams are encoded on a GPU here: found once, by encoding a picture (X86SIM_SHARE_ENCODER=cpu: never)
+pub fn gpu_encodes() -> bool {
+    static FOUND: OnceLock<()> = OnceLock::new();
+    FOUND.get_or_init(|| {
+        let works = || Encoder::new((256, 256), true, 1_000_000, 60)?.encode(Picture::Bgr0(&[0; 256 * 256 * 4], 256 * 4), true, &mut Vec::new());
+        if std::env::var("X86SIM_SHARE_ENCODER").as_deref() != Ok("cpu") {
+            match works() {
+                Ok(_) => GPU_ENCODES.store(true, Ordering::Relaxed),
+                Err(e) => debug!("streams are encoded on the CPU: {e:#}"),
+            }
+        }
+    });
+    GPU_ENCODES.load(Ordering::Relaxed)
+}
+
+enum H264 {
+    /// and whether it takes the ring's pictures as they are (else I420)
+    Gpu(Encoder, bool),
+    Cpu(openh264::encoder::Encoder),
+}
+
+impl H264 {
+    fn new(w: u32, h: u32, quality: u8, fps: u32, as_is: bool) -> Option<H264> {
+        if gpu_encodes() {
+            match Encoder::new((w, h), as_is, bits(w, h, quality), fps) {
+                Ok(e) => return Some(H264::Gpu(e, as_is)),
+                Err(e) => warn!("a stream of {w}x{h}: {e:#}; encoding on the CPU"),
+            }
+        }
+        // a picture kept as it is has no I420 planes: the next one does, without the GPU
+        if as_is {
+            GPU_ENCODES.store(false, Ordering::Relaxed);
+            return None;
+        }
+        cpu_encoder(w, h, quality, fps).map(H264::Cpu)
+    }
+}
+
+/// Bits per second, scaled to the picture: a phone UI at 720 x 1560 gets ~1.5 / 3.5 / 8 Mbit/s
+fn bits(w: u32, h: u32, quality: u8) -> u32 {
     let bpp = [1.4f64, 3.2, 7.0][quality.min(2) as usize];
-    let bps = ((w as f64 * h as f64) / (720.0 * 1560.0) * bpp * 1e6).clamp(400e3, 20e6) as u32;
+    ((w as f64 * h as f64) / (720.0 * 1560.0) * bpp * 1e6).clamp(400e3, 20e6) as u32
+}
+
+/// One picture through OpenH264, appended to `out`: a key frame or not, None if the encoder left it out
+fn cpu_encode(e: &mut openh264::encoder::Encoder, yuv: &openh264::formats::YUVSlices, key: bool, t: Duration, out: &mut Vec<u8>) -> anyhow::Result<Option<bool>> {
+    use openh264::encoder::FrameType;
+    if key {
+        e.force_intra_frame();
+    }
+    let bs = e.encode_at(yuv, openh264::Timestamp::from_millis(t.as_millis() as u64))?;
+    let key = match bs.frame_type() {
+        FrameType::Skip | FrameType::Invalid => return Ok(None),
+        t => matches!(t, FrameType::IDR | FrameType::I),
+    };
+    bs.write_vec(out);
+    Ok(Some(key))
+}
+
+fn cpu_encoder(w: u32, h: u32, quality: u8, fps: u32) -> Option<openh264::encoder::Encoder> {
+    use openh264::encoder::*;
     let threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).clamp(1, 4) as u16;
     // ScreenContentRealTime runs an expensive intra-block-copy hash search that doubles CPU encode
     // time on animated/scrolling frames; use CameraVideoRealTime when targeting >30 fps so 60 fps
@@ -643,7 +717,7 @@ fn new_encoder(w: u32, h: u32, quality: u8, fps: u32) -> Option<openh264::encode
     let usage = if fps > 30 { UsageType::CameraVideoRealTime } else { UsageType::ScreenContentRealTime };
     let mut cfg = EncoderConfig::new()
         .usage_type(usage)
-        .bitrate(BitRate::from_bps(bps))
+        .bitrate(BitRate::from_bps(bits(w, h, quality)))
         .max_frame_rate(FrameRate::from_hz(fps as f32))
         .rate_control_mode(RateControlMode::Bitrate)
         .skip_frames(false)
@@ -811,7 +885,7 @@ mod tests {
     #[test]
     fn h264_encodes_a_key_frame() {
         let rgb = Rgb { w: 64, h: 128, px: (0..64 * 128 * 3).map(|i| (i % 251) as u8).collect() };
-        let mut e = new_encoder(64, 128, 1, 30).unwrap();
+        let mut e = cpu_encoder(64, 128, 1, 30).unwrap();
         e.force_intra_frame();
         let (y, u, v) = rgb.i420();
         let yuv = openh264::formats::YUVSlices::new((&y, &u, &v), (64, 128), (64, 32, 32));
@@ -827,7 +901,7 @@ mod tests {
         let px60: Vec<u8> = (0..512 * 512 * 4).map(|i| ((i * 17) & 0xff) as u8).collect();
         let mut scaler = I420Scaler::default();
         scaler.convert(&f60, &px60, 0, 320, 320);
-        let mut e60 = new_encoder(320, 320, 2, 60).unwrap();
+        let mut e60 = cpu_encoder(320, 320, 2, 60).unwrap();
         e60.force_intra_frame();
         let bs60 = e60.encode(&scaler.yuv_slices(320, 320)).unwrap();
         assert_eq!(bs60.frame_type(), openh264::encoder::FrameType::IDR);

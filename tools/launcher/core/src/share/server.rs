@@ -296,12 +296,16 @@ pub(super) fn stop_phone(inst: &Instance) -> Value {
     json!({"stopping": true})
 }
 
-/// A stream's width (rounded to 16), quality and frame rate from a request's `w`, `q`, `fps`
+/// A stream's width (rounded to 16), quality and frame rate from a request's `w`, `q`, `fps`. Where a GPU encodes, it is
+/// the device's own size if the page would take that (`own`), and 60 frames a second unless it asks for a rate
 pub(super) fn stream_params(q: &HashMap<String, String>) -> (u32, u8, u32) {
     let width = q.get("w").and_then(|v| v.parse::<u32>().ok()).unwrap_or(720).clamp(160, 2048) / 16 * 16;
     let quality = q.get("q").and_then(|v| v.parse::<u8>().ok()).unwrap_or(1).min(2);
-    let fps = q.get("fps").and_then(|v| v.parse::<u32>().ok()).unwrap_or(30).clamp(5, 60);
-    (width, quality, fps)
+    let fps = q.get("fps").and_then(|v| v.parse::<u32>().ok()).filter(|&f| f != 0);
+    let own = q.get("own").and_then(|v| v.parse::<u32>().ok()).filter(|w| (160..=4096).contains(w));
+    let gpu = (own.is_some() || fps.is_none()) && q.get("codec").map(String::as_str) != Some("jpeg") && video::gpu_encodes();
+    let width = own.filter(|_| gpu).map_or(width, |w| w & !1);
+    (width, quality, fps.unwrap_or(if gpu { 60 } else { 30 }).clamp(5, 60))
 }
 
 /// Answers a WebSocket handshake (the first subprotocol the client offers, if any): false when it was no handshake
@@ -1494,7 +1498,7 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     };
     let state = |inst: &Instance| json!({"t": "state", "orientation": inst.orientation(), "hinge": inst.hinge(), "inner_active": inst.inner_active(), "running": running(inst)});
     let _ = tx.send(Out::Text(
-        json!({"t": "hello", "role": g.role, "phone": inst.id, "name": inst.name, "model": inst.model, "platform": inst.platform, "corner": inst.corner, "two_screens": inst.inner.is_some(), "model3d": model3d, "mouse": mouse,
+        json!({"t": "hello", "role": g.role, "phone": inst.id, "name": inst.name, "model": inst.model, "platform": inst.platform, "corner": inst.corner, "two_screens": inst.inner.is_some(), "model3d": model3d, "mouse": mouse, "fps": fps,
                "codec": if codec == Codec::H264 { "h264" } else { "jpeg" }, "expires": g.expires, "audio": true, "build": web_build(), "poses": hid::HINGE_POSES.iter().map(|p| json!({"key": p.key, "label": p.label, "angle": p.angle, "orientation": p.orientation})).collect::<Vec<_>>()})
         .to_string(),
     ));

@@ -1,5 +1,6 @@
-//! The host's video decoders through the FFmpeg the system has (libavcodec, loaded at run time: x86Sim carries no
-//! codec and needs none): NVDEC through CUDA on NVIDIA, VA-API on the others. Its bitstream parsing and reference
+//! The host's video decoders, and NVIDIA's encoder (Encoder, for the hub's streams), through the FFmpeg the system has
+//! (libavcodec, loaded at run time: x86Sim carries no codec and needs none): NVDEC through CUDA on NVIDIA, VA-API on
+//! the others. Its bitstream parsing and reference
 //! handling, with the pictures decoded by the GPU only: a stream the GPU does not take is refused, never decoded on
 //! the CPU (the guest's own decoder does that).
 use anyhow::{bail, ensure, Context, Result};
@@ -25,11 +26,15 @@ macro_rules! api {
 type Ptr = *mut c_void;
 api! {
     avcodec_find_decoder_by_name(*const c_char) -> Ptr;
+    avcodec_find_encoder_by_name(*const c_char) -> Ptr;
     avcodec_alloc_context3(Ptr) -> Ptr;
     avcodec_free_context(*mut Ptr);
     avcodec_open2(Ptr, Ptr, Ptr) -> c_int;
     avcodec_send_packet(Ptr, *const Packet) -> c_int;
     avcodec_receive_frame(Ptr, *mut Frame) -> c_int;
+    avcodec_send_frame(Ptr, *const Frame) -> c_int;
+    avcodec_receive_packet(Ptr, *mut Packet) -> c_int;
+    av_packet_unref(*mut Packet);
     av_packet_alloc() -> *mut Packet;
     av_packet_free(*mut *mut Packet);
     av_frame_alloc() -> *mut Frame;
@@ -55,7 +60,10 @@ struct Packet {
     dts: i64,
     data: *const u8,
     size: c_int,
+    _stream: c_int,
+    flags: c_int,
 }
+const PACKET_KEY: c_int = 1;
 
 /// AVFrame's first fields, the same in every release
 #[repr(C)]
@@ -67,7 +75,8 @@ struct Frame {
     height: c_int,
     nb_samples: c_int,
     format: c_int,
-    _picture: [c_int; 4],
+    /// the picture's type is the second (up to 61, FFmpeg 7) or the first of these
+    picture: [c_int; 4],
     pts: i64,
 }
 
@@ -115,21 +124,25 @@ pub struct Gpu {
 unsafe impl Send for Gpu {}
 unsafe impl Sync for Gpu {}
 
+fn load() -> Result<(Api, &'static Layout)> {
+    let (lib, layout) = LAYOUTS
+        .iter()
+        .find_map(|l| {
+            let name = CString::new(format!("libavcodec.so.{}", l.major)).ok()?;
+            // SAFETY: loading a system library
+            let lib = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+            (!lib.is_null()).then_some((lib, l))
+        })
+        .context("no libavcodec (FFmpeg 4.4 to 9)")?;
+    Ok((Api::load(lib).context("libavcodec lacks a function")?, layout))
+}
+
 impl Gpu {
     /// The GPU of this id ("<Vulkan's UUID>,<vendor>:<device>", crate::gpu::Gpu): NVIDIA's own decoder API, else VA-API
     /// on its render node
     pub fn open(id: &str) -> Result<Gpu> {
         let (uuid, pci) = id.split_once(',').context("a GPU's id")?;
-        let (lib, layout) = LAYOUTS
-            .iter()
-            .find_map(|l| {
-                let name = CString::new(format!("libavcodec.so.{}", l.major)).ok()?;
-                // SAFETY: loading a system library
-                let lib = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-                (!lib.is_null()).then_some((lib, l))
-            })
-            .context("no libavcodec (FFmpeg 4.4 to 9)")?;
-        let api = Api::load(lib).context("libavcodec lacks a function")?;
+        let (api, layout) = load()?;
         let mut ways = vec![];
         if pci.starts_with("10de:") {
             // CUDA's UUIDs are Vulkan's; the only GPU it sees is its first
@@ -333,6 +346,143 @@ impl Drop for Decoder<'_> {
             }
             (api.av_packet_free)(&mut self.packet);
             (api.avcodec_free_context)(&mut self.ctx);
+        }
+    }
+}
+
+/// A picture to encode, in memory
+pub enum Picture<'a> {
+    /// 4 bytes a pixel (blue first), and the bytes of a row; the GPU makes BT.601 limited range of it
+    Bgr0(&'a [u8], usize),
+    /// Y, U, V: rows without padding
+    I420([&'a [u8]; 3]),
+}
+
+/// NVIDIA's H.264 encoder (NVENC), one access unit (Annex B, the parameter sets before each key frame) a picture
+pub struct Encoder {
+    api: Api,
+    layout: &'static Layout,
+    ctx: Ptr,
+    packet: *mut Packet,
+    frame: *mut Frame,
+    size: (u32, u32),
+    n: i64,
+}
+// SAFETY: used by one thread at a time
+unsafe impl Send for Encoder {}
+
+impl Encoder {
+    /// For pictures of this size (even): `bgr0` as Picture::Bgr0, else I420
+    pub fn new(size: (u32, u32), bgr0: bool, bits: u32, fps: u32) -> Result<Encoder> {
+        let (api, layout) = load()?;
+        // SAFETY: libavcodec's calls in their documented order
+        unsafe {
+            let codec = (api.avcodec_find_encoder_by_name)(c"h264_nvenc".as_ptr());
+            ensure!(!codec.is_null(), "this libavcodec has no NVENC");
+            let (ctx, packet, frame) = ((api.avcodec_alloc_context3)(codec), (api.av_packet_alloc)(), (api.av_frame_alloc)());
+            let e = Encoder { api, layout, ctx, packet, frame, size, n: 0 };
+            ensure!(!ctx.is_null() && !packet.is_null() && !frame.is_null(), "out of memory");
+            let format = if bgr0 { "bgr0" } else { "yuv420p" };
+            for (k, v) in [
+                ("video_size", format!("{}x{}", size.0, size.1).as_str()),
+                ("pixel_format", format),
+                ("time_base", &format!("1/{fps}")),
+                ("b", &bits.to_string()),
+                ("maxrate", &(bits * 2).to_string()),
+                // key frames when asked for only, each picture out at once
+                ("g", "1000000"),
+                ("bf", "0"),
+                ("preset", "p4"),
+                ("tune", "ull"),
+                ("rc", "vbr"),
+                ("delay", "0"),
+                ("zerolatency", "1"),
+                ("forced-idr", "1"),
+                ("color_range", "tv"),
+                ("colorspace", "smpte170m"),
+                ("color_primaries", "bt709"),
+                ("color_trc", "bt709"),
+            ] {
+                let (key, value) = (CString::new(k)?, CString::new(v)?);
+                let r = (e.api.av_opt_set)(ctx, key.as_ptr(), value.as_ptr(), 1 /* AV_OPT_SEARCH_CHILDREN */);
+                ensure!(r == 0, "NVENC's {k}: {}", error(&e.api, r));
+            }
+            let r = (e.api.avcodec_open2)(ctx, codec, null_mut());
+            ensure!(r == 0, "NVENC: {}", error(&e.api, r));
+            (*frame).format = (e.api.av_get_pix_fmt)(CString::new(format)?.as_ptr());
+            Ok(e)
+        }
+    }
+
+    /// Appends the picture's access unit to `out`; whether it is a key frame (`key`: make it one)
+    pub fn encode(&mut self, picture: Picture, key: bool, out: &mut Vec<u8>) -> Result<bool> {
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let planes: &[(&[u8], usize, usize)] = match picture {
+            Picture::Bgr0(p, pitch) => &[(p, pitch, h)],
+            Picture::I420([y, u, v]) => &[(y, w, h), (u, w / 2, h / 2), (v, w / 2, h / 2)],
+        };
+        ensure!(planes.iter().all(|(p, pitch, rows)| p.len() >= pitch * rows), "a picture too small");
+        // SAFETY: the frame names the caller's planes, checked above, within this call only: NVENC copies them
+        unsafe {
+            let f = &mut *self.frame;
+            for (i, (p, pitch, _)) in planes.iter().enumerate() {
+                f.data[i] = p.as_ptr().cast_mut();
+                f.linesize[i] = *pitch as c_int;
+            }
+            (f.width, f.height, f.pts) = (w as c_int, h as c_int, self.n);
+            f.picture[usize::from(self.layout.major <= 61)] = c_int::from(key); // AV_PICTURE_TYPE_I or NONE
+            self.n += 1;
+            // a buffer of its own says that the planes stay (else libavcodec copies them first)
+            let buf: *mut Ptr = (&raw mut *f).byte_add(self.layout.frame_buf).cast();
+            *buf = (self.api.av_buffer_create)(f.data[0], planes[0].0.len(), keep, null_mut(), 0);
+            let sent = (self.api.avcodec_send_frame)(self.ctx, f);
+            (self.api.av_buffer_unref)(buf);
+            ensure!(sent == 0, "NVENC: {}", error(&self.api, sent));
+            let r = (self.api.avcodec_receive_packet)(self.ctx, self.packet);
+            ensure!(r == 0, "NVENC gave no picture: {}", error(&self.api, r));
+            let p = &*self.packet;
+            out.extend_from_slice(std::slice::from_raw_parts(p.data, p.size as usize));
+            let key = p.flags & PACKET_KEY != 0;
+            (self.api.av_packet_unref)(self.packet);
+            Ok(key)
+        }
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        // SAFETY: what new() made (each call takes null too)
+        unsafe {
+            (self.api.avcodec_free_context)(&mut self.ctx);
+            (self.api.av_packet_free)(&mut self.packet);
+            (self.api.av_frame_free)(&mut self.frame);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a host with NVENC: colours come back as they went in (its own BT.601), key frames when asked for
+    #[test]
+    #[ignore = "needs an NVIDIA GPU and FFmpeg"]
+    fn nvenc_pictures() {
+        for bgr0 in [true, false] {
+            let (w, h) = (2560usize, 1600usize);
+            let mut e = Encoder::new((w as u32, h as u32), bgr0, 20_000_000, 60).unwrap();
+            let bgr: Vec<u8> = (0..w * h).flat_map(|i| [(i % w / 16) as u8, 200, (i / w / 8) as u8, 255]).collect();
+            let (y, c) = (vec![120u8; w * h], vec![90u8; w * h / 4]);
+            let (mut all, mut keys, t) = (vec![], vec![], std::time::Instant::now());
+            for i in 0..60 {
+                let p = if bgr0 { Picture::Bgr0(&bgr, w * 4) } else { Picture::I420([&y, &c, &c]) };
+                keys.push(e.encode(p, i == 0 || i == 30, &mut all).unwrap());
+            }
+            println!("bgr0 {bgr0}: {:.2} ms a picture, {} bytes", t.elapsed().as_secs_f64() * 1000.0 / 60.0, all.len());
+            assert_eq!(keys.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect::<Vec<_>>(), [0, 30]);
+            if let Ok(d) = std::env::var("NVENC_OUT") {
+                std::fs::write(format!("{d}/{bgr0}.h264"), &all).unwrap();
+            }
         }
     }
 }

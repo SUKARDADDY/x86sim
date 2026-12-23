@@ -97,7 +97,9 @@ class Engine {
     this.quality = p.quality ?? 1;
     // Resolution: Auto (0, the room's width) until Sharp (1, twice that) is chosen (wantWidth)
     this.res = p.res ?? 0;
-    this.fps = p.fps ?? 30;
+    // 0: not chosen: the server's, by what encodes the stream (its hello says which)
+    this.fpsWant = p.fps ?? 0;
+    this.fps = this.fpsWant || 30;
     this.volume = p.volume ?? 0.8;
     this.duoOK = !!(window.Duo3D && window.Duo3D.supported());
     // desynchronized: frames reach the screen without waiting for the compositor (?nodesync for screenshot tools, which
@@ -162,11 +164,11 @@ class Engine {
     this.fit();
   }
 
-  save() { try { localStorage.setItem("x86sim_prefs", JSON.stringify({ codec: this.codec, quality: this.quality, res: this.res, fps: this.fps, volume: this.volume })); } catch {} }
+  save() { try { localStorage.setItem("x86sim_prefs", JSON.stringify({ codec: this.codec, quality: this.quality, res: this.res, fps: this.fpsWant || undefined, volume: this.volume })); } catch {} }
   setQuality(q) { this.quality = q; this.save(); this.connect(); }
   setRes(r) { this.res = r; this.save(); this.connect(); }
   setCodec(c) { this.codec = c; this.save(); this.connect(); }
-  setFps(f) { this.fps = f; this.save(); this.connect(); }
+  setFps(f) { this.fps = this.fpsWant = f; this.save(); this.connect(); }
   setVolume(v) { this.volume = v; if (this.gain) this.gain.gain.value = v; this.save(); }
 
   send(o) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
@@ -242,8 +244,11 @@ class Engine {
     c.style.cursor = !this.info?.mouse ? "" : !m ? "default" : !m.png ? "none" : `image-set(url("data:image/png;base64,${m.png}") ${m.px / (m.w * k)}x) ${m.x * k} ${m.y * k}, default`;
   }
   setSize(w, hh) {
-    const c = this.o.canvas;
-    if (c.width !== w || c.height !== hh) { c.width = w; c.height = hh; }
+    const c = this.o.canvas, room = this.roomWidth();
+    // a picture larger than its place (the device's own size, from a GPU's encoder) is scaled here, once and well: the
+    // browser scales a canvas from four pixels only, which breaks up text shown at less than half its size
+    const cw = room && w > room ? room : w, ch = Math.round((hh * cw) / w);
+    if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; this.ctx2d.imageSmoothingQuality = "high"; }
     if (w !== this.fw || hh !== this.fh) { this.fw = w; this.fh = hh; this.fit(); }
   }
   wantWidth() {
@@ -270,6 +275,15 @@ class Engine {
     }
     if (room) return Math.max(240, Math.floor(Math.min(cap, room) / 16) * 16);
     return Math.max(240, Math.min(cap, Math.round(css / 16) * 16));
+  }
+
+  // On this machine or its network, with the resolution on Auto: the device's own width too, for a server that encodes on
+  // a GPU to send instead
+  ownSize() {
+    const near = /^(localhost|127\..*|\[::1\]|10\..*|192\.168\..*|172\.(1[6-9]|2\d|3[01])\..*|.*\.local)$/.test(location.hostname);
+    const scr = { ...this.phoneInfo, ...this.info }.screen;
+    if (!near || this.res !== 0 || this.duo || !Array.isArray(scr)) return "";
+    return `&own=${this.fw > this.fh || scr[0] > scr[1] ? Math.max(scr[0], scr[1]) : Math.min(scr[0], scr[1])}`;
   }
 
   // ---- stats
@@ -301,7 +315,7 @@ class Engine {
   }
   draw(src, w, hh, arrive) {
     this.setSize(w, hh);
-    this.ctx2d.drawImage(src, 0, 0, w, hh);
+    this.ctx2d.drawImage(src, 0, 0, this.o.canvas.width, this.o.canvas.height);
     this.frames++;
     this.setScreen("live");
     window.__x86simLat = { arrive, drawn: performance.now(), n: ++this.drawnN };
@@ -446,7 +460,7 @@ class Engine {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const w = (this.connW = this.wantWidth());
     if (this.duo) this.duo.reset();
-    const u = `${proto}//${location.host}/ws/${encodeURIComponent(this.o.id)}?codec=${this.codec}&w=${w}&q=${this.quality}&fps=${this.fps}` + (this.duoOK ? `&duo=1&w2=${Math.round((w * 0.6) / 16) * 16}` : "") + (TOKEN() ? "&t=" + encodeURIComponent(TOKEN()) : "");
+    const u = `${proto}//${location.host}/ws/${encodeURIComponent(this.o.id)}?codec=${this.codec}&w=${w}&q=${this.quality}&fps=${this.fpsWant}` + this.ownSize() + (this.duoOK ? `&duo=1&w2=${Math.round((w * 0.6) / 16) * 16}` : "") + (TOKEN() ? "&t=" + encodeURIComponent(TOKEN()) : "");
     const ws = (this.ws = new WebSocket(u));
     ws.binaryType = "arraybuffer";
     ws.onopen = () => { this.retry = 0; if (this.soundOn) { this.nextT = 0; this.send({ t: "audio", on: true, codec: this.aCodec }); } };
@@ -477,6 +491,7 @@ class Engine {
       if (m.build && window.__x86simBuild && m.build !== window.__x86simBuild) { location.reload(); return; }
       if (m.build) window.__x86simBuild = m.build;
       this.info = { ...this.info, ...m };
+      this.fps = m.fps ?? this.fps;
       this.o.wrap.classList.toggle("watch", m.platform === "watchos");
       this.o.wrap.classList.toggle("tv", m.platform === "tvos" || m.platform === "xros");
       // in 3D only when the server has Apple's model (model3d); without it the server streams the screen shown, flat
