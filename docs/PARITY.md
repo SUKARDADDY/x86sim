@@ -38,6 +38,7 @@ entitlement-gated services) is not counted as an x86Sim gap.
 | Install a simulator `.app` | `x86sim install`, MCP `app_install`, drop on the hub's Devices page | same | regression apps, sdkcov |
 | Install a device build (`.ipa`, `.xcarchive`, device `.app`) | converted on install: Mach-O platform retagged, `Info.plist` platform keys, ad-hoc re-sign keeping entitlements; Metal libraries keep their device triple and get the simulator's when loaded (libsimshim) | better (simctl installs simulator builds only) | `tests/apps/build-ipa.sh` fixture (embedded fat framework, entitlements) |
 | App Store downloads | refused: FairPlay-encrypted | same (neither runs them) | refused in code (`LC_ENCRYPTION_INFO` cryptid 1) |
+| An app with the `audio` background mode, in the background | runs on while it plays; suspended when it plays nothing, or 2 s after its sound ended, so jetsam can reclaim it (Maps and Health hold about 1 GB each) | differs: Apple's simulator never suspends such an app; a device does when it stops playing | a 20 s and a 45 s tone on iOS 27.2, the same app on Apple's simulator (2026-12-22) |
 | Launch with arguments, environment, `--console`, `--terminate-running-process` | `x86sim launch` (`SIMCTL_CHILD_*` too) | same | regression apps |
 | Wait for a debugger (`-w`) | the app waits; `x86sim debug --launch` launches it stopped before dyld and attaches | same | `tests/lldb/run.sh` |
 | Terminate, uninstall, `listapps`, `get_app_container` | yes | same | regression apps |
