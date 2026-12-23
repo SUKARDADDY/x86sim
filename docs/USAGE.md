@@ -554,6 +554,8 @@ x86Sim runs on Windows inside WSL 2, as on any other Linux. Two things differ:
 
 **NixOS.** Run the AppImage with `appimage-run`.
 - **Vulkan:** the drivers in `/run/opengl-driver` are found by themselves.
+- **X11 libraries:** a phone needs libX11, libXrandr and libXext, also on a computer without X. A minimal container
+  image may lack them (Debian, Ubuntu: `libx11-6 libxrandr2 libxext6`); `x86sim check` names the missing ones.
 - **No-root mode** needs `/opt` to exist, and NixOS has none. Create it once with `sudo mkdir /opt`, or permanently
   with `systemd.tmpfiles.rules = [ "d /opt 0755 root root -" ];`. Without it, Setup offers the install that asks for
   your password.
