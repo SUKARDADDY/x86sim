@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -69,7 +70,6 @@ int main(int argc, char **argv) {
     lg = fopen(lp, "a");
     snprintf(mk, sizeof mk, "%s.building", hp);
     snprintf(small, sizeof small, "%s.small", hp);
-    snprintf(tmp, sizeof tmp, "%s.tmp.%d", hp, getpid());
     int mfd = open(map, O_RDONLY | O_CLOEXEC);
     struct stat ms, hs;
     if (mfd < 0 || fstat(mfd, &ms) != 0 || ms.st_size <= 0) { logf_("no map %s%llu%llu", map, 0, 0); return 1; }
@@ -83,6 +83,9 @@ int main(int argc, char **argv) {
     setsid();
     if (nice(10) == -1) {}
     if (!take_marker(mk)) return 0;
+    unsigned long long rnd = 0;  // phones' pid namespaces repeat a pid (#843)
+    if (getrandom(&rnd, sizeof rnd, 0) != (ssize_t)sizeof rnd) rnd = 0;
+    snprintf(tmp, sizeof tmp, "%s.tmp.%d.%016llx", hp, getpid(), rnd);
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     // other layouts' copies (mapped ones stay alive until their processes exit)
@@ -97,7 +100,7 @@ int main(int argc, char **argv) {
     }
     int ok = 0;
     unsigned long long pmd_kb = 0, done = 0;
-    int w = open(tmp, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int w = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
     if (w >= 0 && ftruncate(w, (off_t)len) == 0) {
         unsigned char *m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, w, 0);
         if (m != MAP_FAILED) {
