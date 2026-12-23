@@ -57,8 +57,9 @@ com.apple.MobileAsset.DownloadService.Builtin,siriactionsd,assetsubscriptiond,Ap
 /// voice database), or slowing every Settings open (assistantd, Launch 1)
 const RESIDENT: &str = "UserFontManager,fontservicesd,nsurlsessiond,axassetsd,assistantd";
 /// RESIDENT on a retail device: its first boot really migrates, the migrator looks clean and idle for minutes meanwhile,
-/// and killed it starts over (iOS 27.3.1 stayed at the Apple logo). A simulator's has nothing to do: DEMAND
-const RETAIL_RESIDENT: &str = "com.apple.datamigrator";
+/// and killed it starts over (iOS 27.3.1 stayed at the Apple logo; a simulator's has nothing to do: DEMAND). The
+/// location daemon waits for the next fix in the kernel, and launchd starts it again at once
+const RETAIL_RESIDENT: &str = "com.apple.datamigrator,idroid-location";
 /// reclaimed even while dirty (an XPC transaction nobody ends; RAM 4, RAM 10)
 const DIRTY_OK: &str = "siriactionsd,corespeechd";
 /// system apps and UI angels: never reclaimed, never "the app in front" (Platforms 1/2, RAM 14: visionOS shell apps,
