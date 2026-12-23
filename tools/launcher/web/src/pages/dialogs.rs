@@ -117,6 +117,9 @@ fn AddDevice(onclose: EventHandler<()>) -> Element {
 
 /// A model's family, as the picker groups and filters them
 fn family(x: &Value) -> &'static str {
+    if x["retail"] == true {
+        return "retail";
+    }
     match x["platform"].as_str() {
         Some("tvos") => "tv",
         Some("watchos") => "watch",
@@ -126,7 +129,8 @@ fn family(x: &Value) -> &'static str {
     }
 }
 
-const FAMILIES: [(&str, &str, &str); 5] = [("iphone", "iPhone", "iPhone"), ("ipad", "iPad", "iPad"), ("tv", "TV", "Apple TV"), ("watch", "Watch", "Apple Watch"), ("vision", "Vision", "Apple Vision Pro")];
+const FAMILIES: [(&str, &str, &str); 6] =
+    [("iphone", "iPhone", "iPhone"), ("ipad", "iPad", "iPad"), ("tv", "TV", "Apple TV"), ("watch", "Watch", "Apple Watch"), ("vision", "Vision", "Apple Vision Pro"), ("retail", "Retail", "iPhone firmware (retail)")];
 
 /// The model to add: a search, the family, and the models (one radio group, by family); a model no installed version
 /// takes says Not downloaded (the version field offers the download)
@@ -148,7 +152,18 @@ fn ModelPicker(list: Vec<Value>, value: String, onchange: EventHandler<String>) 
             div { class: "flex flex-wrap items-center gap-2",
                 input { r#type: "search", class: "input min-w-0 flex-[1_1_12rem]", placeholder: "Search models", "aria-label": "Search models", "aria-controls": "{lid}",
                     autocomplete: "off", spellcheck: "false", autofocus: true, value: "{q}", oninput: move |e| q.set(e.value()) }
-                Seg { items: seg, value: fam(), label: "Family", onchange: move |f: String| fam.set(f) }
+                Seg { items: seg, value: fam(), label: "Family", onchange: {
+                    let (list, value) = (list.clone(), value.clone());
+                    move |f: String| {
+                        // the picked model is not in the family now shown: the family's first is
+                        if f != "all" && !list.iter().any(|x| x["name"] == value.as_str() && family(x) == f) {
+                            if let Some(n) = list.iter().find(|x| family(x) == f).and_then(|x| x["name"].as_str()) {
+                                onchange.call(n.to_string());
+                            }
+                        }
+                        fam.set(f)
+                    }
+                } }
             }
             div { id: "{lid}", role: "radiogroup", "aria-labelledby": "{lid}-label", class: "max-h-72 overflow-y-auto rounded-lg border", "data-scroll": "1",
                 if groups.is_empty() { Empty { text: "No model matches" } }

@@ -23,6 +23,7 @@ the x86sim fork (SSH for the ones in the first part of the table, HTTPS for the 
 | `external/darling/src/external/sqlite` | git@github.com:x86sim/darling-sqlite.git | darlinghq/darling-sqlite (`master`) | `3472e256` |
 | `external/metal2vulkan` | git@github.com:x86sim/metal2vulkan.git | steelbrain/metal2vulkan (`master`) | `32621de6` |
 | `external/dynarmic` | git@github.com:x86sim/dynarmic.git | azahar-emu/dynarmic | - |
+| `external/idroid` | git@github.com:x86sim/iDroid.git | tiann/iDroid (`main`) | `d88e53e` |
 | `external/darling/src/external/foundation` | https://github.com/x86sim/darling-foundation.git | darlinghq/darling-foundation (`master`) | - |
 | `external/darling/src/external/corefoundation` | https://github.com/x86sim/darling-corefoundation.git | darlinghq/darling-corefoundation (`master`) | - |
 | `external/darling/src/external/swift` | https://github.com/x86sim/darling-swift.git | darlinghq/darling-swift (`master`) | - |
@@ -42,6 +43,14 @@ merge commits, which only the fork has. darling's `src/external/dynarmic` is not
 2026-12-11*). AssetKit carries our actool 27.2 parity work (tvOS brand assets, Icon Composer, color spaces, ...);
 darling-swift can build it as a private catalog writer (`DARLING_ASSETKIT`, off in x86Sim's builds: nothing uses it),
 and `tools/dev/actool` (`x86sim dev`'s actool) takes it by SwiftPM at the commit in its `Package.swift`.
+
+iDroid (`external/idroid`, GPL-3.0) is the stand-in for XNU that retail devices run Apple's iPhone firmware on
+([RETAIL.md](RETAIL.md)). Its `x86sim` branch ports `ikernel` to x86-64 hosts: guest code runs under
+`external/dynarmic` (`kernel/jit.cpp`, built in with `-DIDROID_DYNARMIC`; `kernel/jit_fp16.cpp` comes from
+`linux/arm64jit/fp16.cpp`), and `--jit-cache` saves translations. iDroid's own contribution rules (DCO sign-off, its
+clean-room policy) apply to changes sent to tiann/iDroid, not to this branch. The retail build also needs dynarmic's
+`x86sim-retail` branch (`x86sim` plus `Jit::ResetSharedLockInChild`: a fork child re-creates the translation lock its
+parent held across fork). Nothing libarm64jit uses changes there; merge it into `x86sim` before pushing this repo.
 
 metal2vulkan is dual-licensed GPL-2.0-or-later OR LGPL-3.0-or-later; LICENSE files are kept.
 

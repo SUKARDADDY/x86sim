@@ -88,6 +88,9 @@ pub fn SidePanels() -> Element {
     let platform = hl["platform"].as_str().map(String::from).or(phone.as_ref().map(|p| p.platform.clone())).unwrap_or_default();
     let two = hl["two_screens"] == true;
     let link_one = h.me.read().phone.is_some();
+    // a retail device runs Apple's firmware: no simulator services (network capture, accessibility reader, Web
+    // Inspector's simulator relay, feature toggles, CoreSimulator pairing)
+    let sim = !phone.as_ref().is_some_and(|p| p.retail);
     let owner = h.owner();
     rsx! {
         Overview {}
@@ -95,17 +98,17 @@ pub fn SidePanels() -> Element {
         if control && platform == "ios" && two { Fold { id: "hinge", title: "Hinge", default_open: true, HingePanel {} } }
         Group { title: "Inspect",
             if control { Logs {} }
-            if control && platform == "ios" { Network {} }
-            Fold { id: "ax", title: "Accessibility", AxPanel {} }
-            if control && platform != "watchos" { Fold { id: "web", title: "Web Inspector", WebPanel {} } }
+            if control && platform == "ios" && sim { Network {} }
+            if sim { Fold { id: "ax", title: "Accessibility", AxPanel {} } }
+            if control && platform != "watchos" && sim { Fold { id: "web", title: "Web Inspector", WebPanel {} } }
             Fold { id: "perf", title: "Performance", Perf {} }
         }
         if control {
             Group { title: "Device",
-                if platform == "ios" { Features {} }
+                if platform == "ios" && sim { Features {} }
                 Gpu {}
-                Simulate {}
-                if platform == "ios" || platform == "watchos" { Location {} }
+                if sim { Simulate {} }
+                if (platform == "ios" || platform == "watchos") && sim { Location {} }
                 crate::pages::limits::DeviceLimits {}
                 if owner { Advanced { phone: phone.clone() } }
                 if !link_one && phone.as_ref().is_some_and(|p| p.pairable) { PairFold { phone: phone.clone().unwrap_or_default() } }

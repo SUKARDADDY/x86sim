@@ -1,6 +1,6 @@
 # x86Sim: build the AppImage (reusable; called by ci.yml and release.yml). Everything is built from source on the
 # runner; nothing from Apple is present or downloaded (the iOS runtime is fetched by each user's own setup wizard).
-# Each component (Darling + arm64host, arm64jit, mtlvk, launcher, lavapipe) is cached under a key of its own inputs
+# Each component (Darling + arm64host, arm64jit, mtlvk, launcher, retail, lavapipe) is cached under a key of its own inputs
 # (build/release/ci.sh keys): a run builds only the components whose inputs changed, checks out only their submodules,
 # and frees disk / installs the toolchain only for what it builds. The run's summary lists what was built or cached.
 name: build
@@ -82,6 +82,14 @@ jobs:
           path: build/release/out/parts/launcher
           key: ${{ steps.keys.outputs.launcher }}
 
+      - name: Cached retail
+        id: retail
+        if: ${{ !inputs.fresh }}
+        uses: actions/cache/restore@v4
+        with:
+          path: build/release/out/parts/retail
+          key: ${{ steps.keys.outputs.retail }}
+
       - name: Cached lavapipe
         id: lavapipe
         if: ${{ !inputs.fresh }}
@@ -104,19 +112,20 @@ jobs:
           HIT_arm64jit: ${{ steps.arm64jit.outputs.cache-hit }}
           HIT_mtlvk: ${{ steps.mtlvk.outputs.cache-hit }}
           HIT_launcher: ${{ steps.launcher.outputs.cache-hit }}
+          HIT_retail: ${{ steps.retail.outputs.cache-hit }}
           HIT_lavapipe: ${{ steps.lavapipe.outputs.cache-hit }}
           HIT_dscbuilder: ${{ steps.dscbuilder.outputs.cache-hit }}
           PACK: ${{ inputs.pack }}
         run: |
           rest= hits= cc= rust= any=
           { echo "| component | |"; echo "|---|---|"; } >> "$GITHUB_STEP_SUMMARY"
-          for c in darling arm64jit mtlvk launcher lavapipe dscbuilder; do
+          for c in darling arm64jit mtlvk launcher retail lavapipe dscbuilder; do
             eval hit=\$HIT_$c
             if [ "$hit" = true ]; then
               hits="$hits $c"; b=false; echo "| $c | cached |" >> "$GITHUB_STEP_SUMMARY"
             else
               b=true any=true; echo "| $c | **built** |" >> "$GITHUB_STEP_SUMMARY"
-              case $c in darling|arm64jit|dscbuilder) cc=true ;; mtlvk|launcher) rust=true ;; esac
+              case $c in darling|arm64jit|retail|dscbuilder) cc=true ;; mtlvk|launcher) rust=true ;; esac
               [ $c = darling ] || rest="$rest $c"
             fi
             echo "$c=$b" >> "$GITHUB_OUTPUT"
@@ -137,13 +146,15 @@ jobs:
           B_DARLING: ${{ steps.plan.outputs.darling }}
           B_ARM64JIT: ${{ steps.plan.outputs.arm64jit }}
           B_MTLVK: ${{ steps.plan.outputs.mtlvk }}
+          B_RETAIL: ${{ steps.plan.outputs.retail }}
           PACK: ${{ inputs.pack }}
         run: |
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           git config --global url."https://github.com/".insteadOf "ssh://git@github.com/" --add
           git submodule sync
           [ "$B_MTLVK" != true ] || git submodule update --init --depth 1 --jobs 8 external/metal2vulkan
-          [ "$B_ARM64JIT" != true ] || build/submodules.sh --depth 1 --jobs 8 external/dynarmic
+          [ "$B_ARM64JIT" != true ] && [ "$B_RETAIL" != true ] || build/submodules.sh --depth 1 --jobs 8 external/dynarmic
+          [ "$B_RETAIL" != true ] || git submodule update --init --depth 1 external/idroid
           if [ "$B_DARLING" = true ]; then
             # Darling's ICU keeps its data archive (icudt78l.dat.xz) in Git LFS: the checkout must run the LFS filter
             git lfs install
@@ -232,6 +243,12 @@ jobs:
         with:
           path: build/release/out/parts/launcher
           key: ${{ steps.keys.outputs.launcher }}
+      - name: Save retail
+        if: steps.plan.outputs.retail == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/release/out/parts/retail
+          key: ${{ steps.keys.outputs.retail }}
       - name: Save lavapipe
         if: steps.plan.outputs.lavapipe == 'true'
         uses: actions/cache/save@v4

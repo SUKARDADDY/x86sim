@@ -1,0 +1,149 @@
+#!/bin/sh
+# Retail devices' host programs, from external/idroid (x86sim's fork of iDroid, branch x86sim): ikernel (iDroid's
+# stand-in for XNU, which runs Apple's unmodified iPhone firmware; guest arm64 code runs under external/dynarmic) and
+# fwprep (prepares the firmware: unpacks the System volume and the OS cryptex, patches the shared cache, writes the
+# IOKit registry, makes a Data volume). docs/RETAIL.md.
+#   build/retail.sh [dest]   dest default build/retail/target (the checkout's copy; the core finds it there,
+#                            core/src/retail/mod.rs `bin`); release AppImages carry both in their bin/
+#   RETAIL_BUILD             CMake build dir (default $X86SIM_SCRATCH/retail/build-ikernel)
+#   GO                       a Go toolchain at least as new as fwprep's go.mod asks (default: `go` on PATH if new
+#                            enough, else Go $GO_VER downloaded once into $X86SIM_SCRATCH/retail/go, sha256 checked)
+# Needs cmake, ninja, clang / clang++ (C++20), curl, tar, patch; for the GPU part also cargo (rustup), unzip and
+# X11's development headers (build/release/deps-ubuntu.sh). RETAIL_GPU=0 builds without the GPU part.
+set -e
+X=$(cd "$(dirname "$0")/.." && pwd)
+X86SIM_ROOT=$X; . "$X/cli/lib/config.sh"
+DEST=$(mkdir -p "${1:-$X/build/retail/target}" && cd "${1:-$X/build/retail/target}" && pwd)
+B=${RETAIL_BUILD:-$X86SIM_SCRATCH/retail/build-ikernel}
+SRC=$X/external/idroid
+DYN=$X/external/dynarmic
+GO_VER=${GO_VER:-1.27.5}
+GO_SHA=${GO_SHA:-174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91}
+[ -f "$SRC/CMakeLists.txt" ] || { echo "retail: external/idroid is not checked out (make submodules)" >&2; exit 1; }
+[ -f "$DYN/CMakeLists.txt" ] || { echo "retail: external/dynarmic is not checked out (make submodules)" >&2; exit 1; }
+for t in cmake ninja clang clang++ curl tar patch; do
+	command -v "$t" >/dev/null || { echo "retail: $t is needed (see the top of build/retail.sh)" >&2; exit 1; }
+done
+
+# ikernel: static, with dynarmic built in (iDroid's CMakeLists.txt: IDROID_DYNARMIC on a non-arm64 host)
+CC_LAUNCH=$(command -v ccache || true)
+if [ ! -f "$B/build.ninja" ]; then
+	mkdir -p "$B"
+	cmake -S "$SRC" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+		-DIDROID_DYNARMIC="$DYN" ${CC_LAUNCH:+-DCMAKE_C_COMPILER_LAUNCHER=$CC_LAUNCH -DCMAKE_CXX_COMPILER_LAUNCHER=$CC_LAUNCH} \
+		> "$B/cmake.log" 2>&1 || { tail -30 "$B/cmake.log"; exit 1; }
+fi
+nice ninja -C "$B" -j"${JOBS:-$(nproc)}" ikernel
+cp "$B/ikernel" "$DEST/.ikernel.new" && mv -f "$DEST/.ikernel.new" "$DEST/ikernel"
+
+# fwprep: Go, with iDroid's patched APFS reader (tools/fwprep/with-apfs.sh); the module versions are pinned in its go.sum
+go_ok() {
+	v=$("$1" env GOVERSION 2>/dev/null | sed 's/^go//') || return 1
+	want=$(sed -n 's/^go //p' "$SRC/tools/fwprep/go.mod")
+	[ "$(printf '%s\n%s\n' "$want" "$v" | sort -V | head -1)" = "$want" ]
+}
+if [ -z "$GO" ]; then
+	if command -v go >/dev/null && go_ok go; then
+		GO=go
+	else
+		GD=$X86SIM_SCRATCH/retail/go-$GO_VER
+		if [ ! -x "$GD/bin/go" ]; then
+			mkdir -p "$X86SIM_SCRATCH/retail"
+			T=$X86SIM_SCRATCH/retail/go$GO_VER.tar.gz
+			curl -fsSL -o "$T" "https://go.dev/dl/go$GO_VER.linux-amd64.tar.gz"
+			echo "$GO_SHA  $T" | sha256sum -c --quiet || { rm -f "$T"; echo "retail: Go download checksum mismatch" >&2; exit 1; }
+			rm -rf "$GD.part" && mkdir -p "$GD.part" && tar -xzf "$T" -C "$GD.part" --strip-components=1 && mv "$GD.part" "$GD"
+			rm -f "$T"
+		fi
+		GO=$GD/bin/go
+	fi
+fi
+GODIR=$(cd "$(dirname "$GO")" 2>/dev/null && pwd) || GODIR=
+export PATH="${GODIR:+$GODIR:}$PATH" GOTOOLCHAIN=local GOFLAGS=-mod=mod
+export GOCACHE=${GOCACHE:-$X86SIM_SCRATCH/retail/gocache} GOPATH=${GOPATH:-$X86SIM_SCRATCH/retail/gopath}
+export TMPDIR=${TMPDIR:-$X86SIM_SCRATCH/retail/tmp}
+mkdir -p "$TMPDIR"
+"$SRC/tools/fwprep/with-apfs.sh" build -trimpath -o "$DEST/.fwprep.new" . && mv -f "$DEST/.fwprep.new" "$DEST/fwprep"
+# iDroid's release APK, pinned by its sha256: the guest's parts x86Sim does not build yet (they are iOS Mach-Os built
+# with Xcode: docs/WORKAROUNDS.md), taken from its assets
+APK_VER=${RETAIL_BUNDLE_VER:-v0.10}
+APK_SHA=${RETAIL_BUNDLE_SHA:-fe09ed677e39ade857a7fcdc4a50fac3e3dc64bb1caf2463c54512341d35998c}
+APK=$X86SIM_SCRATCH/retail/iDroid-$APK_VER.apk
+apk() {
+	if ! echo "$APK_SHA  $APK" | sha256sum -c --quiet 2>/dev/null; then
+		mkdir -p "$X86SIM_SCRATCH/retail"
+		curl -fsSL -o "$APK.part" "https://github.com/tiann/iDroid/releases/download/$APK_VER/iDroid-$APK_VER.apk"
+		echo "$APK_SHA  $APK.part" | sha256sum -c --quiet || { rm -f "$APK.part"; echo "retail: iDroid $APK_VER checksum mismatch" >&2; exit 1; }
+		mv "$APK.part" "$APK"
+	fi
+}
+
+# The GPU (RETAIL_GPU=0: none; docs/RETAIL.md "GPU"): Metal in the guest drawn by the host's GPU through iDroid's path,
+# reims-vgpu's paravirtual Metal device on metal2vulkan:
+# - reims-vgpu's host library, headless (the frames come back over ikernel's panel link, not in a window of its own),
+#   from the sources and patches iDroid pins (scripts/gpu-sources.sh; Rust, its rust-toolchain.toml's nightly), on
+#   x86Sim's own metal2vulkan (external/metal2vulkan, the commit this tree pins), which the simulator runs on too: it
+#   carries iDroid's whole metal2vulkan series, merged, and its floor takes a Vulkan 1.2 device such as Dozen;
+# - gpu-host (iDroid's gpu/host), built for Linux with gpu/host/linux's stand-ins for Android's window API;
+# - the guest's Metal driver, reims-graphics.bundle (an arm64e iOS Mach-O): taken from iDroid's release, pinned by its
+#   sha256, until x86Sim builds it on Linux with its own iPhoneOS SDK (docs/WORKAROUNDS.md). Its wire version must be
+#   the library's.
+# SDL3 (the library's window crate links it) needs X11's development headers, XScrnSaver's and XTest's among them
+# (build/release/deps-ubuntu.sh).
+if [ "${RETAIL_GPU:-1}" != 0 ]; then
+	command -v cargo >/dev/null && command -v unzip >/dev/null || { echo "retail: the GPU part needs cargo (rustup) and unzip (RETAIL_GPU=0 skips it)" >&2; exit 1; }
+	GS=${RETAIL_GPU_SRC:-$X86SIM_SCRATCH/retail/gpu-src}
+	mkdir -p "$GS"
+	IDROID_GPU_SRC=$GS "$SRC/scripts/gpu-sources.sh" reims-vgpu
+	# reims-vgpu's Cargo.toml takes metal2vulkan from ../metal2vulkan: x86Sim's, at the commit this tree pins, made anew
+	# when that changes (iDroid's own copy, an earlier build's, goes too: it has no stamp)
+	M2V=$GS/metal2vulkan
+	m2v_rev=$(git -C "$X" rev-parse HEAD:external/metal2vulkan)
+	if [ "$(cat "$M2V/.x86sim-stamp" 2>/dev/null)" != "$m2v_rev" ]; then
+		rm -rf "$M2V.new"
+		git clone -q --no-checkout "$X/external/metal2vulkan" "$M2V.new"
+		git -C "$M2V.new" -c advice.detachedHead=false checkout -q "$m2v_rev"
+		echo "$m2v_rev" > "$M2V.new/.x86sim-stamp"
+		rm -rf "$M2V" && mv "$M2V.new" "$M2V"
+	fi
+	GT=$X86SIM_SCRATCH/retail/gpu-target
+	(cd "$GS/reims-vgpu" && export REIMS_VGPU_HEADLESS=1 CARGO_TARGET_DIR=$GT &&
+		nice cargo rustc --release -p reims-vgpu-c --lib --crate-type cdylib --no-default-features --features vulkan \
+			-- -C link-arg=-Wl,-soname,libreims_vgpu.so &&
+		nice cargo build --release -p reims-vgpu-c -p reims-vgpu-vulkan --no-default-features --features reims-vgpu-c/vulkan \
+			--bin reims-vgpu-compile)
+	G=$DEST/gpu
+	mkdir -p "$G/bin" "$G/lib" "$X86SIM_SCRATCH/retail/gpu-inc/android" "$X86SIM_SCRATCH/retail/gpu-inc/media"
+	cp "$GT/release/libreims_vgpu_c.so" "$G/lib/.libreims_vgpu.so.new" && mv -f "$G/lib/.libreims_vgpu.so.new" "$G/lib/libreims_vgpu.so"
+	cp "$GT/release/reims-vgpu-compile" "$G/bin/.reims-vgpu-compile.new" && mv -f "$G/bin/.reims-vgpu-compile.new" "$G/bin/reims-vgpu-compile"
+	for h in android/data_space.h android/hardware_buffer.h android/native_window.h media/NdkImageReader.h; do
+		printf '#pragma once\n#include "%s"\n' "$SRC/gpu/host/linux/android_stubs.h" > "$X86SIM_SCRATCH/retail/gpu-inc/$h"
+	done
+	RVG=$GS/reims-vgpu
+	clang++ -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers \
+		-I "$X86SIM_SCRATCH/retail/gpu-inc" -I "$RVG/crates/reims-vgpu-graphics/include" -I "$RVG/crates/reims-vgpu-c/include" \
+		-I "$RVG/guest/kext/src" -I "$SRC/kernel" "$SRC/gpu/host/gpu-host.cpp" "$SRC/gpu/host/linux/android_stubs.cpp" "$SRC/gpu/host/linux/keepalive.cpp" \
+		-o "$G/bin/.gpu-host.new" -L "$G/lib" -lreims_vgpu -lpthread -ldl -Wl,-rpath,'$ORIGIN/../lib' &&
+		mv -f "$G/bin/.gpu-host.new" "$G/bin/gpu-host"
+	# the guest's Metal driver, from iDroid's release
+	apk
+	B=$X86SIM_SCRATCH/retail/bundle-$APK_VER
+	rm -rf "$B" && mkdir -p "$B" && unzip -q "$APK" 'assets/gpu/reims-graphics.bundle/*' -d "$B"
+	WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
+	[ -e "$B/assets/gpu/reims-graphics.bundle/wire-version-$WIRE" ] || { echo "retail: iDroid $APK_VER's bundle is not wire $WIRE" >&2; exit 1; }
+	rm -rf "$G/reims-graphics.bundle" && cp -a "$B/assets/gpu/reims-graphics.bundle" "$G/"
+	echo "retail: $G (gpu-host, libreims_vgpu.so, reims-graphics.bundle wire $WIRE)"
+fi
+# The guest's daemons and drivers (docs/RETAIL.md): idroid-dns (name lookups and en0's service for configd: the
+# network), idroid-installd (app installs), the speaker's HAL driver (iDroidAudio.driver). The boot puts them in the
+# device's root and registers the daemons with launchd (fwprep job).
+apk
+GD=$X86SIM_SCRATCH/retail/guest-$APK_VER
+rm -rf "$GD" && mkdir -p "$GD" && unzip -q "$APK" 'assets/daemons/*' 'assets/audio/iDroidAudio.driver/*' -d "$GD"
+rm -rf "$DEST/guest" && mkdir -p "$DEST/guest/usr/libexec" "$DEST/guest/Library/Audio/Plug-Ins/HAL"
+cp "$GD/assets/daemons/idroid-dns" "$GD/assets/daemons/idroid-installd" "$DEST/guest/usr/libexec/"
+chmod 755 "$DEST/guest/usr/libexec/"*
+cp -a "$GD/assets/audio/iDroidAudio.driver" "$DEST/guest/Library/Audio/Plug-Ins/HAL/"
+echo "retail: $DEST/guest (idroid-dns, idroid-installd, iDroidAudio.driver from iDroid $APK_VER)"
+git -C "$SRC" rev-parse HEAD > "$DEST/VERSION" 2>/dev/null || true
+echo "retail: $DEST/ikernel $DEST/fwprep"

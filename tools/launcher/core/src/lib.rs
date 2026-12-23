@@ -98,6 +98,8 @@ pub mod compare;
 pub mod config;
 pub mod hot;
 pub mod instance;
+/// Retail devices: Apple's iPhone firmware (not the Simulator runtime) under iDroid's ikernel (docs/RETAIL.md)
+pub mod retail;
 pub mod jitconf;
 pub mod json;
 pub mod limits;

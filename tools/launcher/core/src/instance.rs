@@ -49,6 +49,10 @@ pub struct Instance {
     pub udid: String,
     /// when the phone's folder was made (unix seconds; 0 if the file system doesn't record it)
     pub created: u64,
+    /// a retail device's firmware (crate::retail: Apple's iPhone firmware under iDroid's ikernel, not the Simulator
+    /// runtime); None for a simulator device
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retail: Option<String>,
 }
 
 /// Models 2: the second integrated display of a two-screen model (iPhone Duo: "LCD-1", screenID 3, 2007x2853,
@@ -413,6 +417,38 @@ pub fn load(dir: &Path) -> Instance {
         inner,
         is_default,
         created: std::fs::metadata(dir).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0),
+        retail: None,
+    }
+    .with_retail()
+}
+
+impl Instance {
+    /// A retail device (crate::retail) runs its firmware, not a runtime: what it is and whether it can boot come
+    /// from that
+    fn with_retail(mut self) -> Instance {
+        if !crate::retail::is_retail(&self.dir) {
+            return self;
+        }
+        match crate::retail::of_dir(&self.dir) {
+            Some(fw) => {
+                self.retail = Some(fw.id());
+                self.model = format!("{} (retail)", fw.model);
+                self.runtime_dir = fw.id();
+                self.runtime_root = fw.root();
+                self.runtime_present = fw.ready();
+                self.ios = fw.os();
+                self.build = fw.build.into();
+                self.platform = "ios".into();
+                self.unavailable = None;
+            }
+            None => {
+                let m: crate::retail::Marker = std::fs::read_to_string(self.dir.join(crate::retail::MARKER)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+                self.unavailable = Some(format!("its firmware {:?} is not one this x86Sim knows", m.firmware));
+                self.runtime_present = false;
+                self.retail = Some(m.firmware);
+            }
+        }
+        self
     }
 }
 
@@ -520,6 +556,8 @@ impl Phones {
 pub struct Summary {
     /// its folder (device-a64-NAME)
     pub id: String,
+    /// "simulator", or "retail": Apple's iPhone firmware itself (docs/RETAIL.md)
+    pub kind: String,
     pub name: String,
     pub model: String,
     /// its OS version
@@ -643,7 +681,8 @@ fn summaries_for(insts: Vec<Instance>, sample_ms: u64, probe: bool, poll: Poll<'
             .zip(&st)
             .zip(&paused)
             .map(|((i, s), &frozen)| {
-                let boot = s.boot_time.filter(|_| probe && s.phase == Phase::Running && s.home && !frozen);
+                // (a retail device has no simulator shell to probe: SpringBoard there is Apple's own)
+                let boot = s.boot_time.filter(|_| probe && s.phase == Phase::Running && s.home && !frozen && i.retail.is_none());
                 boot.map(|b| sc.spawn(move || (crate::liveness::check(i, b), crate::health::input(i))))
             })
             .collect();
@@ -662,7 +701,7 @@ fn summaries_for(insts: Vec<Instance>, sample_ms: u64, probe: bool, poll: Poll<'
             // past home, a phone without backboardd (Apple's launchd_sim starts it again at once) or whose input is
             // definitely down (no socket, nothing listening, SimulatorHID gone) can't be used: unresponsive
             let settled = s.uptime_s.is_some_and(|u| u > 60.0);
-            let bbd = (probe && s.phase == Phase::Running && s.home && !paused).then(|| crate::health::has_backboardd(&s.procs));
+            let bbd = (probe && s.phase == Phase::Running && s.home && !paused && i.retail.is_none()).then(|| crate::health::has_backboardd(&s.procs));
             let stuck = if !settled {
                 None
             } else if bbd == Some(false) {
@@ -683,6 +722,7 @@ fn summaries_for(insts: Vec<Instance>, sample_ms: u64, probe: bool, poll: Poll<'
             };
             Summary {
                 id: i.id.clone(),
+                kind: if i.retail.is_some() { "retail" } else { "simulator" }.into(),
                 name: i.name.clone(),
                 model: i.model.clone(),
                 os: i.ios.clone(),
@@ -933,7 +973,7 @@ fn scan_pids(pids: impl Iterator<Item = u32>) -> HashMap<u32, ProcRow> {
     for pid in pids {
         // a zombie has ended (only its exit status waits for its parent): not a process of any phone
         let Some(crate::boot::proc::Stat { comm, ppid, pgid, ticks, start: start_ticks, .. }) = crate::boot::proc::Proc(pid).stat().filter(|s| !s.gone()) else { continue };
-        let cmd = if matches!(comm.as_str(), "launchd_sim" | "darlingserver" | "mtlvk" | crate::boot::COMM) { crate::fsx::read(&format!("/proc/{pid}/cmdline")).replace('\0', " ") } else { String::new() };
+        let cmd = if matches!(comm.as_str(), "launchd_sim" | "darlingserver" | "mtlvk" | crate::boot::COMM | crate::retail::COMM) { crate::fsx::read(&format!("/proc/{pid}/cmdline")).replace('\0', " ") } else { String::new() };
         m.insert(pid, ProcRow { comm, ppid, pgid, cmd, ticks, start_ticks });
     }
     m
@@ -943,7 +983,8 @@ fn scan_pids(pids: impl Iterator<Item = u32>) -> HashMap<u32, ProcRow> {
 /// process tree at that child would reset the reported uptime and lose the rest of the phone.
 fn launchd_in(rows: &HashMap<u32, ProcRow>, dirs: &[String]) -> Option<u32> {
     let markers: Vec<String> = dirs.iter().map(crate::devlife::launchd_marker).collect();
-    let matches = |r: &ProcRow| r.comm == "launchd_sim" && markers.iter().any(|m| r.cmd.contains(m));
+    // a retail device's boot (crate::retail::run) stands for its launchd_sim: its tree is the device's processes
+    let matches = |r: &ProcRow| (r.comm == "launchd_sim" && markers.iter().any(|m| r.cmd.contains(m))) || crate::retail::is_boot(&r.comm, &r.cmd, dirs);
     rows.iter().find(|(_, r)| matches(r) && !rows.get(&r.ppid).is_some_and(matches)).map(|(&pid, _)| pid)
 }
 
@@ -1001,6 +1042,7 @@ fn may_run(inst: &Instance, forms: &[String], starting: &std::collections::HashS
         || crate::boot::container::darlingserver_recorded(&inst.prefix)
         || forms.iter().any(|f| starting.contains(f))
         || in_default_dirs(forms)
+        || (inst.retail.is_some() && crate::retail::boot_pid(&inst.state_dir, &inst.dir).is_some())
 }
 
 /// The default state dir (var/run-a64) names this phone: a boot by hand with the default dirs runs it
@@ -1431,6 +1473,10 @@ pub fn start_wait(inst: &Instance, others: &[Status], wait_s: u64) -> Result<u32
 
 /// `start_wait` as `who` in the queue (crate::queue): its group and priority decide its place among those waiting
 pub fn start_as(inst: &Instance, others: &[Status], wait_s: u64, who: &crate::queue::Who) -> Result<u32> {
+    if inst.retail.is_some() {
+        anyhow::ensure!(inst.unavailable.is_none(), "{} is unavailable: {}", inst.name, inst.unavailable.as_deref().unwrap_or(""));
+        return crate::retail::start(inst);
+    }
     if !crate::sim::is_device(&inst.dir) {
         return Err(crate::sim::no_device(&inst.dir));
     }
@@ -1515,6 +1561,10 @@ fn start_one(inst: &Instance, others: &[Status], mtlvk_wait: Option<&Path>) -> R
 /// whichever phone started it); a restart keeps it (`restart`).
 /// A device of a pair set to go together (crate::pairs) stops its running partner too, side by side.
 pub fn stop(inst: &Instance, st: Option<&Status>) -> Result<()> {
+    if inst.retail.is_some() {
+        let _ = crate::queue::stopped(&inst.dir);
+        return crate::retail::stop(inst);
+    }
     // stopped for good: its holder's slot goes with it (a holder that stops its own device to start it again, a
     // pool's reset, keeps it)
     let _ = crate::queue::stopped(&inst.dir);
@@ -1677,7 +1727,8 @@ pub fn delete(inst: &Instance, st: Option<&Status>) -> Result<()> {
     for p in plan.iter().filter(|p| p.symlink_metadata().is_ok()) {
         let r = if !p.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             std::fs::remove_file(p)
-        } else if p == &inst.prefix && *p == own_prefix(&inst.id) {
+        } else if (p == &inst.prefix && *p == own_prefix(&inst.id)) || p == &inst.dir {
+            // (a retail device's Data volume, and its overlay's work folder, hold folders without the owner's write permission)
             remove_own_tree(p)
         } else {
             std::fs::remove_dir_all(p)

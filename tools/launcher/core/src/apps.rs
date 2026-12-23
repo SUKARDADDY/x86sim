@@ -200,6 +200,12 @@ fn install_app(dev: &Path, app: &Path) -> Result<String> {
 /// Installs an .app, .ipa, .xcarchive, zip / tarball or http(s) URL of one on a running device (simctl install):
 /// a device build is made a simulator .app first (crate::devapp; FairPlay-encrypted App Store apps are refused)
 pub fn install_at(dev: &Path, input: &str) -> Result<Installed> {
+    // a retail device: its own installer takes the .ipa / .app as it is (crate::retail::install)
+    if crate::retail::is_retail(dev) {
+        let src = crate::devapp::fetch(input)?;
+        let (bundle_id, answer) = crate::retail::install::install(&crate::instance::load(dev), &src)?;
+        return Ok(Installed { bundle_id, answer, build: None, notes: vec![], converted: None });
+    }
     crate::simctl::need_booted(&Dev::new(dev))?;
     let src = crate::devapp::fetch(input)?;
     let work = crate::devapp::work_dir().join(format!("install-{}-{}", std::process::id(), crate::simctl::rand_hex(8)));

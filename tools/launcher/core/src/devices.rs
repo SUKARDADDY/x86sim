@@ -109,7 +109,12 @@ pub fn list() -> Vec<[String; 6]> {
             let g = |k: &str| env.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).unwrap_or("").to_string();
             let model = g("SIMULATOR_MODEL_IDENTIFIER");
             let (plat, ver) = crate::sim::parse_runtime_dir(&runtime_dir(&p)).map(|(p, v, _)| (platform_name(p), v)).unwrap_or(("iOS", "?".into()));
-            [d, names.get(&model).cloned().unwrap_or(model), format!("{}x{}", g("SIMULATOR_MAINSCREEN_WIDTH"), g("SIMULATOR_MAINSCREEN_HEIGHT")), plat.into(), ver, g("SIMULATOR_DEVICE_NAME")]
+            // a retail device: its firmware's model and version (and "retail" for the kind)
+            let (plat, ver, name) = match crate::retail::of_dir(&p) {
+                Some(fw) => ("iOS (retail)", fw.version.to_string(), fw.model.to_string()),
+                None => (plat, ver, names.get(&model).cloned().unwrap_or(model)),
+            };
+            [d, name, format!("{}x{}", g("SIMULATOR_MAINSCREEN_WIDTH"), g("SIMULATOR_MAINSCREEN_HEIGHT")), plat.into(), ver, g("SIMULATOR_DEVICE_NAME")]
         })
         .collect()
 }

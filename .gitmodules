@@ -11,3 +11,7 @@
 	path = external/dynarmic
 	url = git@github.com:x86sim/dynarmic.git
 	branch = x86sim
+[submodule "external/idroid"]
+	path = external/idroid
+	url = git@github.com:x86sim/iDroid.git
+	branch = x86sim

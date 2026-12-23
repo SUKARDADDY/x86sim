@@ -340,6 +340,10 @@
         "installed": {
           "type": "boolean"
         },
+        "kind": {
+          "description": "\"simulator\", or \"retail\": Apple's iPhone firmware itself (docs/RETAIL.md)",
+          "type": "string"
+        },
         "locked": {
           "description": "locked: SpringBoard's Lock Screen is up (sim_system unlock); None: not known (not running, its shell does\nnot say, or it does not answer now). From the liveness probe, at most a few seconds old",
           "type": [
@@ -416,6 +420,7 @@
       },
       "required": [
         "id",
+        "kind",
         "name",
         "model",
         "os",
