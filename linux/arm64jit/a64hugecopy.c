@@ -10,14 +10,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/random.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -84,18 +83,9 @@ int main(int argc, char **argv) {
     setsid();
     if (nice(10) == -1) {}
     if (!take_marker(mk)) return 0;
-    {
-        uint64_t rnd = 0;
-#ifdef SYS_getrandom
-        if (syscall(SYS_getrandom, &rnd, sizeof rnd, 0) != (ssize_t)sizeof rnd) rnd = 0;
-#endif
-        if (!rnd) {
-            struct timespec ts;
-            clock_gettime(CLOCK_MONOTONIC, &ts);
-            rnd = ((uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec) ^ ((uint64_t)getpid() << 32);
-        }
-        snprintf(tmp, sizeof tmp, "%s.tmp.%d.%016llx", hp, getpid(), (unsigned long long)rnd);
-    }
+    unsigned long long rnd = 0;  // phones' pid namespaces repeat a pid (#843)
+    if (getrandom(&rnd, sizeof rnd, 0) != (ssize_t)sizeof rnd) rnd = 0;
+    snprintf(tmp, sizeof tmp, "%s.tmp.%d.%016llx", hp, getpid(), rnd);
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     // other layouts' copies (mapped ones stay alive until their processes exit)

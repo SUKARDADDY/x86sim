@@ -34,6 +34,7 @@
 #include <link.h>
 #include <set>
 #include <sys/personality.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -58,22 +59,11 @@ extern "C" __attribute__((visibility("default"), used)) const unsigned long long
 
 namespace a64 {
 
+// <base>.tmp.<pid>.<random>: every phone has its own pid namespace, so the same program has the same pid in each (#843).
+// Open it with O_EXCL.
 std::string unique_tmp_path(const std::string &base) {
-    static std::atomic<u64> seq{0};
     u64 rnd = 0;
-#ifdef SYS_getrandom
-    if (syscall(SYS_getrandom, &rnd, sizeof rnd, 0) != (ssize_t)sizeof rnd) {
-        rnd = 0;
-    }
-#endif
-    if (!rnd) {
-        timespec ts{};
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        rnd = ((u64)ts.tv_sec * 1000000000ull + (u64)ts.tv_nsec) ^
-              ((u64)(uintptr_t)&ts * 0x9e3779b97f4a7c15ull) ^
-              ((u64)syscall(SYS_gettid) << 32) ^
-              seq.fetch_add(1, std::memory_order_relaxed);
-    }
+    if (getrandom(&rnd, sizeof rnd, 0) != (ssize_t)sizeof rnd) rnd = 0;
     char suf[48];
     snprintf(suf, sizeof suf, ".tmp.%d.%016llx", (int)getpid(), (unsigned long long)rnd);
     return base + suf;
@@ -406,7 +396,6 @@ void jitcache_try_save(Dynarmic::A64::Jit::SharedCode &shared, const std::string
     const std::string &dst = to.empty() ? g_path : to;
     if (jitcache_off()) return;
     mkdir(g_dir.c_str(), 0755);
-    // Unique across Linux PID namespaces (multiple sim instances share identical inner PIDs such as launchd_sim=99).
     const std::string tmp = unique_tmp_path(dst);
     size_t bytes = Dynarmic::A64::Jit::SavePersistentCache(shared, tmp, g_uuid, g_build, kCacheLo, kCacheHi);
     if (!bytes) {
