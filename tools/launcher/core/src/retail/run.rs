@@ -399,6 +399,13 @@ pub fn run(dir: &Path) -> Result<i32> {
     let gpu = super::gpu_for(&inst);
     let mut host = None;
     let gpu_sock = crate::rundir::run_dir().join(format!("x86sim-{}-gpu.sock", inst.id));
+    // its video decoder ([`super::video`]; X86SIM_RETAIL_VIDEO=0: the guest's own): asked while gpu-host starts
+    let video_log = inst.state_dir.join("video.log");
+    let wanted = std::env::var("X86SIM_RETAIL_VIDEO").as_deref() != Ok("0") && super::video::takes(fw.driver);
+    let video = gpu.as_ref().filter(|_| wanted).map(|g| {
+        let (id, log) = (g.id.clone(), video_log.clone());
+        (g.id.clone(), std::thread::spawn(move || super::video::probe(&id, &log)))
+    });
     if let Some(g) = &gpu {
         match start_gpu_host(&inst.state_dir, &gpu_sock, g, &p.root, fw) {
             Ok(c) => {
@@ -417,6 +424,18 @@ pub fn run(dir: &Path) -> Result<i32> {
         // no GPU for cameracaptured (its video pipelines)
         args.extend(["--gpu".into(), gpu_sock.display().to_string(), "--gpu-not".into(), "cameracaptured".into()]);
         env.extend(gpu_env(fw.driver));
+        if let Some((gpu, probe)) = video {
+            let started = probe.join().unwrap_or_else(|_| Err(anyhow::anyhow!("panicked"))).and_then(|mask| {
+                let options = super::video::options(mask, fw.driver);
+                anyhow::ensure!(!options.is_empty(), "the GPU decodes none of its codecs ({})", video_log.display());
+                super::video::serve(dir.join("avc.sock"), gpu, mask, video_log, alive.clone())?;
+                Ok(options)
+            });
+            match started {
+                Ok(options) => args.extend(options),
+                Err(e) => eprintln!("retail: video on the CPU: {e:#}"),
+            }
+        }
     } else {
         // Core Animation's commits drawn as they come (software rendering: the asynchronous path's extra thread only
         // waits)
