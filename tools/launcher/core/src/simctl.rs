@@ -63,10 +63,16 @@ impl Dev {
     }
 }
 
-/// The pid inside Darling's pid namespace of a Linux process (the last NSpid of its status)
+/// A Linux process's pids, from this namespace inwards (NSpid of its status). In nonroot mode Darling has no pid
+/// namespace of its own, so a phone's process has only the one.
+pub(crate) fn nspids(pid: u32) -> Vec<u32> {
+    let st = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    st.lines().find_map(|l| l.strip_prefix("NSpid:")).unwrap_or_default().split_whitespace().filter_map(|p| p.parse().ok()).collect()
+}
+
+/// The pid inside Darling's pid namespace of a Linux process
 pub(crate) fn nspid(pid: u32) -> Option<u32> {
-    let st = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    st.lines().find_map(|l| l.strip_prefix("NSpid:"))?.split_whitespace().next_back()?.parse().ok()
+    nspids(pid).pop()
 }
 
 /// `n` (up to 32) random lowercase hex digits
