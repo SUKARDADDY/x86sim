@@ -54,21 +54,29 @@ static std::atomic<u64> g_key_dtor[GuestThread::kGuestTsdSlots];
 void set_guest_key_destructor(u64 key, u64 guest_dtor) {
     if (key < GuestThread::kGuestTsdSlots) g_key_dtor[key].store(guest_dtor);
 }
-// As libpthread's _pthread_tsd_cleanup: up to PTHREAD_DESTRUCTOR_ITERATIONS (4) passes over the keys, each value
-// cleared before its destructor runs (a destructor may set values again). Slots 0-9 are the reserved shared ones.
+// As libpthread's _pthread_tsd_cleanup_new: the dynamic keys (pthread_key_create, 256 and up), then the static ones
+// (pthread_key_init_np); each up to PTHREAD_DESTRUCTOR_ITERATIONS (4) passes, each value cleared before its destructor
+// runs (a destructor may set values again). dyld counts on the order: C++ thread_local destructors hang off a dynamic
+// key, and a dyld cache built by CoreSimulator frees the storage they run on through static keys
+// (tests/arm64/tsdorder.c). Slots 0-9 are the reserved shared ones.
 void GuestThread::run_guest_tsd_destructors() {
     open_fault_signals();  // after libpthread's thread exit blocked every signal
-    for (int pass = 0; pass < 4; pass++) {
-        bool any = false;
-        for (int k = 10; k < kGuestTsdSlots; k++) {
-            const u64 v = tsd[k], d = g_key_dtor[k].load(std::memory_order_relaxed);
-            if (!v || !d) continue;
-            tsd[k] = 0;
-            any = true;
-            call(d, {v});
+    constexpr int kFirstDynamic = 256;  // libpthread's __pthread_tsd_start
+    const auto run = [this](int lo, int hi) {
+        for (int pass = 0; pass < 4; pass++) {
+            bool any = false;
+            for (int k = lo; k < hi; k++) {
+                const u64 v = tsd[k], d = g_key_dtor[k].load(std::memory_order_relaxed);
+                if (!v || !d) continue;
+                tsd[k] = 0;
+                any = true;
+                call(d, {v});
+            }
+            if (!any) break;
         }
-        if (!any) break;
-    }
+    };
+    run(kFirstDynamic, kGuestTsdSlots);
+    run(10, kFirstDynamic);
 }
 
 static void destroy_guest_thread(void *p) {
