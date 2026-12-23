@@ -2,9 +2,10 @@
 //! (external/idroid kernel/hostlink.h, a Unix socket ikernel serves once backboardd runs) and what the launcher, the
 //! hub and the CLI read and write for every device:
 //!
-//! - frames ('IDFB', RGBA) go into the device's frame ring, in host/simfb's layout (docs/protocols/SIMFB.md, version
-//!   2: a futex wake on every publish), so `ring.rs` (screenshots, the stream, `x86sim wait`) reads them unchanged;
-//!   the panel switched off ('IDPW' 0) publishes a black frame, as the screen goes dark;
+//! - frames: ikernel writes them into the device's frame ring (--panel-ring), in host/simfb's layout
+//!   (docs/protocols/SIMFB.md, version 2: a futex wake on every publish), so `ring.rs` (screenshots, the stream,
+//!   `x86sim wait`) reads them unchanged. The ring is made here, when it asks for one of a size ('IDFN'), and it says
+//!   each frame ('IDFR'); the panel switched off ('IDPW' 0) publishes a black frame, as the screen goes dark;
 //! - the simhid text commands (core hid.rs) on `data/simhid.sock` become touches ('IDTC'), buttons ('IDKY') and a
 //!   hardware keyboard ('IDKB' attach, 'IDKK' keys).
 use std::io::{BufRead, Read, Write};
@@ -17,7 +18,8 @@ use std::time::Duration;
 const fn magic(s: &[u8; 4]) -> u32 {
     u32::from_le_bytes(*s)
 }
-const FRAME: u32 = magic(b"IDFB");
+const FRAME: u32 = magic(b"IDFR");
+const RING: u32 = magic(b"IDFN");
 const POWER: u32 = magic(b"IDPW");
 const CURSOR: u32 = magic(b"IDCB");
 const TOUCH: u32 = magic(b"IDTC");
@@ -35,16 +37,14 @@ pub struct RingWriter {
     path: PathBuf,
     mm: Option<memmap2::MmapMut>,
     size: (u32, u32),
-    seq: u64,
-    latest: usize,
 }
 
 impl RingWriter {
     pub fn new(path: &Path) -> RingWriter {
-        RingWriter { path: path.to_path_buf(), mm: None, size: (0, 0), seq: 0, latest: SLOTS - 1 }
+        RingWriter { path: path.to_path_buf(), mm: None, size: (0, 0) }
     }
 
-    /// A new ring file of this size, renamed into place (readers of an older one see its inode go)
+    /// A new ring file of this size, no frame in it yet, renamed into place (readers of an older one see its inode go)
     fn make(&mut self, w: u32, h: u32) -> std::io::Result<()> {
         let slot_bytes = ((w as usize * h as usize * 4) + 4095) & !4095;
         let tmp = self.path.with_extension(format!("ring.{}", std::process::id()));
@@ -60,12 +60,11 @@ impl RingWriter {
         put(&mut mm, 16, w);
         put(&mut mm, 20, h);
         put(&mut mm, 24, w * 4);
+        put(&mut mm, 40, SLOTS as u32 - 1);
         put(&mut mm, 192 + 8 * 9, std::process::id());
         std::fs::rename(&tmp, &self.path)?;
         self.mm = Some(mm);
         self.size = (w, h);
-        self.seq = 0;
-        self.latest = SLOTS - 1;
         Ok(())
     }
 
@@ -76,60 +75,27 @@ impl RingWriter {
         unsafe { &*(mm.as_mut_ptr().add(o) as *const std::sync::atomic::AtomicU64) }
     }
 
-    /// Publishes an RGBA frame (w x h, rows of w*4 bytes) as BGRA
-    pub fn publish(&mut self, w: u32, h: u32, rgba: &[u8]) -> std::io::Result<()> {
-        if self.mm.is_none() || self.size != (w, h) {
-            self.make(w, h)?;
-        }
-        let slot = (self.latest + 1) % SLOTS;
-        let rec = 64 + 32 * slot;
+    /// The panel went dark: a black frame after the newest one (ikernel writes the others)
+    pub fn black(&mut self) {
+        let Some(mm) = self.mm.as_ref() else { return };
+        let word = |o: usize| u32::from_le_bytes(mm[o..o + 4].try_into().unwrap()) as usize;
+        let slot = (word(40) + 1) % SLOTS;
+        let (rec, base, (w, h)) = (64 + 32 * slot, HDR + slot * word(12), self.size);
+        let seq = self.atomic64(32).load(Ordering::Acquire) + 1;
         self.atomic64(rec).store(0, Ordering::Release);
         let mm = self.mm.as_mut().unwrap();
-        let slot_bytes = u32::from_le_bytes(mm[12..16].try_into().unwrap()) as usize;
-        let base = HDR + slot * slot_bytes;
-        let n = (w as usize * h as usize * 4).min(rgba.len()).min(slot_bytes);
-        let dst = &mut mm[base..base + n];
-        for (d, s) in dst.chunks_exact_mut(4).zip(rgba[..n].chunks_exact(4)) {
-            d[0] = s[2];
-            d[1] = s[1];
-            d[2] = s[0];
-            d[3] = 255;
-        }
+        mm[base..base + w as usize * h as usize * 4].chunks_exact_mut(4).for_each(|px| px.copy_from_slice(&[0, 0, 0, 255]));
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
         mm[rec + 8..rec + 16].copy_from_slice(&now.to_le_bytes());
-        mm[rec + 16..rec + 20].copy_from_slice(&w.to_le_bytes());
-        mm[rec + 20..rec + 24].copy_from_slice(&h.to_le_bytes());
-        mm[rec + 24..rec + 28].copy_from_slice(&(w * 4).to_le_bytes());
-        mm[rec + 28..rec + 32].copy_from_slice(&0u32.to_le_bytes());
-        self.seq += 1;
-        let seq = self.seq;
+        for (i, v) in [w, h, w * 4, 0].into_iter().enumerate() {
+            mm[rec + 16 + 4 * i..rec + 20 + 4 * i].copy_from_slice(&v.to_le_bytes());
+        }
         self.atomic64(rec).store(seq, Ordering::Release);
-        {
-            let mm = self.mm.as_mut().unwrap();
-            // SAFETY: the header's latest word (offset 40), aligned
-            unsafe { (*(mm.as_mut_ptr().add(40) as *const std::sync::atomic::AtomicU32)).store(slot as u32, Ordering::Release) };
-            // statistics: submits and copied (offsets 192 and 216)
-            for o in [192usize, 216] {
-                let v = u64::from_le_bytes(mm[o..o + 8].try_into().unwrap()) + 1;
-                mm[o..o + 8].copy_from_slice(&v.to_le_bytes());
-            }
-        }
+        // SAFETY: the header's latest word (offset 40), aligned, in the mapping
+        unsafe { (*(self.mm.as_mut().unwrap().as_mut_ptr().add(40) as *const std::sync::atomic::AtomicU32)).store(slot as u32, Ordering::Release) };
         self.atomic64(32).store(seq, Ordering::Release);
-        self.latest = slot;
-        let mm = self.mm.as_mut().unwrap();
         // SAFETY: FUTEX_WAKE (shared) on the low word of the header's seq: readers in Ring::wait sleep there
-        unsafe { libc::syscall(libc::SYS_futex, mm.as_mut_ptr().add(32), 1 /* FUTEX_WAKE */, i32::MAX, 0, 0, 0) };
-        Ok(())
-    }
-
-    /// The panel went dark: a black frame of the current size
-    pub fn black(&mut self) -> std::io::Result<()> {
-        let (w, h) = self.size;
-        if w == 0 {
-            return Ok(());
-        }
-        let px = vec![0u8; w as usize * h as usize * 4];
-        self.publish(w, h, &px)
+        unsafe { libc::syscall(libc::SYS_futex, self.mm.as_mut().unwrap().as_mut_ptr().add(32), 1 /* FUTEX_WAKE */, i32::MAX, 0, 0, 0) };
     }
 }
 
@@ -210,24 +176,19 @@ impl Link {
 /// Reads the panel link's messages until it closes: frames into `ring`
 fn read_frames(mut s: UnixStream, ring: &mut RingWriter, link: &Link) -> std::io::Result<()> {
     let mut hdr = [0u8; 16];
-    let mut px = vec![];
     loop {
         s.read_exact(&mut hdr)?;
         let w = |i: usize| u32::from_le_bytes(hdr[i * 4..i * 4 + 4].try_into().unwrap());
         match w(0) {
-            FRAME | CURSOR => {
-                let n = w(1) as usize * w(2) as usize * 4;
-                if n > 64 << 20 {
-                    return Err(std::io::Error::other(format!("a {}x{} picture", w(1), w(2))));
-                }
-                px.resize(n, 0);
-                s.read_exact(&mut px)?;
-                if w(0) == FRAME {
-                    ring.publish(w(1), w(2), &px)?;
-                    link.frames.fetch_add(1, Ordering::Relaxed);
-                }
+            FRAME => {
+                link.frames.fetch_add(1, Ordering::Relaxed);
             }
-            POWER if w(1) == 0 => ring.black()?,
+            RING => ring.make(w(1), w(2))?,
+            // the cursor's picture (only for a client that asked for it)
+            CURSOR => {
+                std::io::copy(&mut (&s).take(w(1) as u64 * w(2) as u64 * 4), &mut std::io::sink())?;
+            }
+            POWER if w(1) == 0 => ring.black(),
             _ => {}
         }
     }
@@ -385,26 +346,24 @@ pub fn serve_input(sock: PathBuf, link: Link, alive: Arc<AtomicBool>, touched: O
 mod tests {
     use super::*;
 
-    /// A frame published here reads back through ring.rs as the same picture, BGRA, with its seq
+    /// A ring made here reads back through ring.rs, and so does the black frame of a panel switched off
     #[test]
     fn ring_round_trip() {
         let d = std::env::temp_dir().join(format!("x86sim-retail-ring-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("t.ring");
         let mut w = RingWriter::new(&p);
-        let mut px = vec![0u8; 4 * 3 * 2];
-        px[..4].copy_from_slice(&[10, 20, 30, 255]);
-        w.publish(3, 2, &px).unwrap();
-        px[..4].copy_from_slice(&[40, 50, 60, 255]);
-        w.publish(3, 2, &px).unwrap();
+        w.black(); // no ring yet: nothing
+        w.make(3, 2).unwrap();
+        w.black();
+        w.black();
         let mut r = crate::ring::Ring::new(&p);
-        assert_eq!(r.seq(), 2);
-        assert_eq!(r.size(), Some((3, 2)));
+        assert_eq!((r.seq(), r.size()), (2, Some((3, 2))));
         let f = r.latest().unwrap();
         assert_eq!((f.w, f.h, f.seq), (3, 2, 2));
-        assert_eq!(&f.bgra[..4], &[60, 50, 40, 255]);
+        assert_eq!(f.bgra, [0, 0, 0, 255].repeat(6));
         // a new size makes a new ring
-        w.publish(4, 4, &vec![0u8; 64]).unwrap();
+        w.make(4, 4).unwrap();
         assert_eq!(crate::ring::Ring::new(&p).size(), Some((4, 4)));
         std::fs::remove_dir_all(&d).unwrap();
     }

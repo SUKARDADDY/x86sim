@@ -432,6 +432,7 @@ pub fn run(dir: &Path) -> Result<i32> {
     }
     let refresh = std::env::var("X86SIM_RETAIL_REFRESH").ok().filter(|v| v.parse::<u32>().is_ok()).unwrap_or_else(|| "60".into());
     let mut args: Vec<String> = vec![ikernel.display().to_string(), "--root".into(), p.root.display().to_string(), "--panel-port".into(), "0".into()];
+    args.extend(["--panel-ring".into(), inst.ring.display().to_string()]);
     args.extend(["--panel-socket".into(), p.panel.display().to_string(), "--audio-socket".into(), p.audio.display().to_string()]);
     args.extend(["--battery-socket".into(), battery.display().to_string(), "--refresh".into(), refresh, "--log".into(), "missing".into()]);
     let mut env: Vec<&str> = Vec::new();
