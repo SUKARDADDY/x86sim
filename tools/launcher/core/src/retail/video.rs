@@ -218,8 +218,7 @@ fn bytes_of(r: &mut impl Read, len: u32, most: u32) -> Result<Vec<u8>> {
 }
 
 impl Stream {
-    fn read(r: &mut impl Read) -> Result<Stream> {
-        let magic = u32_of(r)?;
+    fn read(magic: u32, r: &mut impl Read) -> Result<Stream> {
         let codec = match &(magic & 0x7fff_ffff).to_be_bytes() {
             b"IAV1" => Codec::Avc,
             b"IHV1" => Codec::Hevc,
@@ -421,7 +420,11 @@ fn admit(mut guest: UnixStream, gpu: &Gpu, mask: u8) -> Result<()> {
         libc::setsockopt(guest.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, (&raw const bytes).cast(), 4);
     }
     guest.write_all(&[VERSION | SURFACES | mask])?;
-    let stream = Stream::read(&mut guest)?;
+    // VideoToolbox makes some decoders only to ask about them, and closes those without a word
+    let Ok(magic) = u32_of(&mut guest) else {
+        return Ok(());
+    };
+    let stream = Stream::read(magic, &mut guest)?;
     let mut session = Session { guest, pictures: Decoder::new(gpu, stream.codec)?, stream, ram: None, pixels: vec![], waiting: BTreeSet::new(), leading: Leading::default(), sent: 0, shown: 0, direct: 0, lost: 0 };
     let t = Instant::now();
     let r = session.run();
@@ -784,12 +787,12 @@ mod tests {
     }
 
     fn header(magic: &[u8; 4], size: (u32, u32), sets: &[&[u8]]) -> Result<Stream> {
-        let mut h = [magic.as_slice(), &size.0.to_be_bytes(), &size.1.to_be_bytes()].concat();
+        let mut h = [size.0.to_be_bytes(), size.1.to_be_bytes()].concat();
         for s in sets {
             h.extend((s.len() as u32).to_be_bytes());
             h.extend(*s);
         }
-        Stream::read(&mut h.as_slice())
+        Stream::read(u32::from_be_bytes(*magic), &mut h.as_slice())
     }
     /// The NAL units of one of probe()'s pictures
     fn nals(annex_b: &[u8]) -> Vec<Vec<u8>> {

@@ -97,6 +97,21 @@ guest draws with. Everything else about a movie (file, clock, sound, drawing) st
   the decoder's own picture as the surface's Vulkan image: gpu-host would have to import it (CUDA external memory, or
   a VA-API DMA-BUF) in place of the shared memory, and tell the guest that the CPU cannot read it.
 
+Measured 2026-12-23 on cachy (Ryzen 9800X3D), macOS and iOS 27.3.1, cores of the whole device, in software and on the
+GPU (one boot each, 7-12 s readings; the clips are 1080p30):
+
+| | GPU | Software | On the GPU |
+|---|---|---|---|
+| Mac, the Aerial screen saver (4K 10-bit HEVC, 30 pictures/s) | RTX 5090 | 2.8 | 0.9 |
+| the same | AMD iGPU | 3.2 | 1.3-1.5 |
+| Mac, Safari, H.264 | RTX 5090 | 1.7 | 0.8 |
+| Mac, Safari, HEVC | RTX 5090 | 1.4 | 0.8 |
+| Mac, Safari, VP9 or AV1 | RTX 5090 | not played | 0.8 |
+| iPhone, Safari, H.264 | RTX 5090 | 1.3 | 0.8 |
+
+The Aerial movies play in the screen saver; on the desktop they stand still and cost nothing either way. VA-API copies a
+picture with the CPU (0.35 cores for the 4K movie, 0.05 on NVIDIA).
+
 ## Measured (t3wsl: WSL 2, 14 cores, 23 GB, Intel iGPU through Mesa Dozen)
 
 - Firmware fetch and prepare: ~4 min download (~50 MB/s), ~1 min `fwprep install`.
