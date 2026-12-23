@@ -18,6 +18,12 @@ Darling              GPL-3.0 (parts APSL-2.0, BSD, MIT: see    https://github.co
                      darlingserver, launchd)
 dynarmic             0BSD                                      https://github.com/x86sim/dynarmic (branch x86sim)
 metal2vulkan         GPL-2.0-or-later OR LGPL-3.0-or-later     https://github.com/x86sim/metal2vulkan (branch x86sim)
+iDroid (ikernel,     GPL-3.0-or-later; no rights to the name   https://github.com/tiann/iDroid; x86Sim's changed
+fwprep, gpu-host,    "iDroid" or its picture (section 7(e))    version: branch x86sim of its fork (external/idroid in
+guest components:                                              .gitmodules; docs/REPOS.md says what it changes)
+retail devices)
+reims-vgpu (retail   GPL-2.0-or-later OR LGPL-3.0-or-later     https://github.com/steelbrain/reims-vgpu, with the
+devices' graphics)                                             patches in external/idroid's gpu/patches/reims-vgpu
 astcenc              Apache-2.0                                linux/arm64jit/third_party/astcenc
 lzfse                BSD-3-Clause (Apple Inc.)                 linux/arm64jit/third_party/lzfse
 ipsw (tool)          MIT                                       https://github.com/blacktop/ipsw
@@ -55,6 +61,9 @@ Rust crates          MIT / Apache-2.0 and others: see each     tools/launcher/Ca
 
 Not included, never redistributed: Apple's iOS simulator runtimes, Xcode SDKs and macOS host data. x86Sim downloads
 the iOS runtime from Apple on the user's machine; pre-translated (AOT) images and caches made from it stay there.
+
+The name "iDroid" and the iDroid picture belong to the iDroid project. x86Sim is not iDroid, and the iDroid project
+neither made, tested nor endorses x86Sim or the changed parts of iDroid in it: report problems with them to x86Sim.
 
 Apple, iPhone, iPad, iOS, Xcode and Metal are trademarks of Apple Inc. x86Sim is not affiliated with or endorsed by
 Apple Inc.

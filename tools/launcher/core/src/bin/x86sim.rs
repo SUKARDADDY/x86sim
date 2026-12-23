@@ -211,7 +211,7 @@ fn leading(c: &str, a: &[String]) -> bool {
 }
 
 /// The commands that answer a leading --help themselves, with more than their help.txt entry
-const OWN_HELP: &[&str] = &["pool", "dev", "account", "test", "xctest", "serve", "share", "inspect", "profile", "compare", "capture", "device", "runtime", "limits", "saved", "debug", "update", "env", "aot"];
+const OWN_HELP: &[&str] = &["pool", "dev", "account", "test", "xctest", "serve", "share", "inspect", "profile", "compare", "capture", "device", "runtime", "firmware", "limits", "saved", "debug", "update", "env", "aot"];
 /// The commands whose arguments after the first go to another program (spawn PROGRAM ARGS, launch BUNDLEID ARGS,
 /// xcresulttool, LLDB's -o) or to dev's own command line (xtool, pod, nosdk, ship --help): only a leading --help is ours
 const PASS: &[&str] = &["spawn", "launch", "xcresulttool", "debug", "dev"];
@@ -296,9 +296,18 @@ fn run(c: &str, a: Vec<String>, picked: bool, ring_given: bool) -> Result<Done> 
         "wait" => ctl(ctl::framecheck::main, vec!["wait".into(), a.first().cloned().unwrap_or("home".into()), a.get(1).cloned().unwrap_or("300".into())]),
         "device" => ctl(ctl::device::main, a),
         "runtime" => ctl(ctl::runtime::main, a),
+        "firmware" => ctl(ctl::retail::main, a),
         "logs" => logs(a),
-        "screenshot" | "shot" if capture_options => Ok(Done::Exit(ax::main(with("screenshot", a)))),
-        "screenshot" | "shot" => screenshot(&a, ring_given),
+        "screenshot" | "shot" => {
+            let mut a = a;
+            let filled = populated(&mut a)?;
+            let late = filled.as_ref().is_some_and(|p| !p.populated);
+            Ok(match if capture_options { Done::Exit(ax::main(with("screenshot", a))) } else { screenshot(&a, ring_given, filled)? } {
+                Done::Code(0) if late => Done::Code(NOT_POPULATED),
+                Done::Exit(ExitCode::SUCCESS) if late => Done::Code(NOT_POPULATED),
+                d => d,
+            })
+        }
         "tap" if a.len() >= 2 && num(&a[0]) && num(&a[1]) => ctl(ctl::simtouch::main, with("tap", a)),
         "swipe" if a.len() >= 4 && num(&a[0]) => ctl(ctl::simtouch::main, with("swipe", a)),
         "key" if a.len() == 1 && num(&a[0]) => ctl(ctl::simtouch::main, with("key", a)),
@@ -488,23 +497,46 @@ fn sim(c: &str, a: &[String], picked: bool) -> Result<Done> {
     Ok(Done::Code(0))
 }
 
+/// `screenshot --populated`'s exit status when its time ran out: the picture is written all the same
+const NOT_POPULATED: i32 = 3;
+
+/// An option's number after '=' (`--fresh=500`); Some(None): the option alone. A number after a space is an error:
+/// screenshot would take it as the divisor
+fn equals_number(a: &[String], opt: &str, what: &str) -> Result<Option<Option<u64>>> {
+    let Some((i, v)) = a.iter().enumerate().find_map(|(i, x)| Some((i, x.strip_prefix(opt)?))) else { return Ok(None) };
+    if v.is_empty() {
+        if let Some(n) = a.get(i + 1).filter(|n| n.parse::<u64>().is_ok()) {
+            anyhow::bail!("screenshot: {opt} takes its {what} after '=' ({opt}={n}); a number after a space is the divisor");
+        }
+        return Ok(Some(None));
+    }
+    let n = v.strip_prefix('=').and_then(|v| v.parse().ok());
+    Ok(Some(Some(n.with_context(|| format!("screenshot: {opt}=N, {what}: {opt}{v}"))?)))
+}
+
+/// `screenshot --populated[=SECONDS]` (taken out of `a`): waits until the screen is filled in; when it is not in time,
+/// says on what it waited
+fn populated(a: &mut Vec<String>) -> Result<Option<x86sim_core::populated::Populated>> {
+    let Some(secs) = equals_number(a, "--populated", "seconds")? else { return Ok(None) };
+    a.retain(|x| !x.starts_with("--populated"));
+    let max = secs.map_or(x86sim_core::populated::MAX, std::time::Duration::from_secs);
+    let p = x86sim_core::populated::wait(&instance::load(&devlife::configured_device()), max)?;
+    if !p.populated {
+        eprintln!("screenshot: {}", p.text());
+    }
+    Ok(Some(p))
+}
+
 /// The device's newest frame as PNG (device pixels, DIV times smaller); prints the file. --fresh[=MS]: waits up to MS
 /// (default 1000) for a frame published after the command started, if there is none yet; --json: prints the file, the
-/// frame's number and publish time (and with --fresh whether it came after the start) as JSON
-fn screenshot(a: &[String], ring_given: bool) -> Result<Done> {
+/// frame's number and publish time (and with --fresh whether it came after the start, with --populated how that wait
+/// ended) as JSON
+fn screenshot(a: &[String], ring_given: bool, filled: Option<x86sim_core::populated::Populated>) -> Result<Done> {
     let stamp = || x86sim_core::capture::local_time(x86sim_core::now()).replace(['-', ':'], "").replace(' ', "-");
     let json = a.iter().any(|x| x == "--json");
-    let fresh = match a.iter().find_map(|x| x.strip_prefix("--fresh")) {
-        None => None,
-        Some("") => Some(1000),
-        Some(ms) => Some(ms.strip_prefix('=').and_then(|v| v.parse::<u64>().ok()).with_context(|| format!("screenshot: --fresh=MS, milliseconds: --fresh{ms}"))?),
-    };
-    // `--fresh 500`: the 500 would be taken as the divisor, with the default wait
-    if let Some(n) = a.iter().position(|x| x == "--fresh").and_then(|i| a.get(i + 1)).filter(|v| v.parse::<u64>().is_ok()) {
-        anyhow::bail!("screenshot: --fresh=MS takes its milliseconds after '=' (--fresh={n}); a number after a space is the divisor");
-    }
+    let fresh = equals_number(a, "--fresh", "milliseconds")?.map(|ms| ms.unwrap_or(1000));
     if let Some(x) = a.iter().find(|x| x.starts_with("--") && *x != "--json" && !x.starts_with("--fresh")) {
-        anyhow::bail!("screenshot: unknown option {x} (x86sim screenshot [OUT.png] [DIV] [--fresh[=MS]] [--json])");
+        anyhow::bail!("screenshot: unknown option {x} (x86sim screenshot [OUT.png] [DIV] [--fresh[=MS]] [--populated[=SECONDS]] [--json])");
     }
     let a: Vec<String> = a.iter().filter(|x| !x.starts_with("--")).cloned().collect();
     let out = a.first().cloned().unwrap_or_else(|| format!("./x86sim-{}.png", stamp()));
@@ -523,6 +555,9 @@ fn screenshot(a: &[String], ring_given: bool) -> Result<Done> {
             "age_ms": (shot.t_ns != 0).then(|| now.saturating_sub(shot.t_ns) / 1_000_000)});
         if let Some(f) = shot.fresh {
             v["fresh"] = f.into();
+        }
+        if let Some(p) = filled {
+            v["populated"] = serde_json::to_value(p)?;
         }
         println!("{v}");
     } else {
@@ -586,6 +621,16 @@ mod tests {
         assert!(super::usage("wait", "").starts_with("  wait ") && super::usage("stop", "").contains("start NAME") && super::usage("nope", "").is_empty());
         assert!(l("wait", &["qa", "home"]) && !l("wait", &["home", "60"]) && !l("wait", &["60"]));
         assert!(l("screenshot", &["qa", "o.png"]) && !l("screenshot", &["o.png", "2"]) && !l("shot", &["--json"]));
+    }
+
+    #[test]
+    fn numbers_after_equals() {
+        let n = |a: &[&str]| super::equals_number(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "--populated", "seconds");
+        assert_eq!(n(&["o.png", "3"]).unwrap(), None);
+        assert_eq!(n(&["o.png", "--populated", "--json"]).unwrap(), Some(None));
+        assert_eq!(n(&["o.png", "--populated=30", "3"]).unwrap(), Some(Some(30)));
+        assert!(n(&["o.png", "--populated", "30"]).unwrap_err().to_string().contains("--populated=30"));
+        assert!(n(&["--populated=soon"]).is_err());
     }
 
     #[test]

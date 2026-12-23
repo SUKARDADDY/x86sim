@@ -471,6 +471,12 @@ fn route(srv: &Arc<Server>, req: &mut Req, g: &Grant, seg: &[&str]) -> Answer {
             refresh_catalogue(hub, true);
             ok(json!({"checking": true}))
         }
+        // a firmware for retail devices: downloaded and prepared in the background (crate::retail::fetch_bg)
+        ("POST", ["runtimes", "fetch"]) if crate::retail::firmware(body(req)["build"].as_str().unwrap_or("")).is_some_and(|f| f.id() == body(req)["build"].as_str().unwrap_or("")) => {
+            let fw = crate::retail::firmware(body(req)["build"].as_str().unwrap_or("")).unwrap();
+            crate::retail::fetch_bg(fw);
+            ok(json!({"fetching": fw.id()}))
+        }
         ("POST", ["runtimes", what @ ("fetch" | "cancel" | "discard")]) => {
             let b = body(req);
             let build = b["build"].as_str().unwrap_or("").to_string();
@@ -636,12 +642,30 @@ fn route(srv: &Arc<Server>, req: &mut Req, g: &Grant, seg: &[&str]) -> Answer {
                     };
                     json!({"name": name, "id": id, "platform": mp, "platform_name": sim::platform_name(mp), "runtimes": runtimes, "download": download})
                 })
+                .chain(crate::retail::FIRMWARES.iter().map(|f| {
+                    // a retail model: Apple's firmware for it (crate::retail), one "runtime" a firmware
+                    let fetch = crate::retail::fetching(f).map(|phase| json!({"phase": phase}));
+                    json!({"name": format!("{} (retail)", f.model), "id": f.model_id, "platform": "ios", "platform_name": "iOS firmware", "retail": true,
+                           "runtimes": [{"root": f.id(), "build": f.build, "label": format!("{} · {}", f.os(), f.build), "present": f.ready(), "fits": true, "preferred": true}],
+                           "download": if f.ready() { Value::Null } else { json!({"build": f.id(), "label": format!("{} firmware", f.os()), "fetch": fetch}) }})
+                }))
                 .collect();
             ok(json!(models))
         }
         ("POST", ["devices"]) => {
             let b = body(req);
             let (model, name, root) = (b["model"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or(""), b["runtime"].as_str().unwrap_or(""));
+            // a retail device: of the firmware picked
+            if let Some(fw) = model.ends_with("(retail)").then(|| crate::retail::firmware(root)).flatten() {
+                return match crate::retail::create(fw, Some(name.trim()).filter(|n| !n.is_empty())) {
+                    Ok(dir) => {
+                        let i = instance::load(&dir);
+                        srv.forget_phones();
+                        ok(json!({"id": i.id, "name": i.name}))
+                    }
+                    Err(e) => err(500, format!("Couldn't add it: {e:#}")),
+                };
+            }
             if !sim::models().iter().any(|m| m.0 == model) {
                 return err(400, "unknown model");
             }

@@ -35,6 +35,9 @@ on the global queue's threads.
 
 ## Frame ring
 
+On a retail device ikernel writes the ring (`external/idroid` kernel/hostlink.cpp, `--panel-ring`), and the launcher makes
+its file (core retail/panel.rs); of the statistics it keeps submits and copied.
+
 One ring per display, written in the user's runtime directory: `sim.env`'s `SIMFB_RING` is
 `/Volumes/SystemRoot/run/user/<uid>/x86sim-a64[-<name>]-simfb.ring` for device `device-a64[-<name>]`
 (core `rundir.rs`: `$XDG_RUNTIME_DIR`, else `/run/user/<uid>`, else a private `/tmp/x86sim-<uid>`).

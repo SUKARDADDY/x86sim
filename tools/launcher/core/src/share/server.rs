@@ -296,12 +296,16 @@ pub(super) fn stop_phone(inst: &Instance) -> Value {
     json!({"stopping": true})
 }
 
-/// A stream's width (rounded to 16), quality and frame rate from a request's `w`, `q`, `fps`
+/// A stream's width (rounded to 16), quality and frame rate from a request's `w`, `q`, `fps`. Where a GPU encodes, it is
+/// the device's own size if the page would take that (`own`), and 60 frames a second unless it asks for a rate
 pub(super) fn stream_params(q: &HashMap<String, String>) -> (u32, u8, u32) {
     let width = q.get("w").and_then(|v| v.parse::<u32>().ok()).unwrap_or(720).clamp(160, 2048) / 16 * 16;
     let quality = q.get("q").and_then(|v| v.parse::<u8>().ok()).unwrap_or(1).min(2);
-    let fps = q.get("fps").and_then(|v| v.parse::<u32>().ok()).unwrap_or(30).clamp(5, 60);
-    (width, quality, fps)
+    let fps = q.get("fps").and_then(|v| v.parse::<u32>().ok()).filter(|&f| f != 0);
+    let own = q.get("own").and_then(|v| v.parse::<u32>().ok()).filter(|w| (160..=4096).contains(w));
+    let gpu = (own.is_some() || fps.is_none()) && q.get("codec").map(String::as_str) != Some("jpeg") && video::gpu_encodes();
+    let width = own.filter(|_| gpu).map_or(width, |w| w & !1);
+    (width, quality, fps.unwrap_or(if gpu { 60 } else { 30 }).clamp(5, 60))
 }
 
 /// Answers a WebSocket handshake (the first subprotocol the client offers, if any): false when it was no handshake
@@ -805,6 +809,7 @@ impl Server {
                     orientation: i.orientation(),
                     hinge: i.hinge(),
                     ipad: i.model.contains("iPad"),
+                    retail: i.retail.is_some(),
                     pairable: crate::pairs::can_pair(i) && !crate::pool::is_template(&i.id),
                     // its screen in points (a pair is drawn at one scale: the page's pairview.js)
                     pt: vec![(i.screen.0 as f32 / i.scale.max(1.0)).round() as f64, (i.screen.1 as f32 / i.scale.max(1.0)).round() as f64],
@@ -1483,6 +1488,7 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
         let _ = w.lock().unwrap().shutdown(std::net::Shutdown::Both);
     });
     let control = g.role == Role::Control;
+    let mouse = crate::retail::of_dir(&inst.dir).is_some_and(|f| f.mouse());
     // running: the phone's launchd_sim is up and its ring holds a frame of this boot. A ring outlives its phone (a phone
     // that stopped, crashed or is rebooting leaves its last frame there), so frames alone said "running" for an off phone.
     let running = |inst: &Instance| {
@@ -1492,7 +1498,7 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     };
     let state = |inst: &Instance| json!({"t": "state", "orientation": inst.orientation(), "hinge": inst.hinge(), "inner_active": inst.inner_active(), "running": running(inst)});
     let _ = tx.send(Out::Text(
-        json!({"t": "hello", "role": g.role, "phone": inst.id, "name": inst.name, "model": inst.model, "platform": inst.platform, "corner": inst.corner, "two_screens": inst.inner.is_some(), "model3d": model3d,
+        json!({"t": "hello", "role": g.role, "phone": inst.id, "name": inst.name, "model": inst.model, "platform": inst.platform, "corner": inst.corner, "two_screens": inst.inner.is_some(), "model3d": model3d, "mouse": mouse, "fps": fps,
                "codec": if codec == Codec::H264 { "h264" } else { "jpeg" }, "expires": g.expires, "audio": true, "build": web_build(), "poses": hid::HINGE_POSES.iter().map(|p| json!({"key": p.key, "label": p.label, "angle": p.angle, "orientation": p.orientation})).collect::<Vec<_>>()})
         .to_string(),
     ));
@@ -1500,7 +1506,7 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     let (streamer, sub) = video::join(&inst, key(if both { Screen::Inner } else { Screen::Auto }, width), tx.clone());
     let outer = both.then(|| video::join(&inst, key(Screen::Outer, width2), tx.clone()));
     let mut r = s;
-    let _ = r.set_read_timeout(Some(Duration::from_millis(if inst.inner.is_some() { 250 } else { 1000 })));
+    let _ = r.set_read_timeout(Some(Duration::from_millis(if mouse { 50 } else if inst.inner.is_some() { 250 } else { 1000 })));
     let mut input = Input::new(&inst);
     // the phone's sound once the page asks for it ({"t": "audio", "on": true, "codec": "opus" | "pcm"}), the viewer's
     // microphone once it sends one (control role)
@@ -1509,7 +1515,17 @@ fn session(srv: &Arc<Server>, s: TcpStream, inst: Instance, g: Grant, q: &HashMa
     static MIC_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
     let mut last_state = Value::Null;
     let mut last_check = Instant::now() - Duration::from_secs(5);
+    // a Mac's cursor, for the viewer's own pointer (retail/panel.rs writes the message)
+    let cursor = (mouse && control).then(|| crate::retail::panel::cursor_file(&inst.ring));
+    let mut cursor_time = None;
     loop {
+        if let Some(f) = &cursor {
+            let t = std::fs::metadata(f).and_then(|m| m.modified()).ok();
+            if t.is_some() && t != cursor_time {
+                cursor_time = t;
+                let _ = tx.send(Out::Text(crate::fsx::read(f)));
+            }
+        }
         // a two-screen phone's hinge is drawn as it moves: its state is looked at more often
         if last_check.elapsed() >= Duration::from_millis(if inst.inner.is_some() { 250 } else { 900 }) {
             last_check = Instant::now();
@@ -1606,13 +1622,15 @@ pub(super) struct Input {
     size: (u32, u32),
     down_buttons: Vec<String>,
     down_keys: Vec<u32>,
+    /// a Mac's mouse button is held
+    mouse_held: bool,
 }
 
 const BUTTONS: [&str; 14] = ["home", "lock", "side", "volup", "voldown", "siri", "action", "wallet", "playpause", "tv", "select", "menu", "back", "mute"];
 
 impl Input {
     pub(super) fn new(inst: &Instance) -> Input {
-        let mut i = Input { inst: inst.clone(), hid: Hid::new(&inst.sock), orient: 0, size: inst.screen, down_buttons: vec![], down_keys: vec![] };
+        let mut i = Input { inst: inst.clone(), hid: Hid::new(&inst.sock), orient: 0, size: inst.screen, down_buttons: vec![], down_keys: vec![], mouse_held: false };
         i.aim();
         i
     }
@@ -1648,6 +1666,9 @@ impl Input {
         }
         for k in std::mem::take(&mut self.down_keys) {
             self.hid.key(false, k);
+        }
+        if std::mem::take(&mut self.mouse_held) {
+            self.hid.send("pointer remove");
         }
     }
 
@@ -1742,10 +1763,15 @@ impl Input {
                 self.hid.wheel(unit, dx.clamp(-4000.0, 4000.0), dy.clamp(-4000.0, 4000.0), f("x"), f("y"));
             }
             // the system pointer (Vision Pro: the mouse is the pointer there, touches reach nothing; an iPad's mouse):
-            // a place on the screen as shown (0..1), the button, a scroll
+            // a place on the screen as shown (0..1), the button, a scroll. A Mac's (hello's "mouse"): each place with the
+            // buttons held there (b, as MouseEvent.buttons)
             "pointer" => {
                 let line = match v["a"].as_str().unwrap_or("") {
-                    "at" => format!("pointer at {:.5} {:.5}", f("x").clamp(0.0, 1.0), f("y").clamp(0.0, 1.0)),
+                    "at" => {
+                        let held = v["b"].as_u64().map(|b| b & 7);
+                        self.mouse_held = held.is_some_and(|b| b != 0);
+                        format!("pointer at {:.5} {:.5}{}", f("x").clamp(0.0, 1.0), f("y").clamp(0.0, 1.0), held.map(|b| format!(" {b}")).unwrap_or_default())
+                    }
                     "down" => "pointer button down".into(),
                     "up" => "pointer button up".into(),
                     "click" => "pointer click".into(),

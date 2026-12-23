@@ -2018,7 +2018,8 @@ pub fn outcome(inst: &Instance, did: String, before: Option<Snapshot>, after: Af
 
 /// `outcome` waiting at most `cap` for a still screen (an app's first screens after a launch take longer)
 pub fn outcome_within(inst: &Instance, did: String, before: Option<Snapshot>, after: After, cap: Duration) -> Outcome {
-    if after == After::None {
+    // a retail device has no reader (simax): no snapshot to answer with
+    if after == After::None || crate::retail::is_retail(&inst.dir) {
         return Outcome { did, ..Default::default() };
     }
     let t0 = Instant::now();

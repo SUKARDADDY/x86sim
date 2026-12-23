@@ -176,6 +176,13 @@ pub fn disk(p: &Path) -> Disk {
 }
 
 /// Bytes under a dir (walk; symlinks not followed)
+/// What a file takes on disk: its length, or less for a sparse one (a retail device's 128 GB disk image holds a few
+/// MB: crate::retail)
+pub fn on_disk(md: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    md.len().min(md.blocks() * 512)
+}
+
 pub fn dir_size(p: &Path) -> u64 {
     let mut total = 0;
     let mut work = vec![p.to_path_buf()];
@@ -185,7 +192,7 @@ pub fn dir_size(p: &Path) -> u64 {
             if md.is_dir() {
                 work.push(e.path());
             } else if md.is_file() {
-                total += md.len();
+                total += on_disk(&md);
             }
         }
     }

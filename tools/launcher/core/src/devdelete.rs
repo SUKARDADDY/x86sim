@@ -58,7 +58,7 @@ pub fn plan(inst: &Instance) -> Vec<PathBuf> {
 fn size(p: &Path) -> u64 {
     match p.symlink_metadata() {
         Ok(m) if m.is_dir() => crate::host::dir_size(p),
-        Ok(m) => m.len(),
+        Ok(m) => crate::host::on_disk(&m),
         Err(_) => 0,
     }
 }

@@ -1,0 +1,386 @@
+# Retail devices: Apple's iPhone firmware
+
+A retail device runs Apple's unmodified iPhone firmware, iOS 27.2.1 for the iPhone 14 (`iPhone14,7`), not the
+Simulator runtime. It sits beside the simulator devices. The launcher, the hub and the CLI list, start, stop, show and
+delete it as they do any device, and it is drawn and driven through the same frame ring and input socket.
+
+What runs it is iDroid's `ikernel` (`external/idroid`, x86sim's fork, branch `x86sim`), a clean-room stand-in for
+XNU. It runs the firmware's own processes (launchd, SpringBoard, backboardd and about 200 daemons) as Linux processes
+and answers their system calls. Their arm64 code runs under dynarmic (`external/dynarmic`), as a simulator device's
+does under libarm64jit. The x86-64 port is iDroid's `kernel/jit.cpp`. Apple's simulator has nothing like this, so it
+is recorded as "differs" in [PARITY.md](PARITY.md).
+
+## Using one
+
+```sh
+make retail                                   # build/retail/target/{ikernel,fwprep} (build/retail.sh)
+x86sim firmware fetch iPhone14,7              # ~10.8 GB from Apple's CDN, prepared into runtimes/retail (~22 GB)
+x86sim device create --retail phone1          # or --model "iPhone 14 (retail)"
+x86sim start phone1                           # Home Screen in ~55-65 s (a new device's first boot: ~155 s)
+x86sim --phone phone1 screenshot shot.png
+x86sim --phone phone1 tap 719 1772            # device pixels; swipe, home, button side|volup|voldown, type
+x86sim --phone phone1 install App.ipa         # an unencrypted .ipa or .app, through the guest's installer
+x86sim --phone phone1 audio record --secs 5 out.wav
+x86sim stop phone1
+x86sim device delete phone1
+x86sim firmware list [--json] | delete iPhone14,7
+```
+
+In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.2.1"). Its screen and sound
+stream, and touches, buttons and keys from the page reach it. Its page leaves out what only a simulator device has
+(network capture, Accessibility, Web Inspector, Features, Simulate, Location, watch pairing). **Add device** has a
+Retail family whose versions are the firmwares; Download fetches one. `x86sim device list --json` (MCP `phones_list`) gives it
+`"kind": "retail"`.
+
+## How it fits
+
+| Piece | Where | What |
+|---|---|---|
+| Firmware | `x86sim firmware`, core `retail/mod.rs`, `retail/ipsw.rs` | Only the restore IPSW's members a boot needs (System volume, OS cryptex, device tree), fetched by HTTP range from Apple's CDN (zip64 directory, resumed, CRC-checked). `fwprep install` then prepares `runtimes/retail/<model>_<version>_<build>/root`: it unpacks the System volume and cryptex, patches the shared cache, writes the IOKit registry and makes a Data volume template. Never written after |
+| A device | `var/device-a64-<name>/` with `retail.json` | `sim.env` (screen, UDID, ring) as a simulator device has it; `volume/upper` is its Data volume and every other write, an overlay over the firmware's root; `disks/disk0s1` is its own (sparse) disk image; its device identity (serial, UUIDs) is made by ikernel at its first boot |
+| Its boot | `x86sim ctl retail run DIR` (comm `x86sim-retail`), core `retail/run.rs` | A user and mount namespace (no privileges) mounts the overlay at `DIR/root`. ikernel is pid 1 of a PID namespace of its own: stopping the boot ends every process of the device, never matched by name (guest processes call themselves SpringBoard, backboardd, ... as a simulator device's do). launchd's reboot() restarts it |
+| Screen and input | core `retail/panel.rs` | ikernel's panel link (a Unix socket in the run dir) is bridged into the device's frame ring, in simfb's layout ([protocols/SIMFB.md](protocols/SIMFB.md)), so screenshots, the stream and `x86sim wait` read it unchanged. simhid's text commands on `data/simhid.sock` become touches, buttons (home, side, volume) and a hardware keyboard. A Mac has a mouse instead of a touchscreen ([below](#a-macs-mouse)) |
+| Battery | `retail/run.rs` | ikernel's battery link gets a full battery on AC power |
+| Video | core `retail/video.rs`, `retail/libav.rs` | The guest's video on the host's GPU ([below](#video)) |
+| Launcher | core `instance.rs`, `devlife.rs` | `Instance::retail`. The boot stands in for launchd_sim: state, processes, memory, uptime and home detection work as for a simulator device. The simulator liveness probe is skipped |
+
+## GPU
+
+A retail device draws with the host's GPU where it has one, through iDroid's path (`external/idroid/gpu/README.md`):
+
+- The guest's Metal driver, `reims-graphics.bundle` (reims-vgpu's paravirtual Metal device), sits in the device's
+  root at `/System/Library/Extensions`. iOS's Metal loads it for the `RgfxAccelerator` service ikernel's registry
+  shows with `--gpu`.
+- ikernel carries the driver's IOKit calls to `gpu-host` over a socket (`x86sim-<device>-gpu.sock` in the run dir).
+- `gpu-host` (a child of the boot) runs reims-vgpu's library on x86Sim's metal2vulkan, on Vulkan, on the device
+  that the device's `x86sim gpu` setting picks. It is the same choice the simulator phones make
+  (`MESA_VK_DEVICE_SELECT` tells the library; its log, with `REIMS_VGPU_LOG=info`, names the pick). `cpu` means
+  software rendering: ikernel's own renderer is faster than lavapipe. On Dozen, gpu-host keeps the GPU awake
+  between frames as mtlvk does (`GPU_KEEPALIVE_MS`, 10 ms; `MTLVK_GPU_KEEPALIVE_MS` sets it).
+- Frames come back over ikernel's panel link into the frame ring. There is no window, and the library is built
+  headless.
+
+`build/retail.sh` builds the library and gpu-host from the sources and patches iDroid pins
+(`external/idroid/scripts/gpu-sources.sh`, `gpu/patches/`), the library on x86Sim's own metal2vulkan
+(`external/metal2vulkan`, at the commit this tree pins), the one the simulator's mtlvk runs on. That metal2vulkan
+carries iDroid's whole metal2vulkan series (`gpu/patches/metal2vulkan`, 98 patches), merged with x86Sim's own
+commits: iDroid's correctness fixes (extended-range blends in the shader where Vulkan's blend does not cover Metal's,
+own-input reads, tiling) are what render Safari's pages whole, and x86Sim's floor (a Vulkan 1.2 device through its
+promoted extensions, tessellation, layered output, large points, Bresenham lines, maintenance4, cache control and the
+swapchain enabled where reported) is what takes Dozen, by default, with no switch. It also holds `BGR10_XR` in
+`A2B10G10R10_UNORM_PACK32` where `A2R10G10B10` does not render (Dozen), and stores nowhere a masked-out color beside
+a blended second output. The Metal driver is taken from iDroid's release, pinned by its sha256 and checked against
+the library's wire version ([WORKAROUNDS.md](WORKAROUNDS.md)). `X86SIM_RETAIL_GPU=0` boots with software
+rendering.
+
+## A Mac's mouse
+
+The hub's page sends a Mac every mouse event as the pointer's place with the buttons held there (`hello`'s `mouse`),
+which becomes ikernel's absolute pointer: hover, left, right and middle button, double click, drag. The wheel scrolls
+where the pointer is: a notch 3 of ikernel's units (120 points), a touchpad one for one with the picture. Modifiers go
+as they are pressed; the right Ctrl is Control (an Apple keyboard has its own), the left one Command, as on every device.
+
+- **A finger** (a touchscreen, `x86sim tap` and `swipe`) presses the left button where it is; two fingers scroll.
+- **Several viewers** share the one pointer. Who holds a button has it alone until the button is up; a viewer that goes
+  away lets go of it.
+- **The cursor** is not in the picture (macOS draws it on a layer of its own; neither is it in screenshots). The panel
+  link gives its image, and the viewer's own pointer takes that shape over the screen, so there is one, without the
+  stream's delay. The link does not say which point of the image points. `retail/panel.rs` learns that for each image
+  the first time the pointer rests on it, and the shape changes from then on.
+- **From the command line:** `x86sim --phone mac pointer at 0.5 0.5`, then `pointer click right`; MCP `sim_pointer`.
+
+## Video
+
+An iPhone's H.264 and HEVC, and a Mac's H.264, HEVC, VP9 and AV1, are decoded by the host's GPU, on the device the
+guest draws with. Everything else about a movie (file, clock, sound, drawing) stays in the guest.
+
+- **In the guest**, ikernel registers decoders of its own with VideoToolbox (`external/idroid` `kernel/avc.cpp`): in
+  `videocodecd` on an iPhone; on a Mac in Safari's GPU process, QuickTime Player, Photos and Quick Look. They are
+  guest code, which ikernel maps into those programs (`avc_image.cpp`). The addresses they hook are a table by shared
+  cache (`kernel/avc.h`): 27.2.1 and 27.3.1 of the iPhone 14 and the MacBook Air. Another firmware needs its row, and
+  until then decodes in software.
+- **On the host**, `retail/video.rs` is the other end of their socket (`<device>/avc.sock`). It uses the system's
+  FFmpeg, libavcodec 58 to 63 (FFmpeg 4.4 to 9), loaded at run time: NVDEC on NVIDIA, VA-API on AMD and Intel.
+  x86Sim ships no codec. FFmpeg reads the bitstream, the GPU decodes; a stream the GPU does not take is refused.
+- **What is offered**: the boot has the GPU decode one picture of each codec and passes ikernel the options for those
+  that worked. Without libavcodec, a VA-API driver or a decoder, or with `X86SIM_RETAIL_VIDEO=0`, the guest decodes in
+  software, as before.
+- **The decoder process** (`x86sim ctl retail video`, a child of the boot) starts with the first video and ends 30 s
+  after the last. If it dies, the videos it had fail and the next one starts another. Its log, a line a session, is
+  `<state>/video.log`.
+- **Copies**: one. The GPU copies a decoded picture into the memory of the IOSurface it is for, which gpu-host shares
+  with the guest (over the socket instead where a surface's rows are padded, and always on an iPhone). None would need
+  the decoder's own picture as the surface's Vulkan image: gpu-host would have to import it (CUDA external memory, or
+  a VA-API DMA-BUF) in place of the shared memory, and tell the guest that the CPU cannot read it.
+
+Measured 2026-12-23 on a Ryzen 9800X3D with an RTX 5090, macOS and iOS 27.3.1, cores of the whole device, in software and on the
+GPU (one boot each, 7-12 s readings; the clips are 1080p30):
+
+| | GPU | Software | On the GPU |
+|---|---|---|---|
+| Mac, the Aerial screen saver (4K 10-bit HEVC, 30 pictures/s) | RTX 5090 | 2.8 | 0.9 |
+| the same | AMD iGPU | 3.2 | 1.3-1.5 |
+| Mac, Safari, H.264 | RTX 5090 | 1.7 | 0.8 |
+| Mac, Safari, HEVC | RTX 5090 | 1.4 | 0.8 |
+| Mac, Safari, VP9 or AV1 | RTX 5090 | not played | 0.8 |
+| iPhone, Safari, H.264 | RTX 5090 | 1.3 | 0.8 |
+
+The Aerial movies play in the screen saver; on the desktop they stand still and cost nothing either way. VA-API copies a
+picture with the CPU (0.35 cores for the 4K movie, 0.05 on NVIDIA).
+
+## Measured (WSL 2, 14 cores, 23 GB, Intel iGPU through Mesa Dozen)
+
+- Firmware fetch and prepare: ~4 min download (~50 MB/s), ~1 min `fwprep install`.
+- Boot to the Home Screen (the launcher's "running"):
+  - a new device's first boot: 142-155 s (iOS builds its caches; the icons fill in over the next 90 s);
+  - later boots without the translation cache: 52-67 s;
+  - with the cache: 29-35 s.
+- Memory, 40 s after the Home Screen, with the cache and the GPU: 4.9-5.1 GB in the boot's cgroup
+  (`x86sim-retail-<pid>.scope`; anon 4.0 GB over ~146 processes). A simulator iPhone beside it: 4.4 GB (anon 1.1
+  GB, 57 processes, most of them native). What is in the anon memory: about a third the translator's
+  (`[anon:a64:*]`: code ~550 MB, link and block records ~430 MB, dispatch tables ~140 MB), the rest the guest's
+  memory and ikernel's own; even a small daemon holds ~13 MB of it. The boot sets glibc's malloc to two arenas and
+  a 128 KB trim (`GLIBC_TUNABLES`; `X86SIM_RETAIL_MALLOC=0`: glibc's defaults), and ikernel gives freed malloc pages
+  back at once (`IDROID_MADV_FREE_NOW=0`: not). Without the cache, PSS was 10.3-10.4 GB.
+- With the GPU on Dozen: ~51 fps scrolling Settings (2.3-2.4 cores for the whole device) and ~38 fps swiping Home
+  Screen pages (1.7 cores); idle 0.06 cores. That was x86Sim's metal2vulkan before iDroid's series was merged into it
+  (Safari's pages drew clipped then). The merged one draws as fast (2026-12-19, its library and the fork's swapped on
+  the same device, alternating fresh boots): Settings' first scroll 150 s after boot 42.6-44.3 fps at 3.2-3.4 cores
+  merged, 40.8-45.4 at 3.1-3.4 the fork's; later scrolls of the same boot 48.6-49.3 fps at 2.6-2.7 merged, 47.1-48.2
+  at 2.8-2.9 the fork's; Home pages ~40 fps at 1.6 cores both. Measured within 2 min of a boot, Settings scrolls at
+  35-38 fps at 4-4.9 cores on either: the daemons that start after the Home Screen (Spotlight, maild, dasd) take
+  about 2 cores then. After ikernel is rebuilt, the first boots also translate afresh (its build ID keys the
+  translation cache). Scrolling Settings, Preferences takes ~0.75 cores, backboardd ~0.7,
+  gpu-host ~0.6 and the launcher's frame bridge ~0.2. Software rendering: 22-23 fps swiping, and it draws no wallpaper
+  or glass.
+- With jetsam (below), 10 min after boot: 51-61 processes, the cgroup 2.7-3.4 GB (anon 1.9-2.1 GB), idle 0.07
+  cores, ~50 fps scrolling Settings. Using what it reclaimed costs a relaunch: Settings opened after a reclaim took
+  3.3-3.4 cores while it scrolled (2.3 without jetsam), and opened during the first minutes after boot, ~4 cores.
+- Stop: under a second; no ikernel process is left.
+
+## Jetsam
+
+A phone's kernel keeps every process in a jetsam band, tracks the dirty state of the daemons launchd lets exit when
+clean, and kills the idle band first when memory runs short. ikernel answered those calls and kept nothing; with
+`IDROID_JETSAM_DIR` (the boot sets it to `<state>/jetsam`) it keeps them and writes them out
+(`external/idroid/kernel/jetsam.h`), in the format of x86Sim's Darling records:
+
+- `jetsam/<pid>`: band, dirty flags (1 tracked, 2 allows idle exit, 4 dirty), user data, `PRIO_DARWIN_BG`, darwin
+  role, memory limit (MB). From posix_spawn's jetsam attributes (launchd's bands and limits), memorystatus_control
+  (RunningBoard's bands; the task limit, high-water mark and memlimit properties), proc_info DIRTYCONTROL
+  (`proc_track_dirty`, `proc_set_dirty`, `proc_get_dirty`, `proc_clear_dirty`) and setpriority
+  (`PRIO_DARWIN_PROCESS`, `PRIO_DARWIN_ROLE`);
+- `suspended/<pid>` while RunningBoard has it suspended (pid_suspend);
+- `exe/<pid>`: its executable.
+
+`<pid>` is the pid in the device's PID namespace. The boot runs the simulator phones' jetsam policy
+(`core/src/services/jetsam.rs`, [ARCHITECTURE.md](ARCHITECTURE.md#jetsam)) over these, in a thread, on the
+processes of its scope, and kills with SIGKILL only processes still in it. launchd starts what it kills again on
+demand, as on a phone. What it reclaims, with the simulator's `X86SIM_JETSAM_*` knobs:
+
+- extensions suspended for `EXT` s (10): widget and poster extensions (not the wallpaper's poster);
+- apps RunningBoard has suspended for `APP` s (30), the most recent one for `LAST` s (90). On a retail device only
+  suspension counts: it has no openurl to ask SpringBoard, and an app playing in the background is backgrounded but
+  not suspended. Apps are executables under `/Applications/`, `/private/var/containers/Bundle/Application/` or
+  `/System/Library/CoreServices/`: daemons in .app bundles (identityservicesd.app) are daemons;
+- daemons launchd tracks and lets exit when clean, clean and CPU-idle for `IDLE` s (30); daemons app opens use
+  (`HOT`, and on a retail device also those every Settings open starts) for `IDLE_HOT` s (600) while the phone was
+  touched lately, and all daemons while an app is in front. Each relaunch within a minute of a kill doubles that
+  executable's grace; one back at once twice is kept.
+
+Never: SpringBoard, backboardd, PosterBoard, InputUI, the widget renderer, launchd, untracked daemons, and anything
+not in the boot's scope (gpu-host, the boot itself). The memory limits are recorded but not enforced: with the
+translator's ~13 MB in every process, a widget extension's 30 MB would kill it at once. `X86SIM_RETAIL_JETSAM=0`
+turns it off. Its kills are in the boot's log (`retail: killed ...`); ikernel's log says who else sends SIGKILL
+(launchd, RunningBoard).
+
+## Dozen with dual-source blending (WSL 2)
+
+That machine's Dozen (`~/.local/share/x86sim/dozen`, which `~/.profile`'s `VK_ADD_DRIVER_FILES` names for every simulator
+phone and retail boot) is built from x86sim/mesa `4221a1365f` plus one commit, `t3/dzn-dual-src` (`dualSrcBlend`,
+one dual-source attachment; Direct3D 12 blends a second output on render target 0 alone), with the same meson
+options; `SOURCE` beside it says so. It is no package: nothing updates it but a hand build. The retail library no
+longer needs it (iDroid's series blends a second output in the shader where the device has none); a simulator
+phone's mtlvk takes it at its next start. Before it (sha256 `3efb0b4b...a155451`):
+`libvulkan_dzn.so.pre-dualsrc` and `SOURCE.pre-dualsrc`. To go back, in one step that leaves running processes
+their library:
+
+```sh
+D=~/.local/share/x86sim/dozen; cp -p $D/libvulkan_dzn.so.pre-dualsrc $D/.l && mv -f $D/.l $D/libvulkan_dzn.so && cp -p $D/SOURCE.pre-dualsrc $D/SOURCE
+```
+
+## Saved translations
+
+ikernel's `--jit-cache <scratch>/retail-jc-<firmware>-gpu|cpu` is on by default (`X86SIM_RETAIL_JITCACHE=0`: off).
+There is one cache per rendering mode, because ikernel patches the shared cache's code differently for each.
+
+- **Training:** SpringBoard saves its translations of the shared cache's range (~290 MB, 1.15 million blocks)
+  45 s after it starts, and again 2 min later.
+- **Loading:** the next boot's first process maps them as libarm64jit maps its AOT image: dynarmic's
+  `shared_image`. The relocated code is a file every process maps MAP_PRIVATE, and the blocks are a static index,
+  so no process holds a copy of either. Every process it forks inherits the mapping.
+- **Why this layout is stable:** ikernel is static and boots without ASLR (`ADDR_NO_RANDOMIZE`), so the layout is
+  the same every boot and the image is reused as it is.
+- **The key:** the dyld cache's UUID, ikernel's GNU build ID, and the CPU's features.
+- **What is never saved:** blocks with host calls (dynarmic's rule), so ikernel's random PACGA key is never in the
+  image.
+
+The first version copied the image into the first process instead. That made the warm boot 254 s: every forked
+process dirtied the inherited pages, memory reached 21 GB, and the host swapped.
+
+## Memory overhead
+
+A retail device runs a real iPhone's daemons, so the guest's own memory (~1.1-1.5 GB of anon) is what iOS asks for.
+What x86Sim adds is the overhead: the translator's `[anon:a64:*]`, the host heap and other host anon (ikernel's,
+gpu-host's, the frame bridge's) and the shared cache image's copy-on-write pages. Measured as overhead per process
+(that total over the device's processes), at 10 min after the Home Screen and after opening Settings and Safari
+(apple.com, wikipedia.org), with Settings' fps and the boot time beside it (2026-12-20, WSL 2):
+
+| | Settings | Boot | Overhead, 10 min | After use |
+|---|---|---|---|---|
+| before | 51.3 fps / 2.8 cores | 30.4 s | 1301 MB / 73 = 17.8 MB | 23.0 MB |
+| a variant remap keeps the image's code | 51.5 / 2.5 | 30.5 s | 1175 MB / 71 = 16.5 MB | 22.2 MB |
+| idle processes drop their own translations | 49.6-50.1 / 2.8-3.0 | 30.3-30.5 s | 742 MB / 70 = 10.6 MB | 16.2-16.7 MB |
+| and trim the host heap after it | 50.1-53.2 / 2.4-2.8 | 28.2-30.4 s | 9.9-10.8 MB | 15.7 MB |
+| and gpu-host's jemalloc purges on its own | 49.6 / 2.9 | 30.4 s | 657 MB / 70 = 9.4 MB | 14.9-15.1 MB |
+
+What each does:
+
+- **A variant remap** (ikernel `70e8990`). cameracaptured runs without the GPU, so its exec maps the shared cache
+  again as the CPU variant. Unmapping the old one was one invalidation over the whole cache, which dropped every
+  image block, and the process translated it all again into 84 MB of private copies. Now only the pages whose code
+  differs between the variants are dropped (63 pages).
+- **Idle drop** (ikernel `53fa4da`, dynarmic `9e5cffc5`). Every process has a helper thread that reads its CPU time
+  every 20 s. After two minutes under 1% of a core, it drops the blocks the process translated itself (dynarmic's
+  `Jit::DropLiveTranslations`): their code pages go back, and their records (descriptors, links, fastmem sites,
+  relocations, the fast dispatch table) are freed. The shared image stays. Guest threads are held out of translated
+  code for it; if one is inside, the drop waits for the next tick. What the process runs again is translated again:
+  per reading, 78-94 drops in 57-65 processes, and 14-19 of them woke and dropped again, 22-38 MB of code translated
+  twice. Neither the fps nor the boot moved. The SpringBoard trainer keeps its blocks until its image is saved.
+- **Heap trim** (ikernel `ced8c35`): `malloc_trim(0)` after a drop hands the freed records' pages back from glibc's
+  arenas. The host `[heap]` after use went from 464 MB to 400 MB.
+- **gpu-host's jemalloc** (`core/src/retail/run.rs`): reims-vgpu's Rust allocations are jemalloc's, which purges
+  freed pages only as it allocates again, so an idle gpu-host kept them. The boot sets `_RJEM_MALLOC_CONF`
+  (background threads, dirty pages back after 1 s) unless it is set already. gpu-host held 10-30 MB less.
+
+Not changed:
+
+- **The translator's tables** (`lfmap`, `fastdispatch`, `slmap`). They are already sized to each process's own
+  blocks and zero-filled, so untouched pages cost nothing. The fast dispatch mask is baked into the shared image's
+  dispatcher code, so it cannot differ between processes without a second image.
+- **gpu-host's glibc heap**: 58-70 MB at 10 min, 126-194 MB after use. It is Mesa's and the driver's, and gpu-host
+  trims it only after a heavy pipeline compile (reims-vgpu `heap_trim.rs`). Trimming it when the GPU goes idle too
+  would need a change to the GPU sources.
+
+Switches, all for ikernel (the boot passes the environment on):
+
+- `IDROID_IDLE_DROP=0`: no drop. `IDROID_IDLE_TICK` (s, 20) and `IDROID_IDLE_DROP_TICKS` (6) set the idle time.
+- `IDROID_IDLE_TRIM=0`: drop, but no heap trim.
+- `IDROID_IDLE_LOG=1`: log each drop (`jit: NAME pid N idle: dropped its own translations (K KB of code)`), each drop
+  put off, and each helper's start. A helper that cannot start is always logged.
+
+Reading the fps: the WSL 2 host is a 15 W laptop CPU (Core Ultra 7 155U). Under load it falls from ~4.7 GHz to 2.7-3.5
+GHz within about 30 s. At the same average clock, one Settings reading still varies by about ±4 fps, and a warm
+machine reads ~43 fps for every build. Compare builds in alternating fresh boots, and log the clock
+(`typeperf "\Processor Information(_Total)\% Processor Performance"` on the Windows side).
+
+## Network, sound, apps
+
+- **Network:** the boot publishes the host's network beside the device's root as iDroid's Android app does
+  (`retail/net.rs`). That is `network-v4`, with the default route's address, mask, gateway and interface, and
+  `network-dns`, with resolv.conf's servers (systemd-resolved's upstream ones behind its stub). iDroid's guest
+  `idroid-dns` answers name lookups through ikernel and gives configd en0's service. Sockets are the host's.
+  Safari loads pages.
+- **Location:** a fix goes over ikernel's battery link at boot (`X86SIM_RETAIL_LOCATION=lat,lon`, else Apple Park).
+  On an iPhone and iPad iDroid's guest `idroid-location` hands it to locationd as its simulated location and switches
+  Location Services on once per device. Apps still ask the user. iOS sets the time zone from it (Set Automatically),
+  in some boots within minutes; until then it is UTC.
+- **Sound:** ikernel's speaker link becomes an output stream of the device's simaudio service, run in the boot as
+  a simulator boot runs it (`retail/audio.rs`). So the hub's sound, `x86sim audio record` and the host's playback
+  (`X86SIM_AUDIO=1`) work as for a simulator device.
+- **Apps:** `x86sim install` hands an `.ipa` or `.app` to iDroid's guest installer, idroid-installd, through its
+  inbox (`retail/install.rs`). The device's root is reached through its ikernel's `/proc` root, because the
+  overlay is only in the boot's mount namespace. The daemon makes the containers, signs unsigned code ad hoc and
+  has LaunchServices register the app. FairPlay-encrypted App Store apps are refused.
+- **Guest components:** idroid-dns, idroid-installd, idroid-location and the speaker's HAL driver come from iDroid's
+  release APK, pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into
+  the device's root where they differ and registers the daemons (`fwprep job`).
+
+## A program's logs
+
+The firmware has no `log` tool, and launchd points daemons' and apps' stdout and stderr at /dev/null. ikernel's
+`--stdio-log NAMES` (program names, comma-separated, as `--only` takes them) copies what those programs write to
+fd 1 and 2 into ikernel's log (`var/run-a64-<device>/ikernel.log`, lines `[NAME PID fd N] ...`). With
+`OS_ACTIVITY_DT_MODE=1` in their environment their os_log and NSLog messages go there too, levels and
+categories included; ikernel adds a `--guest-env` to the programs `--only` names. `X86SIM_RETAIL_ARGS` passes the
+options to a boot:
+
+```sh
+X86SIM_RETAIL_ARGS="--only AppStore --guest-env OS_ACTIVITY_DT_MODE=1 --stdio-log AppStore" x86sim start <device>
+```
+
+`--only` also narrows `--log`'s detail to those programs. A daemon launchd starts through xpcproxy may not get the
+environment variable; its writes to fd 1 and 2 are copied all the same. launchd's own log is in the device's
+`volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log` (failed service lookups, spawns, exits);
+launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/disabled.plist`.
+
+## A Mac in use
+
+Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and an RTX 5090.
+
+- **Services.** iDroid's fwprep leaves out agents a guest does not need. Some of them other programs wait for: Photos could
+  not open its library, its widget stayed grey, the App Store and Games could not connect, Podcasts had no shows. They
+  start on demand now. A grey, empty or "Cannot Connect" app: look for `failed lookup` in the guest's
+  `private/var/log/com.apple.xpc.launchd/launchd.log`, and for the service in `macDisabledAgents`.
+- **Forty of Apple's apps** open without a crash of their own. TV and Music show error -42408 (FairPlay); with `fairplayd`
+  they hang instead, so it stays off. `diagnostics_agent` and `mobileactivationd` crash now and then.
+- **The first launch after a boot:** Contacts, Notes, Dictionary and Reminders 1.4-2.3 s (2.4-3.3 before the saved
+  translations held what forty apps run). A window dragged on its own: 59-60 frames a second. Beside other windows it
+  sticks to their edges, as on any Mac.
+- **A click in an app is slow.** A card in Weather takes about 1.2 s on the RTX 5090 (0.9-1.8), 1.7-1.9 s on the
+  processor's own graphics. It is the app's main thread, busy with ordinary SwiftUI layout at 1.0-1.5 instructions a
+  cycle: its translated code does not fit a core's 1 MB cache and is fetched again tens of millions of times. Steady loops
+  run at 3.3. Tried without gain: linked import stubs (kept, they were meant to be), a hand-written objc_msgSend, longer
+  blocks (side exits), the hot blocks side by side. Not tried: smaller blocks, their exits elsewhere.
+- **Menus** open after about 150 ms, nearly the same each time: not looked into.
+
+## Not done yet
+
+- **Web pages, what is left:** WebKit's GPU process has a buffer-to-texture copy into a two-plane `RGB10A8_2P_XR10`
+  texture refused (`TexelPitch`) and an `ASTC4x4LDR` texture (Dozen samples no ASTC). JavaScript-heavy pages load:
+  apple.com, tv.apple.com, wikipedia.org's search, github.com and nytimes.com (2-5 cores for the whole device for
+  about 50 s while nytimes.com loads cold). They ended with "A problem repeatedly occurred" until ikernel applied a
+  guest IC IVAU at once (`external/idroid` kernel/jit.cpp): JavaScriptCore rewrites JIT code and runs it on the same
+  thread, which had gone on with the old translation.
+- **The App Store** opens (2026-12-19, on a device in use and on a new one, the second a minute after its first boot
+  ended): its What's New and Personalized Ads sheets, then Today, which says "Cannot Connect" (the store's own
+  servers). Its pages are requested without the media token the store wants: AMS makes that token with Mescal,
+  which FairPlay signs, and FairPlay finds no hardware here ("Mescal Failed: Failed to fetch hardware info";
+  ikernel has no `com_apple_driver_FairPlayIOKit`), or takes a Private Access Token from networkserviceproxy, which
+  fwprep leaves out of launchd's jobs and disables. Put back in by hand, networkserviceproxy is reached but its
+  token never comes (30 s, no network connection of its own). FairPlay is the device's hardware identity, which this
+  device does not imitate. Its launch is in launchd's log
+  (`<device>/volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log`, "Successfully spawned AppStore").
+
+- **The Weather widget** says Unavailable, and stays so. With a location and Weather's authorization it asks for the
+  forecast, but the request must be signed with Mescal, which FairPlay does with the phone's hardware identity ("Mescal
+  Failed: Failed to fetch hardware info"), as the App Store's.
+- **Blank icons and widgets that fill in** (iPhone, RTX 5090, host at load 30-50): a new device's first boot
+  shows the Home Screen after ~75 s, its icons one by one over the next ~45 s and its widgets, white until then, last
+  (seven first boots: complete 100-150 s after the start, the same with jetsam off). Later boots have both ~27 s after
+  the start. Settings' first open draws grey squares for its row icons for ~15 s, a second open none. `x86sim
+  screenshot --populated` waits for all of it ([AGENT-TOOLS.md](AGENT-TOOLS.md)). For minutes after a first boot
+  iconservicesagent and the widget and poster extensions work on for galleries that are not on screen (StandBy's
+  posters; RunningBoard ends some with "Error during snapshotting").
+- **chronod crashes once in some boots** (SIGTRAP, ~10 s after it started): QuartzCore's `query_displays` aborts when
+  backboardd has no display for it yet. launchd starts it again at once; the widgets come that much later.
+- **A wallpaper that is black at first**, on a GPU without ASTC: PosterBoard's screen-sized snapshot (ASTC 4x4) is
+  refused; the live poster draws over it a few seconds later.
+- **The guest's Mach-Os** (the Metal driver, the daemons, the HAL driver) are iDroid's builds. x86Sim builds none
+  of them yet: that needs an iPhoneOS SDK (Xcode.xip) and its no-Xcode toolchain.
+- **simhid commands without a panel-link equivalent:** wheel (but a Mac's), orientation, shake, biometric and gamepad. `x86sim
+  type` needs the simulator's accessibility reader; keys work (`x86sim key`, the hub's keyboard).
+- **Simulator-only features:** simctl app commands (launch, terminate, listapps), the accessibility reader, the
+  pools, erase and clone.
+- **Host limits:** a retail boot is not in the limits queue; it only checks available memory.
+- **Firmwares:** one, the iPhone 14's iOS 27.2.1.

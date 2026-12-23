@@ -21,6 +21,7 @@ pub mod mdnsresponder;
 pub mod mksimdevice;
 pub mod nfc;
 pub mod pairs;
+pub mod retail;
 pub mod placement;
 pub mod prefetch;
 pub mod runtime;
@@ -54,6 +55,7 @@ const TOOLS: &[(&str, fn(Vec<String>) -> anyhow::Result<i32>)] = &[
     ("limits", limits::main),
     ("saved", saved::main),
     ("pairs", pairs::main),
+    ("retail", retail::ctl),
     ("simenv", simenv::main),
     ("jetsam", jetsam::main),
     ("simaudio", simaudio::main),

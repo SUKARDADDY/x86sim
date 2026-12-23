@@ -1505,7 +1505,7 @@ impl State {
                 // block as for an address import. Such a block has no `contents` (only debug logs read it here).
                 let keep = map.clone();
                 this.device
-                    .import_dma_buf(dfd, map_len as u64, Some(Box::new(move || drop(keep))))
+                    .import_dma_buf((dfd, map_len as u64), map_len as u64, Some(Box::new(move || drop(keep))))
                     .and_then(|(block, _)| this.device.new_buffer(block.id, delta, length.max(1), None))
                     .map_err(|e| format!("import_dma_buf: {e}"))
             };

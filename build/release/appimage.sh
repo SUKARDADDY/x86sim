@@ -92,6 +92,9 @@ ln -s 7zz "$S/bin/7z"
 [ -x "$OUT/dscbuilder/x86sim-dsc-builder" ] && [ -x "$OUT/dscbuilder/x86sim-dsc-builder-1323" ] || DSCBUILDER_DL=$OUT/dscbuilder-build "$X/build/dsc-builder.sh" "$OUT/dscbuilder"
 cp "$OUT/dscbuilder/x86sim-dsc-builder" "$S/bin/x86sim-dsc-builder"
 cp "$OUT/dscbuilder/x86sim-dsc-builder-1323" "$S/bin/x86sim-dsc-builder-1323"
+# retail devices (core retail/): iDroid's ikernel and fwprep (build/retail.sh; core retail::bin finds them beside x86sim)
+[ -x "$OUT/retail/ikernel" ] && [ -x "$OUT/retail/fwprep" ] || RETAIL_BUILD=$OUT/build-ikernel "$X/build/retail.sh" "$OUT/retail"
+cp "$OUT/retail/ikernel" "$OUT/retail/fwprep" "$S/bin/"
 # x86sim inspect's frontend (share/inspect.rs), so the AppImage needs no WebKitGTK; AppRun copies it next to the payload
 WEBINSPECTOR_DL=$DL "$X/build/webinspector.sh" "$OUT/webinspector"
 cp -a "$OUT/webinspector" "$S/webinspector"
@@ -107,6 +110,7 @@ lic() {  # <licenses/ name> <checkout path> <component>
 }
 lic darling-LICENSE "$X/external/darling/LICENSE" darling
 lic dynarmic-LICENSE "$X/external/dynarmic/LICENSE.txt" arm64jit
+lic idroid-LICENSE "$X/external/idroid/LICENSE" retail
 if [ -f "$X/external/metal2vulkan/LICENSE" ]; then
 	for f in "$X"/external/metal2vulkan/LICENSE*; do cp "$f" "$S/licenses/metal2vulkan-$(basename "$f")"; done
 else lic metal2vulkan-LICENSE "$X/external/metal2vulkan/LICENSE" mtlvk; cp "$OUT"/parts/mtlvk/licenses/metal2vulkan-* "$S/licenses/"; fi

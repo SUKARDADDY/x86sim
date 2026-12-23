@@ -22,6 +22,9 @@ function hidUsage(code) {
   return CODES[code];
 }
 const MODS = { ShiftLeft: 0xe1, ShiftRight: 0xe5, ControlLeft: 0xe3, ControlRight: 0xe7, AltLeft: 0xe2, AltRight: 0xe6, MetaLeft: 0xe3, MetaRight: 0xe7, OSLeft: 0xe3, OSRight: 0xe7 };
+// the modifiers' usages as the device holds them: Command, Shift, Option, and a Mac's Control
+const HELD_MODS = [0xe3, 0xe1, 0xe2, 0xe0];
+const APPLE_KEYBOARD = /^(Mac|iP)/.test(navigator.platform);
 const FKEYS = { F1: "home", F2: "lock", F3: "volup", F4: "voldown" };
 const FKEYS_TV = { F1: "tv", F2: "playpause", F3: "volup", F4: "voldown" };
 
@@ -68,6 +71,9 @@ class Engine {
   rec = null; chunks = [];
   // input
   held = new Set();
+  rightCtrl = false;
+  // a Mac's cursor (the server's "cursor" message)
+  cursor = null;
   pts = new Map();
   mode = null; anchor = null; cur = null;
   fingerWait = 0; fingerStart = null; xrLast = 0;
@@ -91,7 +97,9 @@ class Engine {
     this.quality = p.quality ?? 1;
     // Resolution: Auto (0, the room's width) until Sharp (1, twice that) is chosen (wantWidth)
     this.res = p.res ?? 0;
-    this.fps = p.fps ?? 30;
+    // 0: not chosen: the server's, by what encodes the stream (its hello says which)
+    this.fpsWant = p.fps ?? 0;
+    this.fps = this.fpsWant || 30;
     this.volume = p.volume ?? 0.8;
     this.duoOK = !!(window.Duo3D && window.Duo3D.supported());
     // desynchronized: frames reach the screen without waiting for the compositor (?nodesync for screenshot tools, which
@@ -156,11 +164,11 @@ class Engine {
     this.fit();
   }
 
-  save() { try { localStorage.setItem("x86sim_prefs", JSON.stringify({ codec: this.codec, quality: this.quality, res: this.res, fps: this.fps, volume: this.volume })); } catch {} }
+  save() { try { localStorage.setItem("x86sim_prefs", JSON.stringify({ codec: this.codec, quality: this.quality, res: this.res, fps: this.fpsWant || undefined, volume: this.volume })); } catch {} }
   setQuality(q) { this.quality = q; this.save(); this.connect(); }
   setRes(r) { this.res = r; this.save(); this.connect(); }
   setCodec(c) { this.codec = c; this.save(); this.connect(); }
-  setFps(f) { this.fps = f; this.save(); this.connect(); }
+  setFps(f) { this.fps = this.fpsWant = f; this.save(); this.connect(); }
   setVolume(v) { this.volume = v; if (this.gain) this.gain.gain.value = v; this.save(); }
 
   send(o) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
@@ -227,10 +235,20 @@ class Engine {
     canvas.style.height = ch + "px";
     if (typeof info?.corner === "number") wrap.style.setProperty("--sr", Math.max(2, info.corner * cornerSide(info.platform, cw, ch)) + "px");
     else wrap.style.removeProperty("--sr");
+    this.showCursor();
+  }
+  // The viewer's own pointer over a Mac's screen looks like the Mac's cursor, at the picture's scale (w and the pointing
+  // dot x, y: parts of the picture's width; px: the PNG's width); without a png the Mac hides it
+  showCursor() {
+    const m = this.cursor, c = this.o.canvas, k = c.getBoundingClientRect().width;
+    c.style.cursor = !this.info?.mouse ? "" : !m ? "default" : !m.png ? "none" : `image-set(url("data:image/png;base64,${m.png}") ${m.px / (m.w * k)}x) ${m.x * k} ${m.y * k}, default`;
   }
   setSize(w, hh) {
-    const c = this.o.canvas;
-    if (c.width !== w || c.height !== hh) { c.width = w; c.height = hh; }
+    const c = this.o.canvas, room = this.roomWidth();
+    // a picture larger than its place (the device's own size, from a GPU's encoder) is scaled here, once and well: the
+    // browser scales a canvas from four pixels only, which breaks up text shown at less than half its size
+    const cw = room && w > room ? room : w, ch = Math.round((hh * cw) / w);
+    if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; this.ctx2d.imageSmoothingQuality = "high"; }
     if (w !== this.fw || hh !== this.fh) { this.fw = w; this.fh = hh; this.fit(); }
   }
   wantWidth() {
@@ -257,6 +275,15 @@ class Engine {
     }
     if (room) return Math.max(240, Math.floor(Math.min(cap, room) / 16) * 16);
     return Math.max(240, Math.min(cap, Math.round(css / 16) * 16));
+  }
+
+  // On this machine or its network, with the resolution on Auto: the device's own width too, for a server that encodes on
+  // a GPU to send instead
+  ownSize() {
+    const near = /^(localhost|127\..*|\[::1\]|10\..*|192\.168\..*|172\.(1[6-9]|2\d|3[01])\..*|.*\.local)$/.test(location.hostname);
+    const scr = { ...this.phoneInfo, ...this.info }.screen;
+    if (!near || this.res !== 0 || this.duo || !Array.isArray(scr)) return "";
+    return `&own=${this.fw > this.fh || scr[0] > scr[1] ? Math.max(scr[0], scr[1]) : Math.min(scr[0], scr[1])}`;
   }
 
   // ---- stats
@@ -288,7 +315,7 @@ class Engine {
   }
   draw(src, w, hh, arrive) {
     this.setSize(w, hh);
-    this.ctx2d.drawImage(src, 0, 0, w, hh);
+    this.ctx2d.drawImage(src, 0, 0, this.o.canvas.width, this.o.canvas.height);
     this.frames++;
     this.setScreen("live");
     window.__x86simLat = { arrive, drawn: performance.now(), n: ++this.drawnN };
@@ -433,7 +460,7 @@ class Engine {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const w = (this.connW = this.wantWidth());
     if (this.duo) this.duo.reset();
-    const u = `${proto}//${location.host}/ws/${encodeURIComponent(this.o.id)}?codec=${this.codec}&w=${w}&q=${this.quality}&fps=${this.fps}` + (this.duoOK ? `&duo=1&w2=${Math.round((w * 0.6) / 16) * 16}` : "") + (TOKEN() ? "&t=" + encodeURIComponent(TOKEN()) : "");
+    const u = `${proto}//${location.host}/ws/${encodeURIComponent(this.o.id)}?codec=${this.codec}&w=${w}&q=${this.quality}&fps=${this.fpsWant}` + this.ownSize() + (this.duoOK ? `&duo=1&w2=${Math.round((w * 0.6) / 16) * 16}` : "") + (TOKEN() ? "&t=" + encodeURIComponent(TOKEN()) : "");
     const ws = (this.ws = new WebSocket(u));
     ws.binaryType = "arraybuffer";
     ws.onopen = () => { this.retry = 0; if (this.soundOn) { this.nextT = 0; this.send({ t: "audio", on: true, codec: this.aCodec }); } };
@@ -464,6 +491,7 @@ class Engine {
       if (m.build && window.__x86simBuild && m.build !== window.__x86simBuild) { location.reload(); return; }
       if (m.build) window.__x86simBuild = m.build;
       this.info = { ...this.info, ...m };
+      this.fps = m.fps ?? this.fps;
       this.o.wrap.classList.toggle("watch", m.platform === "watchos");
       this.o.wrap.classList.toggle("tv", m.platform === "tvos" || m.platform === "xros");
       // in 3D only when the server has Apple's model (model3d); without it the server streams the screen shown, flat
@@ -474,7 +502,7 @@ class Engine {
       this.lastState = m;
       if (this.duo) this.duo.state(m);
       if (m.hinge != null) for (const f of this.hingeSyncs) f(Number(m.hinge), m.orientation);
-      if (!m.running) { this.setScreen("off"); this.releaseAll(); }
+      if (!m.running) { this.setScreen("off"); this.releaseAll(); this.cursor = null; this.showCursor(); }
       else if (this.screen !== "live") {
         // back on: the newest frame may be one already drawn while off, so ask for it again
         this.setScreen("connecting");
@@ -482,6 +510,9 @@ class Engine {
         if (this.duo) this.send({ t: "key-frame", s: "outer" });
       }
       this.emit("onState", m);
+    } else if (m.t === "cursor") {
+      this.cursor = m;
+      this.showCursor();
     } else if (m.t === "expired") {
       this.setScreen("expired");
       this.alive = false;
@@ -554,6 +585,9 @@ class Engine {
   }
   isTv() { return this.info?.platform === "tvos"; }
   isXr() { return this.info?.platform === "xros" || this.pointerMode; }
+  // a device with a mouse of its own (a Mac): each event is its pointer's place and the buttons held there
+  hasMouse(e) { return !!this.info?.mouse && e.pointerType !== "touch"; }
+  mouse(e) { const [x, y] = this.norm(e); this.send({ t: "pointer", a: "at", x, y, b: e.buttons }); }
   showDots(list) {
     this.o.dots.replaceChildren(...list.map(([x, y]) => { const i = document.createElement("i"); i.style.left = x * 100 + "%"; i.style.top = y * 100 + "%"; return i; }));
   }
@@ -578,6 +612,7 @@ class Engine {
       canvas.focus({ preventScroll: true });
       e.preventDefault();
       canvas.setPointerCapture(e.pointerId);
+      if (this.hasMouse(e)) { this.syncMods(e); this.mouse(e); return; }
       const p = this.norm(e);
       if (this.isTv()) { if (!this.mode) { this.mode = "tv"; this.send({ t: "key", u: 0x28, d: true }); } return; }
       if (this.isXr()) { if (e.button === 0 && !this.mode) { this.mode = "xr"; this.send({ t: "pointer", a: "at", x: p[0], y: p[1] }); this.send({ t: "pointer", a: "down" }); } return; }
@@ -595,6 +630,7 @@ class Engine {
       else { this.mode = "one"; this.send({ t: "touch", p: "down", x: p[0], y: p[1] }); }
     });
     canvas.addEventListener("pointermove", (e) => {
+      if (control && this.hasMouse(e)) { this.mouse(e); return; }
       if (control && this.isXr()) {
         const now = performance.now();
         if (now - this.xrLast < 16) return;
@@ -619,6 +655,7 @@ class Engine {
       else this.two("move");
     });
     const up = (e) => {
+      if (control && this.hasMouse(e)) { this.mouse(e); return; }
       if (!control || !this.mode) return;
       if (this.mode === "tv") { this.mode = null; this.send({ t: "key", u: 0x28, d: false }); return; }
       if (this.mode === "xr") { this.mode = null; const p = this.norm(e); this.send({ t: "pointer", a: "at", x: p[0], y: p[1] }); this.send({ t: "pointer", a: "up" }); return; }
@@ -654,22 +691,25 @@ class Engine {
     this.bindKeys(canvas);
   }
 
-  // ---- keys: physical keys while the screen has focus and the device runs; Ctrl / Cmd become the phone's Command key.
+  // ---- keys: physical keys while the screen has focus and the device runs; Ctrl / Cmd become the phone's Command key
+  // (a Mac has a Control key too: an Apple keyboard's, elsewhere the right Ctrl; its modifiers go as they are pressed).
   // Tab and Shift+Tab leave the screen like any element (WCAG 2.1.2: no keyboard trap) unless Send Tab is on (the
   // page's tool), which lasts until the screen loses the focus. A device that is off takes no keys. In the app window
   // (x86sim open) the browser keeps no shortcut of its own, so Ctrl+W, Ctrl+T, F11 and the like reach the device too;
   // Keyboard Lock asks for the rest where the browser allows it (fullscreen), while the device runs.
   syncMods(e) {
     const want = new Set();
-    if (e.ctrlKey || e.metaKey) want.add(0xe3);
+    const control = e.ctrlKey && this.info?.mouse && (APPLE_KEYBOARD || this.rightCtrl);
+    if (control) want.add(0xe0);
+    if ((e.ctrlKey && !control) || e.metaKey) want.add(0xe3);
     if (e.shiftKey) want.add(0xe1);
     if (e.altKey) want.add(0xe2);
-    for (const u of [0xe3, 0xe1, 0xe2]) {
+    for (const u of HELD_MODS) {
       if (want.has(u) && !this.held.has(u)) { this.held.add(u); this.send({ t: "key", u, d: true }); }
       if (!want.has(u) && this.held.has(u)) { this.held.delete(u); this.send({ t: "key", u, d: false }); }
     }
   }
-  releaseMods() { for (const u of [0xe3, 0xe1, 0xe2]) if (this.held.has(u)) { this.held.delete(u); this.send({ t: "key", u, d: false }); } }
+  releaseMods() { for (const u of HELD_MODS) if (this.held.has(u)) { this.held.delete(u); this.send({ t: "key", u, d: false }); } }
   releaseAll = () => { for (const u of this.held) this.send({ t: "key", u, d: false }); this.held.clear(); };
   // F6 stays the browser's while Send Tab is on: it moves the focus out of the page (the screen says so)
   takesKey(e) { return this.o.control && this.running() && (e.code !== "Tab" || this.sendTab) && !(this.sendTab && e.code === "F6"); }
@@ -678,7 +718,12 @@ class Engine {
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyV" && !e.shiftKey) return; // the paste event types the clipboard
     const fk = (this.isTv() ? FKEYS_TV : FKEYS)[e.code];
     if (fk) { e.preventDefault(); if (!e.repeat) this.send({ t: "button", n: fk, d: true }); return; }
-    if (MODS[e.code]) { e.preventDefault(); return; } // modifiers go with the next key (syncMods)
+    if (MODS[e.code]) { // modifiers go with the next key (syncMods)
+      e.preventDefault();
+      if (e.code.startsWith("Control")) this.rightCtrl = e.code === "ControlRight";
+      if (this.info?.mouse) this.syncMods(e);
+      return;
+    }
     const u = hidUsage(e.code);
     if (u === undefined) return;
     e.preventDefault();

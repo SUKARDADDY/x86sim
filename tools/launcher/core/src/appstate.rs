@@ -100,7 +100,7 @@ pub(crate) fn linux_path(p: &str) -> String {
 pub(crate) struct Row {
     pub ppid: u32,
     pub comm: String,
-    ticks: u64,
+    pub ticks: u64,
     sampled: Instant,
     pub start: u64,
     pub state: char,

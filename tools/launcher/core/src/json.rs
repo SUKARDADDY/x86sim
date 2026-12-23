@@ -63,6 +63,7 @@ mod tests {
             "device-delete" => devdelete::Deleted,
             "device-prune" => devdelete::Pruned,
             "runtime-list" => runtimefetch::Catalogue,
+            "firmware-list" => retail::FirmwareList,
             "runtime-plan" => rtdelete::Plan,
             "runtime-deleted" => rtdelete::Deleted,
             "limits" => limits::Status,

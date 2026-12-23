@@ -25,8 +25,9 @@ x86sim ctl simtouch biometric enroll|unenroll|match|nomatch [face|touch|optic]
 x86sim ctl simtouch gamepad press <b> | <b> down|up | stick left|right <x> <y>
                                               the simulated game controller (b: up down left right a b x y l1
                                               r1 l2 r2; sticks -1..1)
-x86sim ctl simtouch pointer move <dx> <dy> | at <nx> <ny> | click | button down|up | scroll <dx> <dy> | remove
-                                              an iPad's mouse (pointer capture; points), a Vision Pro's pointer
+x86sim ctl simtouch pointer move <dx> <dy> | at <nx> <ny> | click [b] | button down|up [b] | scroll <dx> <dy> | remove
+                                              an iPad's mouse (pointer capture; points), a Vision Pro's pointer,
+                                              a Mac's mouse (b: left, right or middle)
 x86sim ctl simtouch trackpad on|off                an iPad's trackpad device (Apple's Simulate Trackpad)
 x86sim ctl simtouch appswitcher | standby show|hide   iPhone / iPad: App Switcher (home pressed twice); StandBy
                                               (shown when the phone is locked and in landscape)

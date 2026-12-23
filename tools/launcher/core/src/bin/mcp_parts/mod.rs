@@ -140,8 +140,8 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["enroll", "unenroll", "match", "nomatch"]}, "kind": {"type": "string", "enum": ["face", "touch", "optic"]}, "wait": {"type": "number"}}, "required": ["action"]}},
         {"name": "sim_gamepad", "description": "The simulated game controller (\"Gamepad\", an extended gamepad; iPhone, iPad, Apple TV, Vision Pro; GCController.controllers() lists it): press a button (or hold it down / let it up), or set a thumbstick (stick left|right, x, y in -1..1, y up).",
          "inputSchema": {"type": "object", "properties": {"phone": phone, "button": {"type": "string", "enum": ["up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2"]}, "action": {"type": "string", "enum": ["press", "down", "up"]}, "stick": {"type": "string", "enum": ["left", "right"]}, "x": {"type": "number"}, "y": {"type": "number"}}}},
-        {"name": "sim_pointer", "description": "An iPad's mouse, as Apple's simulator's pointer capture (the iPad gets a mouse at the first call and draws its pointer; remove takes it away), or a Vision Pro's pointer: move by dx, dy points (the iPad speeds large moves up), at: put it at x, y (0..1 of the screen as shown, exact), click, button down / up, scroll by dx, dy (positive dy: down the page).",
-         "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["move", "at", "click", "down", "up", "scroll", "remove"]}, "dx": {"type": "number"}, "dy": {"type": "number"}, "x": {"type": "number"}, "y": {"type": "number"}}, "required": ["action"]}},
+        {"name": "sim_pointer", "description": "An iPad's mouse, as Apple's simulator's pointer capture (the iPad gets a mouse at the first call and draws its pointer; remove takes it away), a Vision Pro's pointer, or a Mac's mouse: move by dx, dy points (the iPad speeds large moves up), at: put it at x, y (0..1 of the screen as shown, exact), click, button down / up (button: a Mac's left, right or middle), scroll by dx, dy (positive dy: down the page).",
+         "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["move", "at", "click", "down", "up", "scroll", "remove"]}, "button": {"type": "string", "enum": ["left", "right", "middle"]}, "dx": {"type": "number"}, "dy": {"type": "number"}, "x": {"type": "number"}, "y": {"type": "number"}}, "required": ["action"]}},
         {"name": "sim_system", "description": "Apple simulator controls without a button of their own: lock / unlock (iPhone, iPad; Device > Lock, and past the Lock Screen: a side button press to lock; to unlock, Home presses, then a swipe up from the bottom edge, until SpringBoard says unlocked; answers once it does, an error if it does not; phones_list, app_state and snapshot say locked), app_switcher (iPhone / iPad: the home button pressed twice), standby_show / standby_hide (iPhone StandBy; SpringBoard shows it when the device is locked and in landscape: sim_orientation, sim_button lock then home), double_tap / wrist_flick (Apple Watch hand gestures: the Smart Stack opens / closes on the watch face), trackpad_on / trackpad_off (an iPad's trackpad device, as Apple's Simulate Trackpad; its gestures are not simulated).",
          "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["lock", "unlock", "app_switcher", "standby_show", "standby_hide", "double_tap", "wrist_flick", "trackpad_on", "trackpad_off"]}}, "required": ["action"]}},
         {"name": "sim_memory_warning", "description": "Simulate Memory Warning: every process gets the memory-pressure event (apps: didReceiveMemoryWarning).", "inputSchema": {"type": "object", "properties": {"phone": phone}}},
@@ -185,12 +185,13 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"phone": phone, "button": {"type": "string"}, "ms": {"type": "integer"}, "after": after}, "required": ["button"]}},
         {"name": "sim_keyboard", "description": "Apple Simulator's I/O > Keyboard. software: on / off / toggle the on-screen keyboard while a hardware keyboard is connected (Toggle Software Keyboard, Cmd-K; it shows while a text field is focused). hardware: connect / disconnect / toggle the simulated hardware keyboard (Connect Hardware Keyboard, Shift-Cmd-K; disconnected, the software keyboard shows on every focus as on a device; kept across boots, also for a device that is off). status: both states. Typing (type, key) works either way; snapshot lists the keyboard's keys (role key) while it is up. Answers with the screen.",
          "inputSchema": {"type": "object", "properties": {"phone": phone, "keyboard": {"type": "string", "enum": ["software", "hardware", "status"]}, "action": {"type": "string", "enum": ["on", "off", "toggle", "connect", "disconnect"]}, "after": after}, "required": ["keyboard"]}},
-        {"name": "screenshot", "description": "The screen as an image (PNG), upright. Default scale: one pixel per point, so positions match the snapshot's coordinates; scale=1 for full device pixels, 2 for half, etc. (a divisor). marks=true: every element of a fresh snapshot outlined with its @ref beside it (marks=actionable: only controls, links, fields, icons and [ocr] text), the snapshot's text alongside, for working from the image; ocr=true marks the whole screen's text read from pixels too. target=@e3 (or id:..., or text): only that element, cropped with a margin; region=[x, y, width, height] in points: only that part of the screen. path: also write the picture to a file. format=jpeg (quality 1-100, default 80): a smaller picture for photos and games. It is the newest frame; right after an action (yours or anyone's input within 1.5 s) it first waits for the screen to settle (up to 1.5 s); settle=true always waits, settle=false never does. fresh=true (or a number of ms, default 1000): if no frame was published since the call came, wait that long for one (a still screen publishes none: then the newest). The caption gives the frame's number and age, and with fresh whether it came after the call.",
+        {"name": "screenshot", "description": "The screen as an image (PNG), upright. Default scale: one pixel per point, so positions match the snapshot's coordinates; scale=1 for full device pixels, 2 for half, etc. (a divisor). marks=true: every element of a fresh snapshot outlined with its @ref beside it (marks=actionable: only controls, links, fields, icons and [ocr] text), the snapshot's text alongside, for working from the image; ocr=true marks the whole screen's text read from pixels too. target=@e3 (or id:..., or text): only that element, cropped with a margin; region=[x, y, width, height] in points: only that part of the screen. path: also write the picture to a file. format=jpeg (quality 1-100, default 80): a smaller picture for photos and games. It is the newest frame; right after an action (yours or anyone's input within 1.5 s) it first waits for the screen to settle (up to 1.5 s); settle=true always waits, settle=false never does. fresh=true (or a number of ms, default 1000): if no frame was published since the call came, wait that long for one (a still screen publishes none: then the newest). The caption gives the frame's number and age, and with fresh whether it came after the call. populated=true (or a number of seconds, default 180): for a complete picture after a boot or an app's first open, when a still screen can show grey placeholders for icons and widgets: first waits until the home screen was reached, nothing moves and what draws the content is idle for 3 s (or nothing changed for 20 s); the caption says how long that took, or what was still busy when the time ran out.",
          "inputSchema": {"type": "object", "properties": {"phone": phone, "scale": {"type": "integer"}, "marks": {"type": ["boolean", "string"], "description": "true | actionable"}, "target": {"type": "string"}, "ocr": {"type": "boolean"}, "path": {"type": "string", "description": "also save the picture to this file on this machine (the answer names it)"},
             "format": {"type": "string", "enum": ["png", "jpeg"]}, "quality": {"type": "integer", "minimum": 1, "maximum": 100},
             "region": {"type": "array", "items": {"type": "number"}, "description": "[x, y, width, height] in points"},
             "settle": {"type": "boolean", "description": "wait for the screen to stand still first (default: only right after an action)"},
-            "fresh": {"type": ["boolean", "integer"], "description": "wait for a frame published after this call (true: up to 1000 ms; a number: ms)"}}}},
+            "fresh": {"type": ["boolean", "integer"], "description": "wait for a frame published after this call (true: up to 1000 ms; a number: ms)"},
+            "populated": {"type": ["boolean", "integer"], "description": "wait until icons, widgets and the app's content are drawn (true: up to 180 s; a number: seconds)"}}}},
         {"name": "open_url", "description": "Open a URL (web page in Safari, deep link, prefs:/settings link) as simctl openurl, and answer with the screen.",
          "inputSchema": {"type": "object", "properties": {"phone": phone, "url": {"type": "string"}, "after": after}, "required": ["url"]}},
         {"name": "app_terminate", "description": "Stop a running app by bundle id (simctl terminate) and answer with the screen; an app that is not running is said so in a line (not an error).",
@@ -714,13 +715,14 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
         }
         "sim_pointer" => {
             let (dx, dy) = (a["dx"].as_f64().unwrap_or(0.0), a["dy"].as_f64().unwrap_or(0.0));
+            let button = a["button"].as_str().map(|b| format!(" {b}")).unwrap_or_default();
             let line = match a["action"].as_str().unwrap_or("") {
                 "move" => format!("pointer move {dx:.2} {dy:.2}"),
                 "at" => format!("pointer at {:.5} {:.5}", a["x"].as_f64().unwrap_or(0.5), a["y"].as_f64().unwrap_or(0.5)),
                 "scroll" => format!("pointer scroll {dx:.2} {dy:.2}"),
-                "click" => "pointer click".into(),
-                "down" => "pointer button down".into(),
-                "up" => "pointer button up".into(),
+                "click" => format!("pointer click{button}"),
+                "down" => format!("pointer button down{button}"),
+                "up" => format!("pointer button up{button}"),
                 "remove" => "pointer remove".into(),
                 o => anyhow::bail!("action {o:?}: move, at, click, down, up, scroll or remove"),
             };
@@ -859,6 +861,12 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
                 _ => None,
             };
             let since = fresh.map(|ms| (ax::frame_seq(&inst), std::time::Duration::from_millis(ms)));
+            let populated = match &a["populated"] {
+                Value::Bool(true) => Some(x86sim_core::populated::MAX),
+                Value::Number(n) => n.as_u64().map(std::time::Duration::from_secs),
+                _ => None,
+            };
+            let filled = populated.map(|max| x86sim_core::populated::wait(&inst, max)).transpose()?;
             // a stable frame: what an action or setting just changed, not the frame before it. Only after an action
             // (settle=true: always; false: never): a game's screen never stands still, and waiting for it made every
             // shot of one take the whole 1.5 s
@@ -899,7 +907,7 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
                     None => String::new(),
                 })
             });
-            let note = note.unwrap_or_default();
+            let note = note.unwrap_or_default() + &filled.map(|p| format!(", {}", p.text())).unwrap_or_default();
             if let Some(t) = target {
                 let s = x86sim_core::marks::element_shot(&inst, t, div)?;
                 return save(

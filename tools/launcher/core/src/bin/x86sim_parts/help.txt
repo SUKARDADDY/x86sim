@@ -15,6 +15,9 @@ Devices
   device create --model "iPhone 17 Pro" [name]
                        new arm64 device of that model (var/device-a64-<name>); boot it with A64_DEVICE=<dir>. An Apple TV
                        or Apple Watch model takes the newest tvOS / watchOS runtime in runtimes/
+  device create --retail [--model "iPhone 14"] [name]
+                       new retail device: Apple's iPhone firmware itself, not the Simulator (x86sim firmware fetch
+                       first; docs/RETAIL.md). Boots, stops and shows in the hub like any device
   device delete NAME [--stop] [--privileged] [--json] | device path NAME
                        delete a device: its folder, state and run folders, prefix and overlay work folder, frame ring,
                        its LaunchAngels folder in the runtime (also a folder that is no device: a half-made clone);
@@ -30,6 +33,9 @@ Devices
   runtime list [ios|tvos|watchos|xros|all] [--json] | url B | fetch B
                        list Apple's 27.x runtimes and iOS 26.x runtimes (default ios). Use xros for visionOS.
                        fetch downloads build B into runtimes/ without a Mac or Apple ID
+  firmware list [--json] | fetch [MODEL] | delete MODEL
+                       Apple's iPhone firmware for retail devices: fetch downloads what a boot needs from Apple's
+                       restore image (about 10.8 GB) and prepares it in runtimes/retail (about 22 GB)
   runtime delete B [--all] [--stop] [--yes] [--dry-run] [--json]
                        delete an installed version: its runtime files only, or --all also its pre-translated code
                        (jc-<build>, its files in shared caches, download log; shared data stays). Sizes and the devices
@@ -151,11 +157,15 @@ Agents (read the screen as text, act on elements; same core as the MCP server's 
 
 Display and input
   view [DEVICE]        the same as open: the device in the hub
-  screenshot [out.png] [divisor] [--fresh[=MS]] [--json]
+  screenshot [out.png] [divisor] [--fresh[=MS]] [--populated[=SECONDS]] [--json]
                        newest frame as PNG, upright as the front app stands (default ./x86sim-<time>.png, full size;
                        an open iPhone Duo: its inner screen); --fresh: if no frame came since the command started, waits
                        up to MS (default 1000, at most 10000) for one; --json: the file, the frame's seq and publish
-                       time (time_ns, age_ms) and, with --fresh, whether it came after the start ("fresh")
+                       time (time_ns, age_ms) and, with --fresh, whether it came after the start ("fresh").
+                       --populated: first waits, up to SECONDS (default 180), until the screen is filled in: the home
+                       screen reached, nothing moving, and SpringBoard, the apps and what draws icons and widgets idle
+                       for 3 s (or, while they work on off screen, nothing changed for 20 s). Not in time (a video, a game): the picture as it is, what was still busy on stderr
+                       (--json: "populated"), exit 3. Also with --scale, --marks and --target
   screenshot [out.png] --scale N | --marks [actionable] | --target TARGET [--scale N]
                        the screen in use, upright as the front app stands, N times smaller (default: in points); every
                        element outlined with its @ref (actionable: controls and [ocr] text only); or one element cropped
@@ -179,9 +189,10 @@ Display and input
                        the simulated game controller (B: up down left right a b x y l1 r1 l2 r2)
   appswitcher | standby show|hide | gesture doubletap|wristflick
                        App Switcher (home pressed twice), StandBy (when locked in landscape), the watch's hand gestures
-  pointer move DX DY | at NX NY | click | button down|up | scroll DX DY | remove
+  pointer move DX DY | at NX NY | click [B] | button down|up [B] | scroll DX DY | remove
                        an iPad's mouse as in Apple's pointer capture (added at the first command; move: points,
-                       at: a place on the screen, 0..1 as shown), a Vision Pro's pointer
+                       at: a place on the screen, 0..1 as shown), a Vision Pro's pointer, a Mac's
+                       mouse (B: left, right or middle)
   trackpad on|off      an iPad's trackpad device (Apple's Simulate Trackpad; Settings shows Trackpad). Its gestures
                        are not simulated (see docs/protocols/SIMHID.md): pinch / pan2 / swipe from an edge instead
   fps [secs]           delivered frames per second

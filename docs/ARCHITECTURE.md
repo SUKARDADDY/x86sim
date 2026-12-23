@@ -252,6 +252,16 @@ has no time limit and lives as long as its phone. When the phone's launchd_sim e
 darlingserver still holds the container and its scope, so the boot stops them itself and records why in
 `<state>/boot-ended` (the pool boots such a free member again).
 
+## Retail devices (external/idroid)
+
+A retail device runs Apple's iPhone firmware itself under iDroid's `ikernel` instead of the Simulator runtime under
+Darling: [RETAIL.md](RETAIL.md). Core `retail/` fetches and prepares the firmware (`x86sim firmware`, fwprep). It
+boots a device as one process (`x86sim ctl retail run`, comm `x86sim-retail`): an overlay of the device's Data
+volume over the shared firmware root in a user and mount namespace, and ikernel as pid 1 of its own PID namespace.
+It bridges ikernel's panel link to the device's frame ring and simhid socket, so the hub, screenshots and input
+treat it as any device. `Instance::retail` marks one; the boot process stands in for launchd_sim in
+`instance::launchd_in` / `devlife::launchd_pid`.
+
 ## Apple TV, Apple Watch and Apple Vision Pro (tvOS / watchOS / visionOS)
 
 The same pieces run Apple's tvOS 27, watchOS 27 and visionOS 27 simulator runtimes (`runtimes/tvos-<ver>-<build>-arm64`,

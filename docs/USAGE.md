@@ -91,6 +91,8 @@ x86sim device create --model "iPhone 17 Pro" work   # Siri/Search assets reflink
 x86sim runtime list all                       # runtimes in Apple's catalogue
 x86sim runtime delete 24K150 --dry-run        # what deleting a version frees (--all: its caches too)
 x86sim device delete work --stop              # the device's folder, state, prefix and frame ring
+x86sim firmware fetch iPhone14,7              # Apple's iPhone firmware for a retail device (RETAIL.md)
+x86sim device create --retail phone1          # a retail device: the firmware itself, not the Simulator
 x86sim device prune --dry-run                 # LaunchAngels, work folders and run-dir sockets of deleted devices
 x86sim gpu work list                          # the host's GPUs and the one this device renders on
 x86sim gpu work set amd                       # auto | cpu | a GPU by name, id or list index; at the next start
@@ -504,6 +506,10 @@ x86sim serve link --agent --ttl 1d               # MCP at <address>/mcp for an A
 x86sim serve link --agent --devices --phone qa   # the same, the device tools only, one device
 x86sim serve rotate                              # new main tokens (links stay)
 ```
+
+Where the system has FFmpeg and an NVIDIA GPU, NVENC encodes the picture; a page on this machine or its network then gets
+the device's own size at 60 frames a second unless you chose otherwise (Sound and stream). Elsewhere the CPU does, at the
+size of the window and 30. `X86SIM_SHARE_ENCODER=cpu` keeps it on the CPU.
 
 It listens on loopback unless told otherwise and has no TLS of its own: remote access goes through Tailscale or
 cloudflared, which bring HTTPS. Only a browser on this machine gets in without a token; everything else, tunnels
