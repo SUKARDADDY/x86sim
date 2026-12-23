@@ -7,6 +7,7 @@
 //   shared cache (plugins, daemons' own code), which is where these calls come from.
 #include "simshim_real.h"
 #include "simshim_log.h"
+#include "playing.h"
 #include <IOKit/IOKitLib.h>
 #include <TargetConditionals.h>
 #include <Block.h>
@@ -1724,16 +1725,24 @@ DYLD_INTERPOSE(shim_getpwuid_r, getpwuid_r)
 // processes). _lock_suspend is objc_direct (not swizzlable): -supportsBackgroundAudio answers NO when called from
 // that one site, found by its log string in RunningBoard's __TEXT (the bl right before the cbz w0 that skips the
 // message), so it holds for any runtime's build. The audio domain checks (RBPropertyDomainRestriction) see the
-// real value.
+// real value. An app that plays (host/simaudio/playing.h) keeps the real answer there too, and runs on.
 static uintptr_t shim_rb_site;   // return address of _lock_suspend's [props supportsBackgroundAudio]
 static IMP shim_rb_audio_orig[2];
+static BOOL shim_rb_playing(id props)
+{
+	int fd = playing_open(((CFStringRef (*)(id, SEL)) objc_msgSend)(props, sel_registerName("bundleIdentifier")), 0);
+	BOOL held = fd >= 0 && flock(fd, LOCK_SH | LOCK_NB) && errno == EWOULDBLOCK;
+	if (fd >= 0)
+		close(fd);
+	return held;
+}
 static BOOL shim_rb_audio(id self, SEL sel, int k, uintptr_t ret)
 {
 	BOOL r = ((BOOL (*)(id, SEL)) shim_rb_audio_orig[k])(self, sel);
-	if (ret != shim_rb_site)
+	if (ret != shim_rb_site || !r || shim_rb_playing(self))
 		return r;
 	static int n;
-	if (r && n++ < 20)
+	if (n++ < 20)
 		shim_log("simshim: RunningBoard suspends a background-audio app\n", 54);
 	return NO;
 }

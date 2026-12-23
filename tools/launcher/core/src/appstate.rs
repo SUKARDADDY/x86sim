@@ -193,8 +193,9 @@ fn app_pids(app: &Value, cmdlines: &[(u32, String)]) -> Vec<u32> {
 /// (Control Center, an alert, Notification Center) or behind the Lock Screen (`locked`).
 fn ui_state(inst: &Instance, pid: u32, row: &Row, sb: &Springboard, marks: &Path, start: f64) -> String {
     // FrontBoard suspended it: not asked (a request to a suspended app waits in its socket after the client gave up,
-    // and its answer went into a closed connection when it came back: SIGPIPE killed it)
-    if sb.suspended.contains(&pid) {
+    // and its answer went into a closed connection when it came back: SIGPIPE killed it). FrontBoard says so of an app
+    // that plays in the background too, which runs on (host/simaudio/playing.h): that one has no mark
+    if sb.suspended.contains(&pid) && marked_now(suspend_mark(marks, pid), start) {
         return "suspended".into();
     }
     let locked = sb.locked;

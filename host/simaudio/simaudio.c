@@ -35,6 +35,8 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <os/object.h>
 #include <os/workgroup.h>
+#include <objc/message.h>
+#include "playing.h"
 
 typedef int32_t OSStatus;
 typedef uint32_t UInt32;
@@ -293,6 +295,25 @@ static void stamp(struct dev* d, double sample, AudioTimeStamp* t) {
 	t->mFlags = TS_SAMPLE | TS_HOST | TS_RATE;
 }
 
+// Holds or releases this process's lock of playing.h. RunningBoard decides whether to suspend an app only when its state
+// changes: an app in the background whose sound ended would run on, so it starts and ends an activity, and is suspended.
+static void playing(int on) {
+	static int fd = -2, held;   // -2: not opened yet
+	if (on == held) return;
+	if (fd == -2) fd = playing_open(CFBundleGetIdentifier(CFBundleGetMainBundle()), O_CREAT);
+	if (fd < 0 || flock(fd, on ? LOCK_EX | LOCK_NB : LOCK_UN) != 0) return;
+	held = on;
+	if (!on) dispatch_async(dispatch_get_global_queue(0, 0), ^{
+		id info = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSProcessInfo"), sel_registerName("processInfo"));
+		((void (*)(id, SEL, CFStringRef, void (^)(BOOL)))objc_msgSend)(info,
+			sel_registerName("performExpiringActivityWithReason:usingBlock:"), CFSTR("x86Sim: sound ended"), ^(BOOL expired) { (void)expired; });
+	});
+}
+static int silent(const float* s, size_t n) {
+	for (size_t i = 0; i < n; i++) if (s[i] > 1e-6f || s[i] < -1e-6f) return 0;
+	return 1;
+}
+
 static void* iothread(void* arg) {
 	struct dev* d = arg;
 	pthread_setname_np(d->input ? "com.x86sim.simaudio.input" : "com.x86sim.simaudio.output");
@@ -300,7 +321,7 @@ static void* iothread(void* arg) {
 	struct sched_param sp = { .sched_priority = 47 }; pthread_setschedparam(pthread_self(), SCHED_RR, &sp);
 	UInt32 ch = d->channels;
 	float *mix = NULL, *buf = NULL, *in = NULL, *din = NULL; size_t cap = 0, dcap = 0;
-	uint64_t n = 0;
+	uint64_t n = 0, quiet = 0;
 	while (d->threadrun) {
 		UInt32 frames = d->frames; double rate = d->rate;
 		size_t need = (size_t)frames * ch;
@@ -340,6 +361,9 @@ static void* iothread(void* arg) {
 			if (!d->input) for (size_t k = 0; k < need; k++) mix[k] += buf[k];
 		}
 		if (!d->input) {
+			// AudioToolbox keeps its IOProc running, silent, after an engine stopped: 2 s of silence is not playing
+			quiet = silent(mix, need) ? quiet + frames : 0;
+			playing(quiet < 2 * rate);
 			if (d->sock < 0) d->sock = connect_linux(d);
 			if (d->sock >= 0) {
 				float g = d->mute || d->appmute ? 0 : d->volume * d->appvol;
@@ -354,6 +378,7 @@ static void* iothread(void* arg) {
 			d->sample0 = sample + frames; d->t0 = mach_absolute_time(); n = 0;
 		}
 	}
+	if (!d->input) playing(0);
 	free(mix); free(buf); free(in); free(din);
 	return NULL;
 }
