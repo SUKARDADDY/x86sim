@@ -22,6 +22,9 @@ function hidUsage(code) {
   return CODES[code];
 }
 const MODS = { ShiftLeft: 0xe1, ShiftRight: 0xe5, ControlLeft: 0xe3, ControlRight: 0xe7, AltLeft: 0xe2, AltRight: 0xe6, MetaLeft: 0xe3, MetaRight: 0xe7, OSLeft: 0xe3, OSRight: 0xe7 };
+// the modifiers' usages as the device holds them: Command, Shift, Option, and a Mac's Control
+const HELD_MODS = [0xe3, 0xe1, 0xe2, 0xe0];
+const APPLE_KEYBOARD = /^(Mac|iP)/.test(navigator.platform);
 const FKEYS = { F1: "home", F2: "lock", F3: "volup", F4: "voldown" };
 const FKEYS_TV = { F1: "tv", F2: "playpause", F3: "volup", F4: "voldown" };
 
@@ -68,6 +71,9 @@ class Engine {
   rec = null; chunks = [];
   // input
   held = new Set();
+  rightCtrl = false;
+  // a Mac's cursor (the server's "cursor" message)
+  cursor = null;
   pts = new Map();
   mode = null; anchor = null; cur = null;
   fingerWait = 0; fingerStart = null; xrLast = 0;
@@ -227,6 +233,13 @@ class Engine {
     canvas.style.height = ch + "px";
     if (typeof info?.corner === "number") wrap.style.setProperty("--sr", Math.max(2, info.corner * cornerSide(info.platform, cw, ch)) + "px");
     else wrap.style.removeProperty("--sr");
+    this.showCursor();
+  }
+  // The viewer's own pointer over a Mac's screen looks like the Mac's cursor, at the picture's scale (w and the pointing
+  // dot x, y: parts of the picture's width; px: the PNG's width); without a png the Mac hides it
+  showCursor() {
+    const m = this.cursor, c = this.o.canvas, k = c.getBoundingClientRect().width;
+    c.style.cursor = !this.info?.mouse ? "" : !m ? "default" : !m.png ? "none" : `image-set(url("data:image/png;base64,${m.png}") ${m.px / (m.w * k)}x) ${m.x * k} ${m.y * k}, default`;
   }
   setSize(w, hh) {
     const c = this.o.canvas;
@@ -474,7 +487,7 @@ class Engine {
       this.lastState = m;
       if (this.duo) this.duo.state(m);
       if (m.hinge != null) for (const f of this.hingeSyncs) f(Number(m.hinge), m.orientation);
-      if (!m.running) { this.setScreen("off"); this.releaseAll(); }
+      if (!m.running) { this.setScreen("off"); this.releaseAll(); this.cursor = null; this.showCursor(); }
       else if (this.screen !== "live") {
         // back on: the newest frame may be one already drawn while off, so ask for it again
         this.setScreen("connecting");
@@ -482,6 +495,9 @@ class Engine {
         if (this.duo) this.send({ t: "key-frame", s: "outer" });
       }
       this.emit("onState", m);
+    } else if (m.t === "cursor") {
+      this.cursor = m;
+      this.showCursor();
     } else if (m.t === "expired") {
       this.setScreen("expired");
       this.alive = false;
@@ -554,6 +570,9 @@ class Engine {
   }
   isTv() { return this.info?.platform === "tvos"; }
   isXr() { return this.info?.platform === "xros" || this.pointerMode; }
+  // a device with a mouse of its own (a Mac): each event is its pointer's place and the buttons held there
+  hasMouse(e) { return !!this.info?.mouse && e.pointerType !== "touch"; }
+  mouse(e) { const [x, y] = this.norm(e); this.send({ t: "pointer", a: "at", x, y, b: e.buttons }); }
   showDots(list) {
     this.o.dots.replaceChildren(...list.map(([x, y]) => { const i = document.createElement("i"); i.style.left = x * 100 + "%"; i.style.top = y * 100 + "%"; return i; }));
   }
@@ -578,6 +597,7 @@ class Engine {
       canvas.focus({ preventScroll: true });
       e.preventDefault();
       canvas.setPointerCapture(e.pointerId);
+      if (this.hasMouse(e)) { this.syncMods(e); this.mouse(e); return; }
       const p = this.norm(e);
       if (this.isTv()) { if (!this.mode) { this.mode = "tv"; this.send({ t: "key", u: 0x28, d: true }); } return; }
       if (this.isXr()) { if (e.button === 0 && !this.mode) { this.mode = "xr"; this.send({ t: "pointer", a: "at", x: p[0], y: p[1] }); this.send({ t: "pointer", a: "down" }); } return; }
@@ -595,6 +615,7 @@ class Engine {
       else { this.mode = "one"; this.send({ t: "touch", p: "down", x: p[0], y: p[1] }); }
     });
     canvas.addEventListener("pointermove", (e) => {
+      if (control && this.hasMouse(e)) { this.mouse(e); return; }
       if (control && this.isXr()) {
         const now = performance.now();
         if (now - this.xrLast < 16) return;
@@ -619,6 +640,7 @@ class Engine {
       else this.two("move");
     });
     const up = (e) => {
+      if (control && this.hasMouse(e)) { this.mouse(e); return; }
       if (!control || !this.mode) return;
       if (this.mode === "tv") { this.mode = null; this.send({ t: "key", u: 0x28, d: false }); return; }
       if (this.mode === "xr") { this.mode = null; const p = this.norm(e); this.send({ t: "pointer", a: "at", x: p[0], y: p[1] }); this.send({ t: "pointer", a: "up" }); return; }
@@ -654,22 +676,25 @@ class Engine {
     this.bindKeys(canvas);
   }
 
-  // ---- keys: physical keys while the screen has focus and the device runs; Ctrl / Cmd become the phone's Command key.
+  // ---- keys: physical keys while the screen has focus and the device runs; Ctrl / Cmd become the phone's Command key
+  // (a Mac has a Control key too: an Apple keyboard's, elsewhere the right Ctrl; its modifiers go as they are pressed).
   // Tab and Shift+Tab leave the screen like any element (WCAG 2.1.2: no keyboard trap) unless Send Tab is on (the
   // page's tool), which lasts until the screen loses the focus. A device that is off takes no keys. In the app window
   // (x86sim open) the browser keeps no shortcut of its own, so Ctrl+W, Ctrl+T, F11 and the like reach the device too;
   // Keyboard Lock asks for the rest where the browser allows it (fullscreen), while the device runs.
   syncMods(e) {
     const want = new Set();
-    if (e.ctrlKey || e.metaKey) want.add(0xe3);
+    const control = e.ctrlKey && this.info?.mouse && (APPLE_KEYBOARD || this.rightCtrl);
+    if (control) want.add(0xe0);
+    if ((e.ctrlKey && !control) || e.metaKey) want.add(0xe3);
     if (e.shiftKey) want.add(0xe1);
     if (e.altKey) want.add(0xe2);
-    for (const u of [0xe3, 0xe1, 0xe2]) {
+    for (const u of HELD_MODS) {
       if (want.has(u) && !this.held.has(u)) { this.held.add(u); this.send({ t: "key", u, d: true }); }
       if (!want.has(u) && this.held.has(u)) { this.held.delete(u); this.send({ t: "key", u, d: false }); }
     }
   }
-  releaseMods() { for (const u of [0xe3, 0xe1, 0xe2]) if (this.held.has(u)) { this.held.delete(u); this.send({ t: "key", u, d: false }); } }
+  releaseMods() { for (const u of HELD_MODS) if (this.held.has(u)) { this.held.delete(u); this.send({ t: "key", u, d: false }); } }
   releaseAll = () => { for (const u of this.held) this.send({ t: "key", u, d: false }); this.held.clear(); };
   // F6 stays the browser's while Send Tab is on: it moves the focus out of the page (the screen says so)
   takesKey(e) { return this.o.control && this.running() && (e.code !== "Tab" || this.sendTab) && !(this.sendTab && e.code === "F6"); }
@@ -678,7 +703,12 @@ class Engine {
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyV" && !e.shiftKey) return; // the paste event types the clipboard
     const fk = (this.isTv() ? FKEYS_TV : FKEYS)[e.code];
     if (fk) { e.preventDefault(); if (!e.repeat) this.send({ t: "button", n: fk, d: true }); return; }
-    if (MODS[e.code]) { e.preventDefault(); return; } // modifiers go with the next key (syncMods)
+    if (MODS[e.code]) { // modifiers go with the next key (syncMods)
+      e.preventDefault();
+      if (e.code.startsWith("Control")) this.rightCtrl = e.code === "ControlRight";
+      if (this.info?.mouse) this.syncMods(e);
+      return;
+    }
     const u = hidUsage(e.code);
     if (u === undefined) return;
     e.preventDefault();

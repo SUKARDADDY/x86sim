@@ -39,7 +39,7 @@ Retail family whose versions are the firmwares; Download fetches one. `x86sim de
 | Firmware | `x86sim firmware`, core `retail/mod.rs`, `retail/ipsw.rs` | Only the restore IPSW's members a boot needs (System volume, OS cryptex, device tree), fetched by HTTP range from Apple's CDN (zip64 directory, resumed, CRC-checked). `fwprep install` then prepares `runtimes/retail/<model>_<version>_<build>/root`: it unpacks the System volume and cryptex, patches the shared cache, writes the IOKit registry and makes a Data volume template. Never written after |
 | A device | `var/device-a64-<name>/` with `retail.json` | `sim.env` (screen, UDID, ring) as a simulator device has it; `volume/upper` is its Data volume and every other write, an overlay over the firmware's root; `disks/disk0s1` is its own (sparse) disk image; its device identity (serial, UUIDs) is made by ikernel at its first boot |
 | Its boot | `x86sim ctl retail run DIR` (comm `x86sim-retail`), core `retail/run.rs` | A user and mount namespace (no privileges) mounts the overlay at `DIR/root`. ikernel is pid 1 of a PID namespace of its own: stopping the boot ends every process of the device, never matched by name (guest processes call themselves SpringBoard, backboardd, ... as a simulator device's do). launchd's reboot() restarts it |
-| Screen and input | core `retail/panel.rs` | ikernel's panel link (a Unix socket in the run dir) is bridged into the device's frame ring, in simfb's layout ([protocols/SIMFB.md](protocols/SIMFB.md)), so screenshots, the stream and `x86sim wait` read it unchanged. simhid's text commands on `data/simhid.sock` become touches, buttons (home, side, volume) and a hardware keyboard |
+| Screen and input | core `retail/panel.rs` | ikernel's panel link (a Unix socket in the run dir) is bridged into the device's frame ring, in simfb's layout ([protocols/SIMFB.md](protocols/SIMFB.md)), so screenshots, the stream and `x86sim wait` read it unchanged. simhid's text commands on `data/simhid.sock` become touches, buttons (home, side, volume) and a hardware keyboard. A Mac has a mouse instead of a touchscreen ([below](#a-macs-mouse)) |
 | Battery | `retail/run.rs` | ikernel's battery link gets a full battery on AC power |
 | Video | core `retail/video.rs`, `retail/libav.rs` | The guest's video on the host's GPU ([below](#video)) |
 | Launcher | core `instance.rs`, `devlife.rs` | `Instance::retail`. The boot stands in for launchd_sim: state, processes, memory, uptime and home detection work as for a simulator device. The simulator liveness probe is skipped |
@@ -72,6 +72,22 @@ swapchain enabled where reported) is what takes Dozen, by default, with no switc
 a blended second output. The Metal driver is taken from iDroid's release, pinned by its sha256 and checked against
 the library's wire version ([WORKAROUNDS.md](WORKAROUNDS.md)). `X86SIM_RETAIL_GPU=0` boots with software
 rendering.
+
+## A Mac's mouse
+
+The hub's page sends a Mac every mouse event as the pointer's place with the buttons held there (`hello`'s `mouse`),
+which becomes ikernel's absolute pointer: hover, left, right and middle button, double click, drag. The wheel scrolls
+where the pointer is: a notch 3 of ikernel's units (120 points), a touchpad one for one with the picture. Modifiers go
+as they are pressed; the right Ctrl is Control (an Apple keyboard has its own), the left one Command, as on every device.
+
+- **A finger** (a touchscreen, `x86sim tap` and `swipe`) presses the left button where it is; two fingers scroll.
+- **Several viewers** share the one pointer. Who holds a button has it alone until the button is up; a viewer that goes
+  away lets go of it.
+- **The cursor** is not in the picture (macOS draws it on a layer of its own; neither is it in screenshots). The panel
+  link gives its image, and the viewer's own pointer takes that shape over the screen, so there is one, without the
+  stream's delay. The link does not say which point of the image points. `retail/panel.rs` learns that for each image
+  the first time the pointer rests on it, and the shape changes from then on.
+- **From the command line:** `x86sim --phone mac pointer at 0.5 0.5`, then `pointer click right`; MCP `sim_pointer`.
 
 ## Video
 
@@ -342,7 +358,7 @@ launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/
   refused; the live poster draws over it a few seconds later.
 - **The guest's Mach-Os** (the Metal driver, the daemons, the HAL driver) are iDroid's builds. x86Sim builds none
   of them yet: that needs an iPhoneOS SDK (Xcode.xip) and its no-Xcode toolchain.
-- **simhid commands without a panel-link equivalent:** wheel, orientation, shake, biometric and gamepad. `x86sim
+- **simhid commands without a panel-link equivalent:** wheel (but a Mac's), orientation, shake, biometric and gamepad. `x86sim
   type` needs the simulator's accessibility reader; keys work (`x86sim key`, the hub's keyboard).
 - **Simulator-only features:** simctl app commands (launch, terminate, listapps), the accessibility reader, the
   pools, erase and clone.

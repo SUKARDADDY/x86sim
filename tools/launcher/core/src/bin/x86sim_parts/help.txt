@@ -189,9 +189,10 @@ Display and input
                        the simulated game controller (B: up down left right a b x y l1 r1 l2 r2)
   appswitcher | standby show|hide | gesture doubletap|wristflick
                        App Switcher (home pressed twice), StandBy (when locked in landscape), the watch's hand gestures
-  pointer move DX DY | at NX NY | click | button down|up | scroll DX DY | remove
+  pointer move DX DY | at NX NY | click [B] | button down|up [B] | scroll DX DY | remove
                        an iPad's mouse as in Apple's pointer capture (added at the first command; move: points,
-                       at: a place on the screen, 0..1 as shown), a Vision Pro's pointer
+                       at: a place on the screen, 0..1 as shown), a Vision Pro's pointer, a Mac's
+                       mouse (B: left, right or middle)
   trackpad on|off      an iPad's trackpad device (Apple's Simulate Trackpad; Settings shows Trackpad). Its gestures
                        are not simulated (see docs/protocols/SIMHID.md): pinch / pan2 / swipe from an edge instead
   fps [secs]           delivered frames per second

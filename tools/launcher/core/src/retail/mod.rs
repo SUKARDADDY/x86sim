@@ -205,6 +205,11 @@ impl Firmware {
         self.dir().join(".ready").is_file() && self.root().join(".system-volume").is_file()
     }
 
+    /// Driven by a mouse, not fingers: a Mac (panel.rs)
+    pub fn mouse(&self) -> bool {
+        self.driver == Driver::Mac
+    }
+
     /// "iOS 27.3.1"
     pub fn os(&self) -> String {
         format!("{} {}", self.system, self.version)

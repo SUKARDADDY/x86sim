@@ -382,7 +382,8 @@ pub fn run(dir: &Path) -> Result<i32> {
         let (speaker, alive) = (p.audio.clone(), alive.clone());
         std::thread::spawn(move || super::audio::serve(speaker, sk, alive));
     }
-    let link = super::panel::Link::new(fw.driver == super::Driver::Mac || fw.model_id.starts_with("AppleTV"));
+    let mouse = fw.mouse().then(|| (fw.screen.0 as f32 / fw.scale as f32, fw.screen.1 as f32 / fw.scale as f32));
+    let link = super::panel::Link::new(mouse.is_some() || fw.model_id.starts_with("AppleTV"), mouse);
     {
         let (sock, ring, link, alive) = (p.panel.clone(), inst.ring.clone(), link.clone(), alive.clone());
         std::thread::spawn(move || super::panel::serve_frames(sock, ring, link, alive));
