@@ -66,8 +66,8 @@ mkdir -p "$TMPDIR"
 "$SRC/tools/fwprep/with-apfs.sh" build -trimpath -o "$DEST/.fwprep.new" . && mv -f "$DEST/.fwprep.new" "$DEST/fwprep"
 # iDroid's release APK, pinned by its sha256: the guest's parts x86Sim does not build yet (they are iOS Mach-Os built
 # with Xcode: docs/WORKAROUNDS.md), taken from its assets
-APK_VER=${RETAIL_BUNDLE_VER:-v0.10}
-APK_SHA=${RETAIL_BUNDLE_SHA:-fe09ed677e39ade857a7fcdc4a50fac3e3dc64bb1caf2463c54512341d35998c}
+APK_VER=${RETAIL_BUNDLE_VER:-v0.12.0}
+APK_SHA=${RETAIL_BUNDLE_SHA:-3990d036f47aebf5391faa9812a79b5ca5a536f70c7f93c8b4c9f528ff3fada8}
 APK=$X86SIM_SCRATCH/retail/iDroid-$APK_VER.apk
 apk() {
 	if ! echo "$APK_SHA  $APK" | sha256sum -c --quiet 2>/dev/null; then
@@ -86,8 +86,9 @@ apk() {
 #   carries iDroid's whole metal2vulkan series, merged, and its floor takes a Vulkan 1.2 device such as Dozen;
 # - gpu-host (iDroid's gpu/host), built for Linux with gpu/host/linux's stand-ins for Android's window API;
 # - the guest's Metal driver, reims-graphics.bundle (an arm64e iOS Mach-O): taken from iDroid's release, pinned by its
-#   sha256, until x86Sim builds it on Linux with its own iPhoneOS SDK (docs/WORKAROUNDS.md). Its wire version must be
-#   the library's.
+#   sha256, until x86Sim builds it on Linux with its own iPhoneOS SDK (docs/WORKAROUNDS.md): the iPhone's and iPad's,
+#   the watch's (watch/) and the Mac's (mac/); the Apple TV's and HomeView's (tv/) and the Vision Pro's (vision/) are
+#   the watch's, made theirs by fwprep. Their wire version must be the library's.
 # SDL3 (the library's window crate links it) needs X11's development headers, XScrnSaver's and XTest's among them
 # (build/release/deps-ubuntu.sh).
 if [ "${RETAIL_GPU:-1}" != 0 ]; then
@@ -125,14 +126,23 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 		-I "$RVG/guest/kext/src" -I "$SRC/kernel" "$SRC/gpu/host/gpu-host.cpp" "$SRC/gpu/host/linux/android_stubs.cpp" "$SRC/gpu/host/linux/keepalive.cpp" \
 		-o "$G/bin/.gpu-host.new" -L "$G/lib" -lreims_vgpu -lpthread -ldl -Wl,-rpath,'$ORIGIN/../lib' &&
 		mv -f "$G/bin/.gpu-host.new" "$G/bin/gpu-host"
-	# the guest's Metal driver, from iDroid's release
+	# the guest's Metal drivers, from iDroid's release (gpu_dir's folders: core/src/retail/mod.rs `Driver`)
 	apk
 	B=$X86SIM_SCRATCH/retail/bundle-$APK_VER
-	rm -rf "$B" && mkdir -p "$B" && unzip -q "$APK" 'assets/gpu/reims-graphics.bundle/*' -d "$B"
+	rm -rf "$B" && mkdir -p "$B" && unzip -q "$APK" 'assets/gpu*/reims-graphics.bundle/*' -d "$B"
 	WIRE=$(sed -n 's/^#define RGFX_VERSION \([0-9][0-9]*\)$/\1/p' "$RVG/crates/reims-vgpu-graphics/include/reims_graphics_wire.h")
-	[ -e "$B/assets/gpu/reims-graphics.bundle/wire-version-$WIRE" ] || { echo "retail: iDroid $APK_VER's bundle is not wire $WIRE" >&2; exit 1; }
-	rm -rf "$G/reims-graphics.bundle" && cp -a "$B/assets/gpu/reims-graphics.bundle" "$G/"
-	echo "retail: $G (gpu-host, libreims_vgpu.so, reims-graphics.bundle wire $WIRE)"
+	for d in gpu gpu-watch gpu-mac; do
+		[ -n "$(find "$B/assets/$d/reims-graphics.bundle" -name "wire-version-$WIRE")" ] || { echo "retail: iDroid $APK_VER's $d bundle is not wire $WIRE" >&2; exit 1; }
+	done
+	rm -rf "$G/reims-graphics.bundle" "$G/watch" "$G/mac" "$G/tv" "$G/vision"
+	mkdir -p "$G/watch" "$G/mac" "$G/tv" "$G/vision"
+	cp -a "$B/assets/gpu/reims-graphics.bundle" "$G/"
+	cp -a "$B/assets/gpu-watch/reims-graphics.bundle" "$G/watch/"
+	cp -a "$B/assets/gpu-mac/reims-graphics.bundle" "$G/mac/"
+	for d in tv vision; do
+		"$DEST/fwprep" $d-graphics "$G/watch/reims-graphics.bundle" "$G/$d/reims-graphics.bundle"
+	done
+	echo "retail: $G (gpu-host, libreims_vgpu.so, reims-graphics.bundle wire $WIRE for every platform)"
 fi
 # The guest's daemons and drivers (docs/RETAIL.md): idroid-dns (name lookups and en0's service for configd: the
 # network), idroid-installd (app installs), the speaker's HAL driver (iDroidAudio.driver). The boot puts them in the

@@ -78,7 +78,7 @@ pub struct Firmware {
     pub screen: (u32, u32),
     pub scale: f32,
     pub driver: Driver,
-    /// the program whose translations of the shared cache are saved for the next boots (ikernel --jit-cache)
+    /// its home screen program, whose translations of the shared cache are saved for the next boots (ikernel --jit-cache)
     pub trainer: &'static str,
 }
 

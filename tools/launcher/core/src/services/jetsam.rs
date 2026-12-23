@@ -56,6 +56,9 @@ com.apple.MobileAsset.DownloadService.Builtin,siriactionsd,assetsubscriptiond,Ap
 /// kept although idle-exit-able: relaunched at once by a client (RAM 7, RAM 9), or losing state on a kill (axassetsd's
 /// voice database), or slowing every Settings open (assistantd, Launch 1)
 const RESIDENT: &str = "UserFontManager,fontservicesd,nsurlsessiond,axassetsd,assistantd";
+/// RESIDENT on a retail device: its first boot really migrates, the migrator looks clean and idle for minutes meanwhile,
+/// and killed it starts over (iOS 27.3.1 stayed at the Apple logo). A simulator's has nothing to do: DEMAND
+const RETAIL_RESIDENT: &str = "com.apple.datamigrator";
 /// reclaimed even while dirty (an XPC transaction nobody ends; RAM 4, RAM 10)
 const DIRTY_OK: &str = "siriactionsd,corespeechd";
 /// system apps and UI angels: never reclaimed, never "the app in front" (Platforms 1/2, RAM 14: visionOS shell apps,
@@ -237,7 +240,7 @@ impl Config {
             webkit_with_app: on("WEBKIT"),
             hot: set_of("HOT", &format!("{HOT},{RETAIL_HOT}")),
             demand: set_of("DEMAND", DEMAND),
-            resident: set_of("RESIDENT", RESIDENT),
+            resident: set_of("RESIDENT", &format!("{RESIDENT},{RETAIL_RESIDENT}")),
             dirty_ok: set_of("DIRTY", DIRTY_OK),
             udid: None,
             dbg_dir: None,
