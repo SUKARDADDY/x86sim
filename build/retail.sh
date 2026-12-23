@@ -8,7 +8,7 @@
 #   RETAIL_BUILD             CMake build dir (default $X86SIM_SCRATCH/retail/build-ikernel)
 #   GO                       a Go toolchain at least as new as fwprep's go.mod asks (default: `go` on PATH if new
 #                            enough, else Go $GO_VER downloaded once into $X86SIM_SCRATCH/retail/go, sha256 checked)
-# Needs cmake, ninja, clang / clang++ (C++20), curl, tar, patch; for the GPU part also cargo (rustup), unzip and
+# Needs cmake, ninja, clang / clang++ (C++20), lld and llvm-objcopy (the guest's video decoders, arm64), curl, tar, patch; for the GPU part also cargo (rustup), unzip and
 # X11's development headers (build/release/deps-ubuntu.sh). RETAIL_GPU=0 builds without the GPU part.
 set -e
 X=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,7 +21,7 @@ GO_VER=${GO_VER:-1.27.5}
 GO_SHA=${GO_SHA:-174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91}
 [ -f "$SRC/CMakeLists.txt" ] || { echo "retail: external/idroid is not checked out (make submodules)" >&2; exit 1; }
 [ -f "$DYN/CMakeLists.txt" ] || { echo "retail: external/dynarmic is not checked out (make submodules)" >&2; exit 1; }
-for t in cmake ninja clang clang++ curl tar patch; do
+for t in cmake ninja clang clang++ ld.lld llvm-objcopy curl tar patch; do
 	command -v "$t" >/dev/null || { echo "retail: $t is needed (see the top of build/retail.sh)" >&2; exit 1; }
 done
 

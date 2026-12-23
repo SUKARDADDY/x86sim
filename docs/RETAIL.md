@@ -41,6 +41,7 @@ Retail family whose versions are the firmwares; Download fetches one. `x86sim de
 | Its boot | `x86sim ctl retail run DIR` (comm `x86sim-retail`), core `retail/run.rs` | A user and mount namespace (no privileges) mounts the overlay at `DIR/root`. ikernel is pid 1 of a PID namespace of its own: stopping the boot ends every process of the device, never matched by name (guest processes call themselves SpringBoard, backboardd, ... as a simulator device's do). launchd's reboot() restarts it |
 | Screen and input | core `retail/panel.rs` | ikernel's panel link (a Unix socket in the run dir) is bridged into the device's frame ring, in simfb's layout ([protocols/SIMFB.md](protocols/SIMFB.md)), so screenshots, the stream and `x86sim wait` read it unchanged. simhid's text commands on `data/simhid.sock` become touches, buttons (home, side, volume) and a hardware keyboard |
 | Battery | `retail/run.rs` | ikernel's battery link gets a full battery on AC power |
+| Video | core `retail/video.rs`, `retail/libav.rs` | The guest's video on the host's GPU ([below](#video)) |
 | Launcher | core `instance.rs`, `devlife.rs` | `Instance::retail`. The boot stands in for launchd_sim: state, processes, memory, uptime and home detection work as for a simulator device. The simulator liveness probe is skipped |
 
 ## GPU
@@ -71,6 +72,30 @@ swapchain enabled where reported) is what takes Dozen, by default, with no switc
 a blended second output. The Metal driver is taken from iDroid's release, pinned by its sha256 and checked against
 the library's wire version ([WORKAROUNDS.md](WORKAROUNDS.md)). `X86SIM_RETAIL_GPU=0` boots with software
 rendering.
+
+## Video
+
+An iPhone's H.264 and HEVC, and a Mac's H.264, HEVC, VP9 and AV1, are decoded by the host's GPU, on the device the
+guest draws with. Everything else about a movie (file, clock, sound, drawing) stays in the guest.
+
+- **In the guest**, ikernel registers decoders of its own with VideoToolbox (`external/idroid` `kernel/avc.cpp`): in
+  `videocodecd` on an iPhone; on a Mac in Safari's GPU process, QuickTime Player, Photos and Quick Look. They are
+  guest code, which ikernel maps into those programs (`avc_image.cpp`). The addresses they hook are a table by shared
+  cache (`kernel/avc.h`): 27.2.1 and 27.3.1 of the iPhone 14 and the MacBook Air. Another firmware needs its row, and
+  until then decodes in software.
+- **On the host**, `retail/video.rs` is the other end of their socket (`<device>/avc.sock`). It uses the system's
+  FFmpeg, libavcodec 58 to 63 (FFmpeg 4.4 to 9), loaded at run time: NVDEC on NVIDIA, VA-API on AMD and Intel.
+  x86Sim ships no codec. FFmpeg reads the bitstream, the GPU decodes; a stream the GPU does not take is refused.
+- **What is offered**: the boot has the GPU decode one picture of each codec and passes ikernel the options for those
+  that worked. Without libavcodec, a VA-API driver or a decoder, or with `X86SIM_RETAIL_VIDEO=0`, the guest decodes in
+  software, as before.
+- **The decoder process** (`x86sim ctl retail video`, a child of the boot) starts with the first video and ends 30 s
+  after the last. If it dies, the videos it had fail and the next one starts another. Its log, a line a session, is
+  `<state>/video.log`.
+- **Copies**: one. The GPU copies a decoded picture into the memory of the IOSurface it is for, which gpu-host shares
+  with the guest (over the socket instead where a surface's rows are padded, and always on an iPhone). None would need
+  the decoder's own picture as the surface's Vulkan image: gpu-host would have to import it (CUDA external memory, or
+  a VA-API DMA-BUF) in place of the shared memory, and tell the guest that the CPU cannot read it.
 
 ## Measured (t3wsl: WSL 2, 14 cores, 23 GB, Intel iGPU through Mesa Dozen)
 
