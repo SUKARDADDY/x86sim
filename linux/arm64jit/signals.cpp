@@ -57,12 +57,13 @@ void fill_siginfo(GuestThread &t, int sig, int code, u64 addr) {
 }
 
 // A recorded signal waits for the thread to come back to translated code, and a native call can keep it for good: one that
-// came just before the call slept is not seen there, and for SA_RESTART Linux makes the call again by itself. So a timer's signal (kKickSig, a handler of ours without SA_RESTART)
-// interrupts the thread again and again until the guest's handler ran. Most calls return EINTR then, and those XNU
-// restarts for SA_RESTART are made again (restart_kicked_call). Some of Darling's libraries go on waiting by themselves
-// (mach_msg, a mutex): there the guest's handler runs in place, as Darling runs an application's: the signal is raised
-// again, for Darling to end what the thread has under way in darlingserver, and native_handler runs it. Only outside ELF
-// code, which may hold a lock of the translator or of glibc (see the suspension below).
+// came just before the call slept is not seen there, and for SA_RESTART Linux makes the call again by itself. So a timer's
+// signal (kKickSig, a handler of ours without SA_RESTART) interrupts the thread again and again until the guest's handler
+// ran. Most calls return EINTR then, and those XNU restarts for SA_RESTART are made again (restart_kicked_call). Some of
+// Darling's libraries go on waiting by themselves (mach_msg, a mutex): there the guest's handler runs in place, as Darling
+// runs an application's: the signal is raised again, for Darling to end what the thread has under way in darlingserver,
+// and native_handler runs it. Only outside ELF code, which may hold a lock of the translator or of glibc (see the
+// suspension below).
 constexpr int kKickSig = 63, kKicksBeforeInPlace = 3;
 void set_kick(GuestThread &t, long ns) {  // plain system calls: glibc's may allocate
     itimerspec its{};
@@ -88,7 +89,7 @@ void arm_kick(GuestThread &t) {
 // Before a guest handler runs: a kick must not end a call of its own. One already on its way arrives in this system call.
 void disarm_kick(GuestThread &t) {
     if (!t.kick_armed) return;
-    set_kick(t, 0);
+    if (t.kick_pid == (int)syscall(SYS_getpid)) set_kick(t, 0);  // not in a fork child: the number may be another timer's there
     t.kick_armed = false;
 }
 void deliver_in_place(GuestThread &t, int sig);
@@ -329,7 +330,8 @@ static bool deliver_one(GuestThread &t, int sig) {
 }
 
 // XNU makes a call that a signal ended again if every handler has SA_RESTART, except those that wait for an event or a
-// time. The thread is still right behind the call (at the svc, or returned from its stub); its handlers run at the svc.
+// time, and close (Linux has closed the file by then). The thread is still right behind the call (at the svc, or returned
+// from its stub); its handlers run at the svc.
 static void restart_kicked_call(GuestThread &t) {
     const auto k = t.kicked;
     t.kicked.pc = 0;
@@ -338,7 +340,7 @@ static void restart_kicked_call(GuestThread &t) {
     for (uint32_t p = t.sig_pending.load(); p; p &= p - 1)
         if (!(g_act[__builtin_ctz(p)].flags.load() & kSA_RESTART)) return;
     static const char *const never[] = {"select", "poll", "kevent", "sigsuspend", "semwait", "nanosleep", "sem_wait", "ulock_wait",
-                                        "sigwait", "aio_suspend", "msgrcv", "msgsnd", "semop", "connect", "usleep"};
+                                        "sigwait", "aio_suspend", "msgrcv", "msgsnd", "semop", "connect", "usleep", "close"};
     for (const char *n : never) if (g_thunks[k.thunk].name.find(n) != std::string::npos) return;
     t.set_x(0, k.x0); t.set_x(1, k.x1);
     t.jit->SetPC(k.pc);
