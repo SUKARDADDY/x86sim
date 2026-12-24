@@ -231,6 +231,8 @@ const Index *index_for(u64 base, u64 count, Hazard &h) {
 }
 
 std::optional<u32> swiftconf_read_code(u64 a) {
+    // the search only once a word of the cache is the step's own: many processes never run Swift code
+    if (g_state < 0 && !g_verify && !cache_word_is(a, kExpect[0x3c / 4])) return std::nullopt;
     if (enabled() && a == kStep) return 0xd4000001u | (kSwiftConfSvc << 5);  // svc #kSwiftConfSvc
     if (g_verify && g_state == 1 && (a == kMatched[0] || a == kMatched[1] || a == kMatched[2]))
         return 0xd4000001u | (kSwiftConfVerifySvc << 5);
@@ -254,6 +256,7 @@ void swiftconf_verify(GuestThread &t) {
 }
 
 void swiftconf_step(GuestThread &t) {
+    enabled();  // (the image's block came here without a code read)
     t_would_skip = 0;
     u64 rec = t.x(23), end = t.x(20);
     const u64 want = t.x(21), sp = t.sp();

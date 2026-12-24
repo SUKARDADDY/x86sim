@@ -211,6 +211,8 @@ static thread_local int tl_open_fd = -1;
 // and still finds the file. The libsystem stub dylibs are answered before this (stub_fd_for_path).
 // X86SIM_A64_DYLD_HIDE_CACHED=0 shows those files to dyld_sim again.
 static std::string g_sim_root;
+static std::string g_runtime_root;
+const std::string &sim_root() { return g_runtime_root; }
 static std::unordered_set<std::string> g_cached_paths;
 // Returns true for the older simulator caches that record their dylibs' inode and mtime.
 static bool load_cached_paths(const std::string &cache, const std::string &root) {
@@ -368,12 +370,98 @@ static u64 place_reservation(u64 size, int prot) {
     if (getenv("X86SIM_A64_STATS")) logf("placement: %s at %#lx", pl->key.c_str(), (unsigned long)pl->addr);
     return pl->addr;
 }
+// dyld_sim's own memory. dyld4's MemoryManager keeps the regions of its loaders read-only and makes all of them writable
+// around every change: 8,400 vm_protect calls in a cold Settings launch (17 ms of its main thread in the kernel, and each
+// takes the address space from the other threads' page faults). It only guards against stray writes, so a region that dyld made writable stays
+// so. Regions: what dyld got from vm_allocate and mapped no file over (not images), dyld_sim's own data, and the two
+// 16 KB pieces of the shared cache that it treats alike (libdyld's and its neighbours' __TPRO_CONST; not __DATA_CONST,
+// which it opens as a whole).
+// X86SIM_A64_DYLD_PROTECT=1 makes every call.
+struct VmRange { u64 lo, hi; };
+static std::mutex g_dyld_vm_mu;
+static std::vector<VmRange> g_dyld_heap, g_dyld_writable;
+static std::vector<VmRange> g_dyld_plain, g_dyld_spare;  // small ones as vm_allocate made them; given back (dyld_vm_keep)
+static VmRange g_dyld_image;  // dyld_sim's mapping
+static const bool g_dyld_keep = !(getenv("X86SIM_A64_DYLD_PROTECT") && atoi(getenv("X86SIM_A64_DYLD_PROTECT")) == 1);
+static bool vm_within(const std::vector<VmRange> &v, u64 lo, u64 hi) {
+    for (const VmRange &r : v) if (r.lo <= lo && hi <= r.hi) return true;
+    return false;
+}
+static void dyld_vm_changed(u64 lo, u64 size) {
+    std::lock_guard<std::mutex> l(g_dyld_vm_mu);
+    for (auto *v : {&g_dyld_heap, &g_dyld_writable, &g_dyld_plain}) std::erase_if(*v, [&](const VmRange &r) { return r.lo < lo + size && lo < r.hi; });
+}
+static void h_helper_vm_protect(GuestThread &t, u32 i) {
+    const u64 lo = t.x(1) & ~0xfffull, hi = (t.x(1) + t.x(2) + 0xfff) & ~0xfffull;
+    const u32 prot = (u32)t.x(4);
+    const bool eligible = g_dyld_keep && !(u32)t.x(3) && t.x(2) && (prot == 1 || prot == 3);
+    if (eligible) {
+        std::lock_guard<std::mutex> l(g_dyld_vm_mu);
+        if (vm_within(g_dyld_writable, lo, hi)) { t.set_x(0, 0); return; }
+    }
+    h_generic(t, i);
+    if ((u32)t.x(0)) return;
+    std::lock_guard<std::mutex> l(g_dyld_vm_mu);
+    if (prot != 3) std::erase_if(g_dyld_plain, [&](const VmRange &r) { return r.lo < hi && lo < r.hi; });
+    if (!eligible || prot != 3) std::erase_if(g_dyld_writable, [&](const VmRange &r) { return r.lo < hi && lo < r.hi; });
+    else if (vm_within(g_dyld_heap, lo, hi) || (g_dyld_image.lo <= lo && hi <= g_dyld_image.hi) ||
+             (hi - lo <= 0x8000 && lo >= 0x180000000ull && hi <= 0x300000000ull)) g_dyld_writable.push_back({lo, hi});
+}
+// dyld_sim takes and gives back a piece of memory around each small step (1,500 of 4 KB and 240 of 128 KB in a cold
+// Settings launch: a system call each way and a page fault or more, ~8 us): a few are kept, zeroed as new ones are. Only
+// those whose protection was never changed. X86SIM_A64_DYLD_PROTECT=1 turns this off too.
+static constexpr size_t kDyldSpare = 4;
+static constexpr u64 kDyldSpareSize = 0x20000;
+static bool dyld_vm_keep(u64 lo, u64 size) {
+    std::lock_guard<std::mutex> l(g_dyld_vm_mu);
+    const auto it = std::find_if(g_dyld_plain.rbegin(), g_dyld_plain.rend(), [&](const VmRange &r) { return r.lo == lo && r.hi == lo + size; });
+    if (it == g_dyld_plain.rend()) return false;
+    g_dyld_plain.erase(std::next(it).base());
+    if ((size_t)std::count_if(g_dyld_spare.begin(), g_dyld_spare.end(), [&](const VmRange &r) { return r.hi - r.lo == size; }) >= kDyldSpare) return false;
+    memset((void *)lo, 0, size);
+    g_dyld_spare.push_back({lo, lo + size});
+    return true;
+}
+static u64 dyld_vm_spare(u64 size) {  // g_dyld_vm_mu held; 0: none
+    for (auto it = g_dyld_spare.rbegin(); it != g_dyld_spare.rend(); ++it)
+        if (it->hi - it->lo == size) {
+            const u64 lo = it->lo;
+            g_dyld_spare.erase(std::next(it).base());
+            return lo;
+        }
+    return 0;
+}
+static void h_helper_vm_deallocate(GuestThread &t, u32 i) {  // (task, addr, size)
+    const bool kept = g_dyld_keep && dyld_vm_keep(t.x(1), t.x(2));
+    dyld_vm_changed(t.x(1), t.x(2));
+    if (kept) { t.set_x(0, 0); return; }
+    h_generic(t, i);
+}
+static void h_helper_munmap(GuestThread &t, u32 i) {  // (addr, size)
+    dyld_vm_changed(t.x(0), t.x(1));
+    h_generic(t, i);
+}
 // vm_allocate(task, addr*, size, flags)
 static void h_helper_vm_allocate(GuestThread &t, u32 i) {
     if ((t.x(3) & 1) && t.x(1))
         // vm_allocate memory is zeroed read/write (dyld leaves zero-fill tails of segments in it)
         if (u64 a = place_reservation(t.x(2), PROT_READ | PROT_WRITE)) { *(u64 *)t.x(1) = a; t.set_x(0, 0); return; }
+    u64 *const at = (u64 *)t.x(1), size = t.x(2);
+    const bool anywhere = t.x(3) & 1, small = g_dyld_keep && anywhere && at && size && size <= kDyldSpareSize && !(size & 0xfff);
+    if (small) {
+        std::lock_guard<std::mutex> l(g_dyld_vm_mu);
+        if (const u64 lo = dyld_vm_spare(size)) {
+            *at = lo;
+            g_dyld_heap.push_back({lo, lo + size}), g_dyld_plain.push_back({lo, lo + size});
+            t.set_x(0, 0);
+            return;
+        }
+    }
     h_generic(t, i);
+    if (!anywhere || (u32)t.x(0) || !at || !size) return;
+    std::lock_guard<std::mutex> l(g_dyld_vm_mu);
+    g_dyld_heap.push_back({*at, *at + size});
+    if (small) g_dyld_plain.push_back({*at, *at + size});
 }
 // mmap(addr, len, prot, flags, fd, off): an anonymous non-fixed reservation
 static void h_helper_mmap(GuestThread &t, u32 i) {
@@ -383,6 +471,7 @@ static void h_helper_mmap(GuestThread &t, u32 i) {
             t.set_x(0, a);
             return;
         }
+    if (t.x(3) & kFixed) dyld_vm_changed(t.x(0), t.x(1));  // an image's segments go into its reservation
     h_generic(t, i);
 }
 static void h_helper_stat(GuestThread &t, u32) {
@@ -473,12 +562,13 @@ u64 a64_all_image_infos() {
     const u64 arr = src[1];
     uint32_t k = 0;
     if (g_main_mh) { g_dbg_array[0] = g_main_mh; g_dbg_array[1] = (u64)g_main_path.c_str(); g_dbg_array[2] = 0; k = 1; }
-    for (uint32_t i = 0; arr && i < n && k < 8192; i++) {
-        u64 e[3];
-        iovec l{e, sizeof e}, r{(void *)(arr + 24 * i), sizeof e};
-        if (process_vm_readv(getpid(), &l, 1, &r, 1, 0) != (ssize_t)sizeof e) break;
+    std::vector<u64> all(arr ? 3 * (size_t)std::min(n, 8192u) : 0);
+    iovec l{all.data(), 8 * all.size()}, r{(void *)arr, 8 * all.size()};
+    const ssize_t got = all.empty() ? 0 : process_vm_readv(getpid(), &l, 1, &r, 1, 0);  // (less than all: up to an unreadable page)
+    for (size_t i = 0; got > 0 && 24 * (i + 1) <= (size_t)got && k < 8192; i++) {
+        const u64 *e = &all[3 * i];
         if (e[0] == g_main_mh) continue;
-        memcpy(&g_dbg_array[3 * k++], e, sizeof e);
+        memcpy(&g_dbg_array[3 * k++], e, 24);
     }
     u64 *p = g_dbg_infos;
     p[0] = (u64)((uint32_t)src[0] ? (uint32_t)src[0] : 17) | (u64)k << 32;
@@ -566,9 +656,9 @@ static u64 build_syscall_helpers() {
     struct H { const char *native; Handler h; };
     static const H table[] = {
         {"open", h_helper_open}, {"close", nullptr}, {"pread", nullptr}, {"write", nullptr}, {"mmap", h_helper_mmap},
-        {"munmap", nullptr}, {"madvise", nullptr}, {"stat", h_helper_stat}, {"fcntl", h_helper_fcntl}, {"ioctl", h_variadic},
+        {"munmap", h_helper_munmap}, {"madvise", nullptr}, {"stat", h_helper_stat}, {"fcntl", h_helper_fcntl}, {"ioctl", h_variadic},
         {"issetugid", nullptr}, {"getcwd", nullptr}, {"realpath$DARWIN_EXTSN", nullptr}, {"vm_allocate", h_helper_vm_allocate},
-        {"vm_deallocate", nullptr}, {"vm_protect", nullptr}, {"vlog", h_helper_vlog}, {"vwarn", h_helper_vlog},
+        {"vm_deallocate", h_helper_vm_deallocate}, {"vm_protect", h_helper_vm_protect}, {"vlog", h_helper_vlog}, {"vwarn", h_helper_vlog},
         {"pthread_mutex_lock", nullptr}, {"pthread_mutex_unlock", nullptr}, {"mach_thread_self", nullptr},
         {"mach_port_deallocate", nullptr}, {"task_self_trap", nullptr}, {"mach_timebase_info", nullptr},
         {"OSAtomicCompareAndSwapPtrBarrier", h_generic_bool}, {"OSMemoryBarrier", nullptr},
@@ -907,6 +997,7 @@ void die_with_signal(int sig, bool core) {
 // Darling's handler of every signal (sigexc_handler, darling_sigexc_self), as found on SIGABRT: it runs guest handlers
 static void (*g_darling_sig)(int, siginfo_t *, void *) = nullptr;
 extern std::atomic<u64> g_remap_lo, g_remap_hi;  // handlers.cpp h_vm_remap
+extern "C" void a64_code_read_load(), a64_code_read_fault();  // callconv.S
 static void on_fault(int sig, siginfo_t *si, void *uc) {
     auto *ctx = (ucontext_t *)uc;
     // SIGSEGV / SIGBUS sent by kill / raise / pthread_kill (a crash reporter re-raising): the guest's action
@@ -948,6 +1039,10 @@ static void on_fault(int sig, siginfo_t *si, void *uc) {
     if (sig == SIGSEGV && si->si_code == 4 /* SEGV_PKUERR */) {
         const u64 page = (u64)si->si_addr & ~0xfffull;
         if (mprotect((void *)page, 0x1000, PROT_READ | PROT_EXEC) == 0) return;
+    }
+    if ((u64)ctx->uc_mcontext.gregs[REG_RIP] == (u64)a64_code_read_load) {  // guest_code_word: not readable
+        ctx->uc_mcontext.gregs[REG_RIP] = (greg_t)(u64)a64_code_read_fault;
+        return;
     }
     // A fault of guest code: in translated code (a guest load / store; the stack guard), in the interpreter of cold
     // code (its memory callbacks: the access of the instruction at the Jit's pc), or in a thunk's native code
@@ -1954,6 +2049,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
         std::none_of(genv.begin(), genv.end(), [](const char *v) { return !strncmp(v, "JSC_useFTLJIT=", 14); }))
         genv.push_back(strdup("JSC_useFTLJIT=false"));
     if (root.empty()) die("DYLD_ROOT_PATH is not set (the arm64 simulator runtime root)");
+    g_runtime_root = root.substr(0, root.find_last_not_of('/') + 1);
     if (cache_dir.empty()) {
         cache_dir = root + "/System/Library/Caches/com.apple.dyld/";
         genv.push_back(strdup(("DYLD_SHARED_CACHE_DIR=" + cache_dir).c_str()));
@@ -1988,6 +2084,13 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     if (on_disk_cache && main_exe.placed_pagezero &&
         std::none_of(genv.begin(), genv.end(), [](const char *v) { return !strncmp(v, "DYLD_SHARED_REGION=", sizeof("DYLD_SHARED_REGION=") - 1); }))
         genv.push_back(strdup("DYLD_SHARED_REGION=private"));
+    // xpcproxy_sim: every job starts as it, asks launchd_sim what it is and becomes that (posix_spawn's exec, with the
+    // environment launchd_sim sent). It calls none of the functions the device's inserted libraries (libsimshim,
+    // libsimaudio) stand in for, but they and what they link (CoreFoundation, IOKit, ICU, sqlite) were over half of its
+    // ~110 ms. So dyld_sim does not see the variable there; it is back before main. X86SIM_A64_PROXY_INSERT=1 loads them.
+    char *hidden_insert = nullptr;
+    if (exe.size() >= 13 && !exe.compare(exe.size() - 13, 13, "/xpcproxy_sim") && !(getenv("X86SIM_A64_PROXY_INSERT") && atoi(getenv("X86SIM_A64_PROXY_INSERT")) == 1))
+        for (char *e : genv) if (!strncmp(e, "DYLD_INSERT_LIBRARIES=", 22)) *(hidden_insert = e) = 'X';
     genv.push_back(nullptr);
     Mapped dyld = map_macho(root + "/usr/lib/dyld_sim", true);
     g_dyld_path = root + "/usr/lib/dyld_sim";
@@ -2018,6 +2121,16 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
 
     g_main_mh = main_exe.mh;
     g_dyld_mh = dyld.mh;
+    {
+        const auto *h = (const uint32_t *)dyld.mh;
+        const char *lc = (const char *)(h + 8);
+        for (uint32_t i = 0; i < h[4]; i++, lc += ((const uint32_t *)lc)[1])
+            if (((const uint32_t *)lc)[0] == 0x19 /* LC_SEGMENT_64 */) {
+                const u64 lo = ((const u64 *)lc)[3] + dyld.slide, hi = lo + ((const u64 *)lc)[4];
+                if (!g_dyld_image.hi || lo < g_dyld_image.lo) g_dyld_image.lo = lo;
+                g_dyld_image.hi = std::max(g_dyld_image.hi, hi);
+            }
+    }
     g_dbg_notifier = dyld_notifier_address(dyld.mh);
     dbg_set_notifier(g_dbg_notifier);
     g_main_path = exe;
@@ -2030,6 +2143,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     u64 glue = 0;
     u64 args[9] = {(u64)argc, gargv, genvp, gapple, main_exe.mh, dyld.mh, dyld.slide, helpers, (u64)&glue};
     u64 main_fn = t.call(dyld.entry, args, 9).rax;
+    if (hidden_insert) *hidden_insert = 'D';
     g_stub_guard_armed = true;  // stub dylibs are mapped now: refuse later unmaps of them (handlers.cpp)
     logf("stubs %.1f ms, setup %.1f ms, dyld_sim prepare done at %.1f ms; thunk calls %lu", t_stubs, t_setup, ms_since(g_t0),
              (unsigned long)t.svc_count);
@@ -2052,7 +2166,8 @@ static const char *const kRuntimeOnly[] = {
     "JITCACHE", "JITCACHE_AUTOSAVE", "AOT_AUTOSAVE", "TRACE", "DEBUG", "MEMLOG", "RSS", "FAULTLOG", "MADVLOG",
     "UNMAPLOG", "CHECKLOG", "ICLOG", "MSG_STATS", "SVC_TIME", "THUNK_HIST", "GUEST_CORE", "SLIM_PARK", "VMANAME",
     "FILETRIM", "FILETRIM_LOG", "GHEAP_SCAVENGE", "GHEAP_RELEASE", "ABORT_MSG", "ABORT_STRINGS", "ABORT_TSD",
-    "COUNT", "SYSCALL_LOG",
+    "COUNT", "SYSCALL_LOG", "PATH_CACHE", "CSOPS_CACHE", "STAT_CACHE", "DIRECT_OPEN", "THREAD_VOUCHER",
+    "ENTITLEMENTS_ONCE", "FEATURE_FILES_ONCE", "OBJC_INDEX", "DYLD_PROTECT", "PROXY_INSERT",
 };
 u32 a64::device_conf_key_bits() { return g_conf_key_bits; }
 static void penv_file(const char *path, const char *b, bool device) {

@@ -680,28 +680,21 @@ std::optional<uint32_t> blwatch_read_code(u64 a) {
     return std::nullopt;
 }
 
-// Guest code words for the translator. The first read of each page on a thread checks that it is readable: a jump
-// to unmapped memory (a NULL or freed function pointer) gives no word, and dynarmic's block raises NoExecuteFault
-// there (ExceptionRaised: SIGSEGV for the guest) instead of the translator faulting in libarm64jit (fatal).
+// Guest code words for the translator: a jump to unmapped memory (a NULL or freed function pointer) gives no word, and
+// dynarmic's block raises NoExecuteFault there (ExceptionRaised: SIGSEGV for the guest) instead of the translator faulting
+// in libarm64jit (fatal). The read recovers from its own fault; it used to ask the kernel (process_vm_readv) for the first
+// word of each page, thousands of times in an app's launch, as cold code is read by the interpreter.
 }  // namespace
 // Mapped but not readable (an execute-only page: a protection key, see host.cpp on_fault) is read directly, as before.
-static thread_local u64 t_code_page __attribute__((tls_model("initial-exec"))) = ~0ull;
 static bool code_unmapped(u64 a) {
     unsigned char v;
     return mincore(reinterpret_cast<void *>(a & GuestThread::kTbi & ~0xfffull), 1, &v) != 0 && errno == ENOMEM;
 }
+extern "C" u64 a64_code_read(const u32 *p);  // callconv.S
 std::optional<uint32_t> guest_code_word(u64 a) {
-    const u64 p = (a & GuestThread::kTbi) >> 12;
-    if (__builtin_expect(p != t_code_page, 0)) {
-        uint32_t w;
-        iovec l{&w, 4}, r{reinterpret_cast<void *>(a & GuestThread::kTbi), 4};
-        if (process_vm_readv(getpid(), &l, 1, &r, 1, 0) != 4) {
-            if (code_unmapped(a)) return std::nullopt;
-            return GuestThread::rd<uint32_t>(a);
-        }
-        t_code_page = p;
-        return w;
-    }
+    const u64 w = a64_code_read(reinterpret_cast<const u32 *>(a & GuestThread::kTbi));
+    if (__builtin_expect(!(w >> 32), 1)) return (uint32_t)w;
+    if (code_unmapped(a)) return std::nullopt;
     return GuestThread::rd<uint32_t>(a);
 }
 namespace {
@@ -722,6 +715,9 @@ struct Forward final : Dynarmic::A64::UserCallbacks {
         if (auto w = agdl_read_code(a)) return w;
         if (auto w = astc_read_code(a)) return w;
         if (auto w = lzfse_read_code(a)) return w;
+        if (auto w = entitlements_read_code(a)) return w;
+        if (auto w = objc_lists_read_code(a)) return w;
+        if (auto w = feature_file_read_code(a)) return w;
         if (auto w = agout_read_code(a)) return w;
         if (auto w = agchk_read_code(a)) return w;
         if (__builtin_expect(!blwatch_sites().empty() || blwatch_named_init(), 0))
@@ -1218,12 +1214,15 @@ void GuestThread::CallSVC(uint32_t swi) {
     // Perf 17: every special svc is >= kMaxThunks (0xff00); a thunk call skips their ~15 compares
     if (__builtin_expect(swi < 0xff00u, 1)) goto thunk_call;
     if (swi == kExitSvc) { *done = true; jit->HaltExecution(); return; }
+    if (swi == kObjcListsSvc) { objc_lists_step(*this, pc0 - 4); return; }
     if (swi == kDbgSvc) { dbg_svc(*this, pc0 - 4); return; }
     if (swi == kSwiftConfSvc) { swiftconf_step(*this); return; }
     if (swi == kSwiftConfVerifySvc) { swiftconf_verify(*this); return; }
     if (swi == kDyldScanSvcA || swi == kDyldScanSvcB) { dyld_scan_step(*this, swi == kDyldScanSvcB); return; }
     if (swi == kDyldFindSvc) { dyld_find_step(*this); return; }
     if (swi == kSwiftTypeSvc) { swifttype_step(*this); return; }
+    if (swi == kEntitlementsSvc) { entitlements_step(*this, pc0 - 4); return; }
+    if (swi == kFeatureFileSvc) { feature_file_step(*this, pc0 - 4); return; }
     if (swi == kAstcSvc) { astc_step(*this); return; }
     if (swi == kLzfseSvcA || swi == kLzfseSvcB) { lzfse_step(*this, swi == kLzfseSvcB); return; }
     if (swi >= kLzfseSvcDestroy && swi <= kLzfseSvcInit) { lzfse_stream_step(*this, swi); return; }

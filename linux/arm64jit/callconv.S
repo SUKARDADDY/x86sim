@@ -102,6 +102,24 @@ a64_tramp_entry:
     .section .note.GNU-stack,"",@progbits
 
     .text
+// u64 a64_code_read(const u32 *p): the word at p, or bit 32 set if it cannot be read. A fault of its load comes back at
+// a64_code_read_fault (host.cpp on_fault), so the translator reads guest code without asking the kernel first.
+    .globl a64_code_read
+    .globl a64_code_read_load
+    .globl a64_code_read_fault
+    .hidden a64_code_read
+    .hidden a64_code_read_load
+    .hidden a64_code_read_fault
+    .type a64_code_read, @function
+a64_code_read:
+a64_code_read_load:
+    mov eax, [rdi]
+    ret
+a64_code_read_fault:
+    movabs rax, 0x100000000
+    ret
+    .size a64_code_read, . - a64_code_read
+
 // void a64_call_on_stack(void (*fn)(void *), void *arg, void *stack_top)   (signals.cpp guest_fault_now)
 // Runs fn(arg) with rsp = stack_top (16-byte aligned), then returns on the caller's stack.
     .globl a64_call_on_stack

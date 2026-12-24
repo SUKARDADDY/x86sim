@@ -1,17 +1,33 @@
-// void *_platform_memchr(const void *s, int c, size_t n): the first 64 bytes as a byte loop (callers often pass a large
-// n and find c early); the rest of a longer buffer goes to the native function with s and n advanced (svc #0)
-	and w1, w1, #0xff
+// void *_platform_memchr(const void *s, int c, size_t n)
 	cbz x2, 9f
-	mov x4, #64
-1:	ldrb w3, [x0]
-	cmp w3, w1
-	b.eq 8f
-	add x0, x0, #1
-	subs x2, x2, #1
-	b.eq 9f
-	subs x4, x4, #1
-	b.ne 1b
-	svc #0
+	dup v1.16b, w1
+	bic x9, x0, #15
+	ldr q0, [x9]
+	lsl x8, x0, #2
+	cmeq v0.16b, v0.16b, v1.16b
+	shrn v0.8b, v0.8h, #4
+	fmov x10, d0
+	lsr x10, x10, x8
+	cbnz x10, 2f
+	sub x9, x9, x0
+1:	add x9, x9, #16
+	cmp x9, x2
+	b.hs 9f
+	ldr q0, [x0, x9]
+	cmeq v0.16b, v0.16b, v1.16b
+	shrn v0.8b, v0.8h, #4
+	fmov x10, d0
+	cbz x10, 1b
+	rbit x10, x10
+	clz x10, x10
+	add x10, x9, x10, lsr #2
+	b 3f
+2:	rbit x10, x10
+	clz x10, x10
+	lsr x10, x10, #2
+3:	cmp x10, x2
+	add x0, x0, x10
+	csel x0, x0, xzr, lo
 	ret
 9:	mov x0, #0
-8:	ret
+	ret

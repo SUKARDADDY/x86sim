@@ -334,7 +334,7 @@ bool atlas_wanted(u64 n, const u64 *paths) {
     if (on.load(std::memory_order_relaxed)) return true;
     static const char kSuffix[] = "/Dyld.framework/Dyld";
     for (u64 k = 0; paths && k < n; k++) {
-        const std::string p = rd_str(paths[k]);
+        const std::string_view p = paths[k] ? (const char *)paths[k] : "";  // (dyld_sim's own strings: no need for rd_str, a system call each)
         if (p.size() >= sizeof kSuffix - 1 && !p.compare(p.size() - (sizeof kSuffix - 1), sizeof kSuffix - 1, kSuffix)) {
             on = true;
             return true;

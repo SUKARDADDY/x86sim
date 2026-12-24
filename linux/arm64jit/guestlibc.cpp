@@ -1,7 +1,11 @@
 // Speed 6: arm64 versions of the hottest pure libsystem_platform exports, run as guest code under the JIT instead of
 // an svc to Darling's x86 libsystem. An svc round trip costs ~40-60 ns (leaves the JIT's run loop, X86SIM_A64_SVCBENCH);
-// these take ~10-15 ns for typical short strings. memmove/bzero hand sizes >= 256 bytes to the native function
-// (the `svc #0` in their code is patched to that thunk). Preferences calls these ~50M times in a Settings open.
+// these take 3-15 ns. memmove/bzero/memset hand sizes above 1 KB to the native function (the `svc #0` in their code is
+// patched to that thunk). Preferences calls these ~50M times in a Settings open.
+// Perf 24: 16 bytes at a time (NEON becomes SSE one to one; cmeq + shrn is the pmovmskb of arm64), overlapping pieces
+// instead of byte loops for the ends, x8-x10 as scratch registers (they live in host registers), one cas for a free
+// lock: 1.5 to 3.5 times faster than the 8-byte loops before, and memmove of 256-1024 bytes and memset (780K calls of 0
+// to 7 bytes in a Photos launch) no longer leave the translated code.
 // Sources: tests/arm64/guestlibc/*.s (llvm-mc -triple=aarch64). X86SIM_A64_GUEST_LIBC=0 keeps every one native;
 // X86SIM_A64_GUESTLIB_TEST=1 runs a randomized comparison against glibc and exits.
 #include "a64.h"
@@ -14,52 +18,89 @@
 namespace a64 {
 
 static const uint32_t kMemmove[] = {
-    0xf104005fu, 0x54000422u, 0xaa0003e3u, 0xb40003c2u, 0xeb01007fu, 0x54000229u, 0x8b020024u, 0xeb04007fu,
-    0x540001c2u, 0x8b020021u, 0x8b020063u, 0xf100205fu, 0x540000a3u, 0xf85f8c25u, 0xf81f8c65u, 0xd1002042u,
-    0x17fffffbu, 0xb4000202u, 0x385ffc25u, 0x381ffc65u, 0xd1000442u, 0x17fffffcu, 0xf100205fu, 0x540000a3u,
-    0xf8408425u, 0xf8008465u, 0xd1002042u, 0x17fffffbu, 0xb40000a2u, 0x38401425u, 0x38001465u, 0xd1000442u,
-    0x17fffffcu, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
+    0xf100405fu, 0x54000302u, 0x8b020029u, 0x8b02000au, 0x361800c2u, 0xf9400028u, 0xf85f8129u, 0xf9000008u,
+    0xf81f8149u, 0xd65f03c0u, 0x361000c2u, 0xb9400028u, 0xb85fc129u, 0xb9000008u, 0xb81fc149u, 0xd65f03c0u,
+    0xb4000102u, 0x39400028u, 0x385ff129u, 0x36080062u, 0x39400421u, 0x39000401u, 0x39000008u, 0x381ff149u,
+    0xd65f03c0u, 0xf100805fu, 0x54000108u, 0x8b020029u, 0x8b02000au, 0x3dc00020u, 0x3cdf0121u, 0x3d800000u,
+    0x3c9f0141u, 0xd65f03c0u, 0xf101005fu, 0x54000108u, 0x8b020029u, 0x8b02000au, 0xad400420u, 0xad7f0d22u,
+    0xad000400u, 0xad3f0d42u, 0xd65f03c0u, 0xf110005fu, 0x54000468u, 0x8b020029u, 0x8b02000au, 0xcb010008u,
+    0xeb02011fu, 0x54000203u, 0xad7e1524u, 0xad7f1d26u, 0xaa0003e9u, 0xd1010042u, 0xad400420u, 0xad410c22u,
+    0x91010021u, 0xad000520u, 0xad010d22u, 0x91010129u, 0xf1010042u, 0x54ffff28u, 0xad3e1544u, 0xad3f1d46u,
+    0xd65f03c0u, 0xad401424u, 0xad411c26u, 0xd1010042u, 0xad7f0520u, 0xad7e0d22u, 0xd1010129u, 0xad3f0540u,
+    0xad3e0d42u, 0xd101014au, 0xf1010042u, 0x54ffff28u, 0xad001404u, 0xad011c06u, 0xd65f03c0u, 0xd4000001u,
+    0xd65f03c0u,
 };
 static const uint32_t kBzero[] = {
-    0xf104003fu, 0x54000182u, 0xaa0003e3u, 0xf100203fu, 0x54000083u, 0xf800847fu, 0xd1002021u, 0x17fffffcu,
-    0xb4000081u, 0x3800147fu, 0xd1000421u, 0x17fffffdu, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
+    0x8b010009u, 0xf100403fu, 0x540001e2u, 0x36180081u, 0xf900001fu, 0xf81f813fu, 0xd65f03c0u, 0x36100081u,
+    0xb900001fu, 0xb81fc13fu, 0xd65f03c0u, 0xb40000a1u, 0x3900001fu, 0x381ff13fu, 0x36080041u, 0x3900041fu,
+    0xd65f03c0u, 0xf100803fu, 0x54000082u, 0xa9007c1fu, 0xa93f7d3fu, 0xd65f03c0u, 0xf110003fu, 0x54000128u,
+    0x6f00e400u, 0xaa0003e8u, 0xd1008129u, 0xac810100u, 0xeb09011fu, 0x54ffffc3u, 0xad000120u, 0xd65f03c0u,
+    0xd4000001u, 0xd65f03c0u,
+};
+static const uint32_t kMemset[] = {
+    0xf100045fu, 0x54000088u, 0x54000043u, 0x39000001u, 0xd65f03c0u, 0x4e010c20u, 0x8b020009u, 0xf100405fu,
+    0x54000182u, 0x36180082u, 0xfd000000u, 0xfc1f8120u, 0xd65f03c0u, 0x36100082u, 0xbd000000u, 0xbc1fc120u,
+    0xd65f03c0u, 0x7d000000u, 0x7c1fe120u, 0xd65f03c0u, 0xf100805fu, 0x54000082u, 0x3d800000u, 0x3c9f0120u,
+    0xd65f03c0u, 0xf110005fu, 0x54000108u, 0xaa0003e8u, 0xd1008129u, 0xac810100u, 0xeb09011fu, 0x54ffffc3u,
+    0xad000120u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
 };
 static const uint32_t kStrcmp[] = {
-    0xb200c3e6u, 0xb201c3e7u, 0x92402c04u, 0xf13fe09fu, 0x54000308u, 0x92402c24u, 0xf13fe09fu, 0x540002a8u,
-    0xf9400002u, 0xf9400023u, 0xcb060044u, 0x8a220084u, 0x8a070084u, 0xca030045u, 0xaa0400a5u, 0xb5000085u,
-    0x91002000u, 0x91002021u, 0x17fffff0u, 0xdac000a5u, 0xdac010a5u, 0x927d08a5u, 0x9ac52442u, 0x9ac52463u,
-    0x12001c42u, 0x12001c63u, 0x4b030040u, 0xd65f03c0u, 0x38401402u, 0x38401423u, 0x7100045fu, 0x7a432040u,
-    0x54fffc40u, 0x4b030040u, 0xd65f03c0u,
+    0x39400008u, 0x39400029u, 0x6b09011fu, 0x540002c1u, 0x340002e8u, 0x92402c08u, 0x92402c29u, 0xeb09011fu,
+    0x9a898108u, 0xf13fc11fu, 0x54000268u, 0x3cc10400u, 0x3cc10421u, 0x6e218c01u, 0x4e201c21u, 0x4e209821u,
+    0x0f0c8421u, 0x9e66002au, 0xb4fffe6au, 0xdac0014au, 0xdac0114au, 0xd101014au, 0x9342fd4au, 0x386a6808u,
+    0x386a6829u, 0x4b090100u, 0xd65f03c0u, 0x52800000u, 0xd65f03c0u, 0xd280020au, 0x38401408u, 0x38401429u,
+    0x6b09011fu, 0x54ffff01u, 0x34ffff28u, 0xf100054au, 0x54ffff41u, 0x17ffffe0u,
 };
 static const uint32_t kMemcmp[] = {
-    0xf100205fu, 0x54000263u, 0xf9400004u, 0xf9400025u, 0xeb05009fu, 0x540000a1u, 0x91002000u, 0x91002021u,
-    0xd1002042u, 0x17fffff7u, 0xca050086u, 0xdac000c6u, 0xdac010c6u, 0x927d08c6u, 0x9ac62484u, 0x9ac624a5u,
-    0x12001c84u, 0x12001ca5u, 0x4b050080u, 0xd65f03c0u, 0xb4000102u, 0x38401404u, 0x38401425u, 0xd1000442u,
-    0x6b05009fu, 0x54ffff60u, 0x4b050080u, 0xd65f03c0u, 0x52800000u, 0xd65f03c0u,
+    0xf100405fu, 0x54000462u, 0x36180182u, 0xf9400008u, 0xf9400029u, 0xeb09011fu, 0x540006e1u, 0xd100204au,
+    0xf86a6808u, 0xf86a6829u, 0xeb09011fu, 0x54000641u, 0x52800000u, 0xd65f03c0u, 0x36100182u, 0xb9400008u,
+    0xb9400029u, 0xeb09011fu, 0x54000561u, 0xd100104au, 0xb86a6808u, 0xb86a6829u, 0xeb09011fu, 0x540004c1u,
+    0x52800000u, 0xd65f03c0u, 0xb4000102u, 0x38401408u, 0x38401429u, 0xd1000442u, 0x6b09010au, 0x54ffff60u,
+    0x2a0a03e0u, 0xd65f03c0u, 0x52800000u, 0xd65f03c0u, 0x3dc00000u, 0x3dc00021u, 0x6e218c00u, 0x0f0c8400u,
+    0x9e66000au, 0xb100055fu, 0x54000161u, 0xf100405fu, 0x54fffec0u, 0xd1004042u, 0xd280020au, 0xeb0a005fu,
+    0x9a8a3049u, 0x9a8a2042u, 0x8b090000u, 0x8b090021u, 0x17fffff0u, 0xaa2a03eau, 0xdac0014au, 0xdac0114au,
+    0xd342fd4au, 0x386a6808u, 0x386a6829u, 0x4b090100u, 0xd65f03c0u, 0xca09010au, 0xdac0014au, 0xdac0114au,
+    0x927d094au, 0x9aca2508u, 0x9aca2529u, 0x12001d08u, 0x12001d29u, 0x4b090100u, 0xd65f03c0u,
 };
 static const uint32_t kStrlen[] = {
-    0xaa0003e1u, 0xf240083fu, 0x540000a0u, 0x39400022u, 0x340001c2u, 0x91000421u, 0x17fffffbu, 0xb200c3e4u,
-    0xf9400022u, 0xcb040043u, 0x8a220063u, 0xf201c063u, 0x54000061u, 0x91002021u, 0x17fffffau, 0xdac00063u,
-    0xdac01063u, 0x8b430c21u, 0xcb000020u, 0xd65f03c0u,
+    0x927cec09u, 0x3dc00120u, 0xd37ef408u, 0x4e209800u, 0x0f0c8400u, 0x9e66000au, 0x9ac8254au, 0xb500016au,
+    0x3cc10d20u, 0x4e209800u, 0x0f0c8400u, 0x9e66000au, 0xb4ffff8au, 0xdac0014au, 0xdac0114au, 0xcb000129u,
+    0x8b4a0920u, 0xd65f03c0u, 0xdac0014au, 0xdac0114au, 0xd342fd40u, 0xd65f03c0u,
 };
 
 // Perf 15: the next hottest platform calls of a cold Settings launch (strncmp ~820K, memchr ~210K, strchr ~210K;
-// strnlen) as byte loops (memchr scans 64 bytes, then hands the rest to the native function), and os_unfair_lock's uncontended paths
-// (~2M lock/unlock calls): one exclusive pair on the lock word with the owner value libplatform uses (TSD slot 3, the
+// strnlen; strncmp is a byte loop), and os_unfair_lock's uncontended paths
+// (~2M lock/unlock calls): one compare-and-swap of the lock word with the owner value libplatform uses (TSD slot 3, the
 // thread's mach port, shared by the guest and native TSD); contention, waiters or a foreign owner go native (svc #0).
 // Sources: tests/arm64/guestlibc/{strncmp,memchr,strchr,strnlen,unfair_lock,unfair_unlock}.s.
 // X86SIM_A64_GUEST_LOCKS=0 keeps the lock functions native.
 static const uint32_t kStrncmp[] = {0xb4000102u, 0x38401403u, 0x38401424u, 0x6b040065u, 0x540000c1u, 0x34000063u,
                                     0xf1000442u, 0x54ffff41u, 0x52800000u, 0xd65f03c0u, 0x2a0503e0u, 0xd65f03c0u};
-static const uint32_t kMemchr[] = {0x12001c21u, 0xb4000182u, 0xd2800804u, 0x39400003u, 0x6b01007fu, 0x54000120u, 0x91000400u, 0xf1000442u, 0x540000a0u, 0xf1000484u, 0x54ffff21u, 0xd4000001u, 0xd65f03c0u, 0xd2800000u, 0xd65f03c0u};
-static const uint32_t kStrchr[] = {0x12001c21u, 0x39400003u, 0x6b01007fu, 0x540000a0u, 0x34000063u,
-                                   0x91000400u, 0x17fffffbu, 0xd2800000u, 0xd65f03c0u};
-static const uint32_t kStrnlen[] = {0xaa0003e2u, 0xb40000c1u, 0x39400043u, 0x34000083u, 0x91000442u,
-                                    0xf1000421u, 0x54ffff81u, 0xcb000040u, 0xd65f03c0u};
-static const uint32_t kUnfairLock[] = {0xd53bd068u, 0xb9401909u, 0x885ffc0au, 0x3500008au, 0x880b7c09u,
-                                       0x35ffffabu, 0xd65f03c0u, 0xd5033f5fu, 0xd4000001u, 0xd65f03c0u};
-static const uint32_t kUnfairUnlock[] = {0xd53bd068u, 0xb9401909u, 0x885f7c0au, 0x6b09015fu, 0x54000081u, 0x880bfc1fu,
-                                         0x35ffff8bu, 0xd65f03c0u, 0xd5033f5fu, 0xd4000001u, 0xd65f03c0u};
+static const uint32_t kMemchr[] = {
+    0xb40003c2u, 0x4e010c21u, 0x927cec09u, 0x3dc00120u, 0xd37ef408u, 0x6e218c00u, 0x0f0c8400u, 0x9e66000au,
+    0x9ac8254au, 0xb50001cau, 0xcb000129u, 0x91004129u, 0xeb02013fu, 0x54000222u, 0x3ce96800u, 0x6e218c00u,
+    0x0f0c8400u, 0x9e66000au, 0xb4ffff2au, 0xdac0014au, 0xdac0114au, 0x8b4a092au, 0x14000004u, 0xdac0014au,
+    0xdac0114au, 0xd342fd4au, 0xeb02015fu, 0x8b0a0000u, 0x9a9f3000u, 0xd65f03c0u, 0xd2800000u, 0xd65f03c0u,
+};
+static const uint32_t kStrchr[] = {
+    0x4e010c21u, 0x927cec09u, 0x3dc00120u, 0xd37ef408u, 0x6e218c02u, 0x4e209800u, 0x4ea21c00u, 0x0f0c8400u,
+    0x9e66000au, 0x9ac8254au, 0xb500012au, 0x3cc10d20u, 0x6e218c02u, 0x4e209800u, 0x4ea21c00u, 0x0f0c8400u,
+    0x9e66000au, 0xb4ffff4au, 0xaa0903e0u, 0xdac0014au, 0xdac0114au, 0x8b4a0800u, 0x39400008u, 0x12001c29u,
+    0x6b09011fu, 0x9a9f0000u, 0xd65f03c0u,
+};
+static const uint32_t kStrnlen[] = {
+    0xb40003c1u, 0x927cec09u, 0x3dc00120u, 0xd37ef408u, 0x4e209800u, 0x0f0c8400u, 0x9e66000au, 0x9ac8254au,
+    0xb50001cau, 0xcb000129u, 0x91004129u, 0xeb01013fu, 0x54000202u, 0x3ce96800u, 0x4e209800u, 0x0f0c8400u,
+    0x9e66000au, 0xb4ffff2au, 0xdac0014au, 0xdac0114au, 0x8b4a0920u, 0x14000004u, 0xdac0014au, 0xdac0114au,
+    0xd342fd40u, 0xeb01001fu, 0x9a813000u, 0xd65f03c0u, 0xaa0103e0u, 0xd65f03c0u, 0xd2800000u, 0xd65f03c0u,
+};
+static const uint32_t kUnfairLock[] = {
+    0xd53bd068u, 0x5280000au, 0xb9401909u, 0x88ea7c09u, 0x3500004au, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
+};
+static const uint32_t kUnfairUnlock[] = {
+    0xd53bd068u, 0xb9401909u, 0x2a0903eau, 0x88aafc1fu, 0x6b09015fu, 0x54000041u, 0xd65f03c0u, 0xd4000001u,
+    0xd65f03c0u,
+};
 
 // Perf 18: libpthread's QoS encode/decode (SpringBoard ~280K calls), pure arithmetic as in Darling's libpthread qos.c
 // (sources tests/arm64/guestlibc/qos_{encode,decode}.s; GUESTLIB_TEST compares them with the native functions).
@@ -99,6 +140,7 @@ static const GuestFn kFns[] = {
     {"_kdebug_is_enabled", kKdebugZero, sizeof kKdebugZero / 4},
     {"_os_unfair_lock_assert_owner", kAssertOwner, sizeof kAssertOwner / 4},
     {"_pthread_main_np", kMainNp, sizeof kMainNp / 4},
+    {"__platform_memset", kMemset, sizeof kMemset / 4},
 };
 
 static const GuestFn *find(const std::string &n) {
@@ -112,7 +154,7 @@ static const GuestFn *find(const std::string &n) {
 
 bool is_guest_libc_export(const std::string &n) { return find(n) != nullptr; }
 
-// Copies the function to o (<= 64 words); `svc #0` becomes `svc #slow` (the native function's thunk).
+// Copies the function to o (<= kGuestFnWords); `svc #0` becomes `svc #slow` (the native function's thunk).
 size_t emit_guest_libc(const std::string &n, uint32_t *o, u32 slow) {
     const GuestFn *f = find(n);
     for (size_t i = 0; i < f->n; i++) o[i] = f->code[i] == 0xd4000001u ? 0xd4000001u | slow << 5 : f->code[i];
@@ -133,8 +175,13 @@ void svc_bench(GuestThread &t) {
     u64 at[16]{};
     for (size_t k = 0; k < 15; k++) {
         const void *nat = dsym(kFns[k].name + 1);
-        at[k] = (u64)(page + 64 * (k + 1));
-        emit_guest_libc(kFns[k].name, page + 64 * (k + 1), nat ? add_thunk(kFns[k].name, h_generic, nat) : 0);
+        at[k] = (u64)(page + kGuestFnWords * (k + 1));
+        emit_guest_libc(kFns[k].name, page + kGuestFnWords * (k + 1), nat ? add_thunk(kFns[k].name, h_generic, nat) : 0);
+    }
+    const u64 at_memset = (u64)(page + kGuestFnWords * 16);
+    {
+        const void *nat = dsym("_platform_memset");
+        emit_guest_libc("__platform_memset", page + kGuestFnWords * 16, nat ? add_thunk("__platform_memset", h_generic, nat) : 0);
     }
     if (e) {
         const u64 n = strtoull(e, nullptr, 0);
@@ -162,7 +209,7 @@ void svc_bench(GuestThread &t) {
             // strings end near page ends too (page-crossing guard)
             const u64 a = random() % 2 ? 0x1000 - 1 - random() % 24 : random() % 0xf000, b = random() % 2 ? 0x2000 - 1 - random() % 24 : random() % 0xf000;
             buf[0xffff] = 0;
-            const size_t n = random() % 4 ? random() % 40 : random() % 600;
+            const size_t n = random() % 4 ? random() % 40 : random() % 1200;
             runs++;
             {  // strlen
                 u64 r = t.call(at[5], (u64[]){(u64)(buf + a)}, 1).rax;
@@ -184,6 +231,13 @@ void svc_bench(GuestThread &t) {
                 memset(ref + a, 0, n);
                 t.call(at[2], (u64[]){(u64)(buf + a), n}, 2);
                 if (memcmp(ref, buf, 0x10000)) { bad++; fprintf(stderr, "bzero mismatch %#lx %zu\n", (unsigned long)a, n); }
+            }
+            if (a + n < 0x10000) {  // memset
+                memcpy(ref, buf, 0x10000);
+                const int v = random() & 0xffff;
+                memset(ref + a, v, n);
+                u64 r = t.call(at_memset, (u64[]){(u64)(buf + a), (u64)v, n}, 3).rax;
+                if (r != (u64)(buf + a) || memcmp(ref, buf, 0x10000)) { bad++; fprintf(stderr, "memset mismatch %#lx %zu\n", (unsigned long)a, n); }
             }
             {  // Perf 15: strncmp, memchr, strchr, strnlen
                 const size_t m = random() % 48;

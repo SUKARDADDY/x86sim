@@ -1,21 +1,23 @@
-// size_t strlen(const char *s): bytes up to 8-alignment, then 8 at a time with the has-zero-byte trick
-	mov x1, x0
-1:	tst x1, #7
-	b.eq 2f
-	ldrb w2, [x1]
-	cbz w2, 5f
-	add x1, x1, #1
-	b 1b
-2:	mov x4, #0x0101010101010101
-3:	ldr x2, [x1]
-	sub x3, x2, x4
-	bic x3, x3, x2
-	ands x3, x3, #0x8080808080808080
-	b.ne 4f
-	add x1, x1, #8
-	b 3b
-4:	rbit x3, x3
-	clz x3, x3
-	add x1, x1, x3, lsr #3
-5:	sub x0, x1, x0
+// size_t strlen(const char *s): 16 aligned bytes at a time (never into another page); four bits of x10 per byte
+	bic x9, x0, #15
+	ldr q0, [x9]
+	lsl x8, x0, #2
+	cmeq v0.16b, v0.16b, #0
+	shrn v0.8b, v0.8h, #4
+	fmov x10, d0
+	lsr x10, x10, x8
+	cbnz x10, 2f
+1:	ldr q0, [x9, #16]!
+	cmeq v0.16b, v0.16b, #0
+	shrn v0.8b, v0.8h, #4
+	fmov x10, d0
+	cbz x10, 1b
+	rbit x10, x10
+	clz x10, x10
+	sub x9, x9, x0
+	add x0, x9, x10, lsr #2
+	ret
+2:	rbit x10, x10
+	clz x10, x10
+	lsr x0, x10, #2
 	ret

@@ -40,7 +40,7 @@ using u16 = uint16_t;
 // ---- libswiftCore's __TEXT in the shared cache (mapped at 0x1c0000000) ---------------------------------------------
 // The dyld cache read from its files (the main file and its .01, .02, ... subcaches, each with its own mapping table):
 // guest cache pages are mapped on demand (and the image builder maps the header page without access), so these
-// lookups never touch guest memory.
+// lookups never touch guest memory (swift_text_find excepted, when the code is mapped).
 namespace {
 struct CacheFiles {
     struct Map { u64 addr, size, off; FILE *f; };
@@ -86,13 +86,18 @@ static bool swift_text(u64 &lo, u64 &hi) {
         u64 mh = 0;
         if (cf.read_file0(0x1c0, hdr, 8)) {
             static const char kName[] = "/libswiftCore.dylib";
-            for (u32 i = 0; i < hdr[1] && !mh; i++) {
-                u64 e[4];
-                char path[512] = {};
-                if (!cf.read_file0(hdr[0] + 32ull * i, e, 32) || !cf.read_file0((u32)e[3], path, sizeof path - 1)) break;
-                const size_t n = strlen(path);
-                if (n >= sizeof kName - 1 && strcmp(path + n - (sizeof kName - 1), kName) == 0) mh = e[0];
-            }
+            // the table and, behind each other, the paths: one read each (it was two for every image)
+            std::vector<std::array<u64, 4>> img(std::min(hdr[1], 20000u));
+            u32 from = ~0u, to = 0;
+            if (cf.read_file0(hdr[0], img.data(), img.size() * 32))
+                for (const auto &e : img) from = std::min(from, (u32)e[3]), to = std::max(to, (u32)e[3]);
+            std::string paths(from <= to && to - from < (16u << 20) ? to - from + 1024 : 0, 0);  // PATH_MAX past the last one's start
+            if (!paths.empty() && cf.read_file0(from, paths.data(), paths.size()))
+                for (const auto &e : img) {
+                    const char *path = paths.c_str() + ((u32)e[3] - from);
+                    const size_t n = strlen(path);
+                    if (n >= sizeof kName - 1 && strcmp(path + n - (sizeof kName - 1), kName) == 0) { mh = e[0]; break; }
+                }
         }
         u32 h[8];
         if (!mh || !cf.read(mh, h, 32) || h[0] != 0xfeedfacfu) {
@@ -132,11 +137,19 @@ u32 swift_text_word(u64 a) {
 u64 swift_text_find(const u32 *words, const u32 *mask, size_t n) {
     u64 lo, hi;
     if (!n || n > 1024 || !swift_text(lo, hi)) return 0;
-    std::lock_guard l(g_cf_mu);
-    std::vector<u32> t((hi - lo) / 4);
-    if (!cache_files().read(lo, t.data(), t.size() * 4)) return 0;
-    for (size_t s0 = 0; s0 + n <= t.size(); s0++) {
-        size_t i = 0;
+    std::vector<u32> copy;
+    const u32 *t = (const u32 *)lo;  // mapped: in place, 6 MB that every process has in common
+    const size_t words_in = (hi - lo) / 4;
+    if (!in_cache_text(lo, hi - lo)) {
+        std::lock_guard l(g_cf_mu);
+        copy.resize(words_in);
+        if (!cache_files().read(lo, copy.data(), words_in * 4)) return 0;
+        t = copy.data();
+    }
+    const u32 w0 = words[0], m0 = mask ? mask[0] : ~0u;
+    for (size_t s0 = 0; s0 + n <= words_in; s0++) {
+        if ((t[s0] & m0) != (w0 & m0)) continue;
+        size_t i = 1;
         for (; i < n; i++) {
             const u32 m = mask ? mask[i] : ~0u;
             if ((t[s0 + i] & m) != (words[i] & m)) break;
@@ -333,6 +346,7 @@ u64 index_next(u64 pos, const Want &w) {
 }  // namespace
 
 std::optional<u32> swifttype_read_code(u64 a) {
+    if (!kBase && !cache_word_is(a, kLoop[kStepOff / 4])) return std::nullopt;  // see swiftconf_read_code
     if (enabled() && a == kBase + kStepOff) return 0xd4000001u | (kSwiftTypeSvc << 5);  // svc #kSwiftTypeSvc
     return std::nullopt;
 }
@@ -340,6 +354,7 @@ std::optional<u32> swifttype_read_code(u64 a) {
 // At the loop head: x23 = section entry {begin, end}, x24 = end of the section array, x25 = x27 = this record (not
 // the section end), x26 = section end, x20 = node.
 void swifttype_step(GuestThread &t) {
+    enabled();  // (the image's block came here without a code read)
     u64 sec = t.x(23), rec = t.x(27), end = t.x(26);
     const u64 secend = t.x(24), node = t.x(20);
     if (g_dbg && g_dumps.fetch_add(1) < 4) dump_node(node);
