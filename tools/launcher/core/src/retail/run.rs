@@ -178,11 +178,14 @@ fn serve_battery(sock: std::path::PathBuf, worn: bool, alive: Arc<AtomicBool>) {
 
 /// iDroid's environment for a GPU boot (its Gpu.java `addRenderingEnvironment`): Core Animation's blurs and backdrops
 /// as render passes rather than compute kernels; a Mac's SwiftUI (RenderBox) on the GPU, the others' on the CPU; and
-/// for all but a Mac no precompiled pipelines or compressed images, and vibrancy clamped to the 8-bit framebuffer
+/// for all but a Mac no precompiled pipelines or compressed images, and vibrancy clamped to the 8-bit framebuffer.
+/// Not iDroid's: a Mac without Core Animation's generic shaders. It draws with them while a tailored one compiles, but
+/// each takes Intel's Direct3D 12 driver half a minute (34,000 SPIR-V instructions; a tailored one about 50 ms), and the
+/// picture stood still for three of them on a first start
 fn gpu_env(driver: super::Driver) -> Vec<&'static str> {
     let mut env = vec!["CA_DISABLE_COMPUTE_BLUR=1", "CA_DISABLE_BACKDROP_COMPUTE=1", "CA_DISABLE_COMPUTE_COPY_BASE_MIP=1", "CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1"];
     if driver == super::Driver::Mac {
-        env.push("RB_DISABLE_GPU=0");
+        env.extend(["RB_DISABLE_GPU=0", "CA_DISABLE_GENERIC_SHADERS=1"]);
     } else {
         env.extend(["RB_DISABLE_GPU=1", "CA_DISABLE_PRECOMPILED_PIPELINES=1", "CA_DISABLE_COMPRESSED_CG_IMAGES=1", "CA_VIBRANT_CLAMP_LIMIT=1"]);
     }
