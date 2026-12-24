@@ -154,6 +154,22 @@ profiles or `resident.txt`'s programs change). Programs that run at idle on ever
 not pushed out by code that several test apps happen to share. The chunk builders always translate (they do not use the interpreter tier), and a chunk that was
 built empty although it has training counts as stale.
 
+**Where the code lies.** A launch runs 650,000 different blocks, and its main thread used to wait for instructions from
+beyond the L2 cache in a third of its cycles, so the image is laid out for the instruction cache:
+
+- A block holds only what runs. Its ways out while it is not linked (`mov rax, pc; jmp handler`) lie in *cold areas*, 4 to
+  32 KB pieces between the code they serve (`A64EmitX64::ReserveCold`, `EmitLink`). Linking changes the rel32 of a
+  `jcc` / `jmp` at once (5 bytes at most, inside one aligned 16-byte block); a link record says how far before the site
+  its way out lies. Live translations are laid out the same way.
+- In a library's chunk, first the blocks that run all the time, then those that many programs run, and within each of
+  these tiers in the order programs first ran them; blocks with no recorded order come by address (core `hot.rs`
+  `placed`, `runs`). The order and the counts come from training runs without an image ([DEVELOPMENT.md](DEVELOPMENT.md)
+  "Shipped pre-translate training").
+- A block that is translated right behind the jump to it takes the jump's place: the block before it runs on into it
+  (`PatchInformation::FALL`, 30% of the blocks). There is nothing to patch, so when a block's guest code changes, the
+  blocks that run on into it are dropped with it (`EmitX64::InvalidateBasicBlocks`). Live code keeps a jump, a nop when its
+  target is right behind.
+
 Upkeep is incremental. 90 s after a boot, once the phone is idle (its scope used under half a core over 5 s; at most
 5 min more), the boot runs `x86sim aot maintain` (an image
 for the current placement assembled from the chunks that are up to date, then the cleanup of images, chunks and

@@ -506,16 +506,22 @@ fn stub_sources(p: &Paths, uuid: &str) -> Vec<discover::Source> {
         .collect()
 }
 
+/// The dirs with training profiles: the cache dir's own per-process JIT caches are some too (the sim records them on
+/// every boot)
+fn training_dirs(p: &Paths, cfg: &Config) -> Vec<PathBuf> {
+    let mut training = cfg.training.clone();
+    if !training.contains(&p.jc) {
+        training.push(p.jc.clone());
+    }
+    training
+}
+
 /// Discover the chunk sources, the hot set and the scope (no translation).
 pub fn plan(p: &Paths, cfg: &Config) -> Result<Plan> {
     p.ensure_table()?;
     let cache = Cache::open(&cfg.runtime_root).context("opening the dyld cache")?;
     let uuid = cache.uuid_hex();
-    // the cache dir's own per-process JIT caches are training profiles too (the sim records them on every boot)
-    let mut training = cfg.training.clone();
-    if !training.contains(&p.jc) {
-        training.push(p.jc.clone());
-    }
+    let training = training_dirs(p, cfg);
     let shipped = shipped_training(p);
     let mut hot = hot::load(&training, &uuid, &shipped_texts(p, &cache), &p.aot.join("hot.bin"), cfg.train_until, shipped.as_deref().filter(|s| s.exists()))?;
     // "hot" and "loaded" pick what phones have run; with no training yet (a fresh install) they would pick nothing, so
@@ -1098,7 +1104,7 @@ struct Job {
     chunks: Vec<(String, u64, u64)>, // name, slot_off, slot_size
 }
 
-fn write_entries(path: &Path, c: &PlanChunk, statics: &[u64]) -> Result<()> {
+fn write_entries(path: &Path, c: &PlanChunk, statics: &[u64], runs: &HashMap<u64, hot::Run>) -> Result<()> {
     let mut b: Vec<u8> = Vec::with_capacity(8 * (4 + c.src.ranges.len() * 2 + c.hot.len() + statics.len()));
     let mut put = |v: u64| b.extend_from_slice(&v.to_le_bytes());
     put(c.src.ranges.len() as u64);
@@ -1107,7 +1113,7 @@ fn write_entries(path: &Path, c: &PlanChunk, statics: &[u64]) -> Result<()> {
         put(hi);
     }
     put(c.hot.len() as u64);
-    for &(d, _) in &c.hot {
+    for d in hot::placed(&c.hot, runs) {
         put(d);
     }
     put(statics.len() as u64);
@@ -1735,6 +1741,7 @@ fn build_once(p: &Paths, cfg: &Config, opts: &BuildOpts, first: Option<Plan>, on
     let by_name: HashMap<&str, &PlanChunk> = plan.chunks.iter().map(|c| (c.src.name.as_str(), c)).collect();
     let placements: HashMap<String, discover::Placement> = discover::read_placement(&p.placement()).into_iter().map(|x| (x.key.clone(), x)).collect();
     let mut ent_paths: HashMap<String, PathBuf> = HashMap::new();
+    let runs = if todo.is_empty() { HashMap::new() } else { hot::runs(&training_dirs(p, cfg), &plan.cache_uuid, shipped_training(p).map(|f| hot::read_shipped_runs(&f, &plan.cache_uuid, &shipped_texts(p, &cache))).unwrap_or_default()) };
     for c in &todo {
         // the plan's scope, not the config's: with no training yet the plan widens "hot" to "all", and these builders,
         // given no hot blocks and no static entries, built every chunk empty (#225: `aot update` on a cache dir no phone
@@ -1752,7 +1759,7 @@ fn build_once(p: &Paths, cfg: &Config, opts: &BuildOpts, first: Option<Plan>, on
         };
         let statics = near_hot_first(statics, &c.hot);
         let ep = work.join(format!("{}.ent", key::name_id(&c.src.name)));
-        write_entries(&ep, c, &statics)?;
+        write_entries(&ep, c, &statics, &runs)?;
         ent_paths.insert(c.src.name.clone(), ep);
     }
 

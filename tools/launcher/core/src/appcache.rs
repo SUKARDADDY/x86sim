@@ -677,18 +677,18 @@ pub fn collect_with(p: &Paths, cfg: &Config, thorough: bool, now: &HashSet<Strin
         };
         for ((exe, ext), files) in &fold {
             let arch = p.jc.join(format!("{uuid}-{ARCHIVE}.{exe}.{ext}"));
-            let mut descs: Vec<u64> = crate::hot::read_descs(&arch).unwrap_or_default();
+            // (the order and the counts of a training run too: hot::Run)
+            let mut blocks = vec![crate::hot::read_runs(&arch).unwrap_or_default()];
             let mut newest = std::fs::metadata(&arch).and_then(|m| m.modified()).ok();
             for f in files {
-                let Some(v) = crate::hot::read_descs(f) else { continue };
-                descs.extend(v);
+                let Some(v) = crate::hot::read_runs(f) else { continue };
+                blocks.insert(0, v);
                 let t = std::fs::metadata(f).and_then(|m| m.modified()).ok();
                 newest = newest.max(t);
             }
-            descs.retain(|&d| keep(d));
-            descs.sort_unstable();
-            descs.dedup();
-            write_archive(&arch, &uuid, &descs, newest)?;
+            let mut blocks: Vec<_> = crate::hot::merge_runs(blocks).into_iter().filter(|b| keep(b.0)).collect();
+            blocks.sort_unstable_by_key(|b| b.0);
+            write_archive(&arch, &uuid, &blocks, newest)?;
             for f in files {
                 rm(f, &mut c);
                 c.folded += 1;
@@ -711,16 +711,19 @@ pub fn collect_with(p: &Paths, cfg: &Config, thorough: bool, now: &HashSet<Strin
 }
 
 /// A descriptor-only training file in the layout hot::read_descs reads (A64JC06 header: uuid at 8, count at 40;
-/// 24-byte entries from 160, the descriptor first). Build 0: libarm64jit never takes it for one of its caches.
-fn write_archive(path: &Path, uuid: &str, descs: &[u64], mtime: Option<SystemTime>) -> Result<()> {
-    let mut b = vec![0u8; 160 + descs.len() * 24];
+/// 24-byte entries from 160: the descriptor, then hot::Run as hot::read_runs reads it: the place, the runs above the
+/// size's 32 bits). Build 0: libarm64jit never takes it for one of its caches.
+fn write_archive(path: &Path, uuid: &str, blocks: &[(u64, crate::hot::Run)], mtime: Option<SystemTime>) -> Result<()> {
+    let mut b = vec![0u8; 160 + blocks.len() * 24];
     b[..8].copy_from_slice(b"A64JC06\0");
     for i in 0..16 {
         b[8 + i] = u8::from_str_radix(&uuid[2 * i..2 * i + 2], 16).unwrap_or(0);
     }
-    b[40..48].copy_from_slice(&(descs.len() as u64).to_le_bytes());
-    for (i, d) in descs.iter().enumerate() {
-        b[160 + i * 24..168 + i * 24].copy_from_slice(&d.to_le_bytes());
+    b[40..48].copy_from_slice(&(blocks.len() as u64).to_le_bytes());
+    for (e, (d, run)) in b[160..].chunks_exact_mut(24).zip(blocks) {
+        e[..8].copy_from_slice(&d.to_le_bytes());
+        e[8..16].copy_from_slice(&(run.place as u64).to_le_bytes());
+        e[16..].copy_from_slice(&((run.runs as u64) << 32).to_le_bytes());
     }
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     std::fs::write(&tmp, &b)?;
@@ -892,8 +895,13 @@ mod tests {
         let d = std::env::temp_dir().join(format!("x86sim-appcache-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let f = d.join("c54ad6fa9ff23edb9c8a53a82682d342-archive.sdkcov.live");
-        write_archive(&f, "c54ad6fa9ff23edb9c8a53a82682d342", &[1, 5, 9], None).unwrap();
+        let run = |place, runs| crate::hot::Run { place, runs };
+        write_archive(&f, "c54ad6fa9ff23edb9c8a53a82682d342", &[1, 5, 9].map(|d| (d, run(0, 0))), None).unwrap();
         assert_eq!(crate::hot::read_descs(&f), Some(vec![1, 5, 9]));
+        // a training run's .bin: its order and counts
+        let f = f.with_extension("bin");
+        write_archive(&f, "c54ad6fa9ff23edb9c8a53a82682d342", &[(1, run(2, 7)), (5, run(1, 20)), (9, run(3, 0))], None).unwrap();
+        assert_eq!(crate::hot::read_runs(&f), Some(vec![(5, run(1, 20)), (1, run(2, 7)), (9, run(3, 0))]));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
