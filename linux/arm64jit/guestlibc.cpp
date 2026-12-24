@@ -145,6 +145,12 @@ static int test_strings(const std::function<u64(const char *, u64, u64, u64)> &c
     std::vector<uint8_t> ref(kPage);
     int bad = 0;
     auto sign = [](int v) { return (u64)(v < 0 ? -1 : v > 0); };
+    for (u64 p : {(u64)0, (u64)(a + kPage)})  // length 0: nothing may be read or written
+        for (const char *name : {"strnlen", "memchr", "memcmp", "strncmp", "memmove", "bzero"}) {
+            const bool two = !strcmp(name, "memcmp") || !strcmp(name, "strncmp") || !strcmp(name, "memmove");
+            const u64 r = call(name, p, two ? p : 0, 0);
+            if (r != (strcmp(name, "memmove") && strcmp(name, "bzero") ? 0 : p)) bad++, fprintf(stderr, "%s: %#lx for length 0 at %#lx\n", name, (unsigned long)r, (unsigned long)p);
+        }
     for (int round = 0; round < 8; round++) for (size_t len = 0; len <= 100; len++) for (size_t gap = 0; gap < 17; gap++) {
         auto check = [&](const char *name, u64 got, u64 want) {
             if (got != want && bad++ < 10) fprintf(stderr, "%s: length %zu, %zu from the page's %s: %#lx, not %#lx\n", name, len, gap, round & 1 ? "end" : "start", (unsigned long)got, (unsigned long)want);

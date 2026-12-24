@@ -1,4 +1,5 @@
-// size_t _platform_strnlen(const char *s, size_t n): as strlen; the length is compared, so n may be SIZE_MAX
+// size_t _platform_strnlen(const char *s, size_t n): as strlen; the length is compared, so n may be SIZE_MAX. n 0 reads nothing
+	cbz x1, 2f
 	and x8, x0, #~15
 	ldr q0, [x8]
 	cmeq v0.16b, v0.16b, #0
