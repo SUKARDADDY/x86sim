@@ -117,6 +117,7 @@ void hz_memalign(GuestThread &t, u32) { FOREIGN(Z_MEMALIGN, t.x(0), t.x(1), t.x(
 void hz_free_def(GuestThread &t, u32) { nfree((void *)t.x(1)); }
 void hz_claimed(GuestThread &t, u32) { t.set_x(0, n.size((void *)t.x(1)) != 0); }
 void hz_zero(GuestThread &t, u32) { t.set_x(0, 0); }
+void hz_pressure(GuestThread &t, u32) { t.set_x(0, gheap_relief()); }  // (zone, goal) -> bytes given back
 // malloc_with_options(zone, align, size, options): MALLOC_NP_OPTION_CLEAR = 1
 void hz_malloc_opt(GuestThread &t, u32) {
     void *p = aligned(t.x(1), t.x(2));
@@ -151,7 +152,7 @@ GuestZone *make_zone(const char *name) {
     static const struct { int word; Handler h; } fns[] = {
         {Z_SIZE, hz_size}, {Z_MALLOC, hz_malloc}, {Z_CALLOC, hz_calloc}, {Z_VALLOC, hz_valloc}, {Z_FREE, hz_free},
         {Z_REALLOC, hz_realloc}, {Z_DESTROY, hz_destroy}, {Z_BATCH_MALLOC, hz_batch_malloc}, {Z_BATCH_FREE, hz_batch_free},
-        {Z_MEMALIGN, hz_memalign}, {Z_FREE_DEF, hz_free_def}, {Z_PRESSURE, hz_zero}, {Z_CLAIMED, hz_claimed},
+        {Z_MEMALIGN, hz_memalign}, {Z_FREE_DEF, hz_free_def}, {Z_PRESSURE, hz_pressure}, {Z_CLAIMED, hz_claimed},
         {Z_TRY_FREE_DEFAULT, hz_free_def}, {Z_MALLOC_OPT, hz_malloc_opt}, {Z_TYPE_MALLOC, hz_type_malloc},
         {Z_TYPE_CALLOC, hz_type_calloc}, {Z_TYPE_REALLOC, hz_type_realloc}, {Z_TYPE_MEMALIGN, hz_type_memalign},
         {Z_TYPE_MALLOC_OPT, hz_type_malloc_opt},
@@ -249,7 +250,7 @@ const NameTable<Handler> &handlers() {
         {"_malloc_zone_malloc", hz_malloc}, {"_malloc_zone_calloc", hz_calloc}, {"_malloc_zone_valloc", hz_valloc},
         {"_malloc_zone_realloc", hz_realloc}, {"_malloc_zone_free", hz_free}, {"_malloc_zone_memalign", hz_memalign},
         {"_malloc_zone_claimed_address", hz_claimed}, {"_malloc_zone_batch_malloc", hz_batch_malloc},
-        {"_malloc_zone_batch_free", hz_batch_free}, {"_malloc_zone_pressure_relief", hz_zero},
+        {"_malloc_zone_batch_free", hz_batch_free}, {"_malloc_zone_pressure_relief", hz_pressure},
         {"_malloc_zone_from_ptr", h_zone_from_ptr}, {"_malloc_default_zone", h_default_zone},
         {"_malloc_default_purgeable_zone", h_default_zone}, {"_malloc_create_zone", h_create_zone},
         {"_malloc_create_legacy_default_zone", h_create_zone}, {"_malloc_zone_register", h_zone_register},
@@ -322,12 +323,12 @@ void native_malloc_install() {
         0xf140211fu, 0x54000228u, 0x91003d0au, 0xd344fd4au, 0xf940f12bu, 0x386a696au, 0x8b0a0d2du, 0xf94001acu, 0xb400014cu,
         0xf940018eu, 0xf90001aeu, 0x9105012fu, 0xb86a79f0u, 0x51000610u, 0xb82a79f0u, 0xa9007d9fu, 0xaa0c03e0u, 0xd65f03c0u,
         0xd4000001u, 0xd65f03c0u};
-    static const uint32_t kFastFree[] = {0xb4000540u, 0xd53bd069u, 0xf94bfd29u, 0xb4000509u, 0xd2c0006au, 0xeb0a000bu,
-        0x540004a3u, 0xd354fd6bu, 0xd2998010u, 0xeb10017fu, 0x54000422u, 0xf940f52cu, 0x386b698du, 0x340003cdu, 0x510005adu,
-        0xd289ec6fu, 0xf2a14f6fu, 0xf2d1c3afu, 0xf2ebe58fu, 0xf940040eu, 0xeb0f01dfu, 0x540002c0u, 0xf940fd30u, 0xb86d7a10u,
-        0x91050131u, 0xb86d7a28u, 0x6b10011fu, 0x54000202u, 0xf940f930u, 0xb86d7a10u, 0x7104021fu, 0x54000188u, 0xaa0003eeu,
-        0xa8817ddfu, 0x71004210u, 0x54ffffc1u, 0xf900040fu, 0xf86d792eu, 0xf900000eu, 0xf82d7920u, 0x11000508u, 0xb82d7a28u,
-        0xd65f03c0u, 0xd4000001u, 0xd65f03c0u};
+    static const uint32_t kFastFree[] = {0xb4000520u, 0xd53bd069u, 0xf94bfd29u, 0xb40004e9u, 0xd2c0006au, 0xeb0a000bu, 0x54000483u, 0xd364fd70u,
+        0xb5000450u, 0xd350fd6bu, 0xf940f52cu, 0x386b698du, 0x340003cdu, 0x510005adu, 0xd289ec6fu, 0xf2a14f6fu,
+        0xf2d1c3afu, 0xf2ebe58fu, 0xf940040eu, 0xeb0f01dfu, 0x540002c0u, 0xf940fd30u, 0xb86d7a10u, 0x91050131u,
+        0xb86d7a28u, 0x6b10011fu, 0x54000202u, 0xf940f930u, 0xb86d7a10u, 0x7104021fu, 0x54000188u, 0xaa0003eeu,
+        0xa8817ddfu, 0x71004210u, 0x54ffffc1u, 0xf900040fu, 0xf86d792eu, 0xf900000eu, 0xf82d7920u, 0x11000508u,
+        0xb82d7a28u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u};
     // Perf 17: the zone API for the default zone, malloc_default_zone and malloc_good_size (tests/arm64/guestmalloc)
     static const uint32_t kFastDefaultZone[] = {0xd53bd069u, 0xf94bfd29u, 0xb4000089u, 0xf941012au, 0xf9400140u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u};
     static const uint32_t kFastGoodSize[] = {0xd53bd069u, 0xf94bfd29u, 0xb4000149u, 0xf140201fu, 0x54000108u, 0x91003c0au, 0xd344fd4au, 0xf940f12bu, 0x386a696au, 0xf940f92bu, 0xb86a7960u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u};
@@ -335,10 +336,16 @@ void native_malloc_install() {
 };
     static const uint32_t kFastZoneCalloc[] = {0xd53bd069u, 0xf94bfd29u, 0xb40003e9u, 0xf941012au, 0xf940014au, 0xeb0a001fu, 0x540000c0u, 0xb4000340u, 0xf9400c0bu, 0xf9400d4au, 0xeb0a017fu, 0x540002c1u, 0x9bc27c28u, 0xb5000288u, 0x9b027c28u, 0xf140211fu, 0x54000228u, 0x91003d0au, 0xd344fd4au, 0xf940f12bu, 0x386a696au, 0x8b0a0d2du, 0xf94001acu, 0xb400014cu, 0xf940018eu, 0xf90001aeu, 0x9105012fu, 0xb86a79f0u, 0x51000610u, 0xb82a79f0u, 0xa9007d9fu, 0xaa0c03e0u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u
 };
-    static const uint32_t kFastMallocSize[] = {0xd53bd069u, 0xf94bfd29u, 0xb40001e9u, 0xd2c0006au, 0xeb0a000bu, 0x54000183u, 0xd354fd6bu, 0xd2998010u, 0xeb10017fu, 0x54000102u, 0xf940f52cu, 0x386b698du, 0x340000adu, 0x510005adu, 0xf940f930u, 0xb86d7a00u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u
-};  // Perf 22
-    static const uint32_t kFastZoneFree[] = {0xd53bd069u, 0xf94bfd29u, 0xb4000649u, 0xf941012au, 0xf940014au, 0xeb0a001fu, 0x540000c0u, 0xb40005a0u, 0xf9400c0bu, 0xf9400d4au, 0xeb0a017fu, 0x54000521u, 0xb40004e1u, 0xd2c0006au, 0xeb0a002bu, 0x540004a3u, 0xd354fd6bu, 0xd2998010u, 0xeb10017fu, 0x54000422u, 0xf940f52cu, 0x386b698du, 0x340003cdu, 0x510005adu, 0xd289ec6fu, 0xf2a14f6fu, 0xf2d1c3afu, 0xf2ebe58fu, 0xf940042eu, 0xeb0f01dfu, 0x540002c0u, 0xf940fd30u, 0xb86d7a10u, 0x91050131u, 0xb86d7a28u, 0x6b10011fu, 0x54000202u, 0xf940f930u, 0xb86d7a10u, 0x7104021fu, 0x54000188u, 0xaa0103eeu, 0xa8817ddfu, 0x71004210u, 0x54ffffc1u, 0xf900042fu, 0xf86d792eu, 0xf900002eu, 0xf82d7921u, 0x11000508u, 0xb82d7a28u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u
-};
+    static const uint32_t kFastMallocSize[] = {0xd53bd069u, 0xf94bfd29u, 0xb40001c9u, 0xd2c0006au, 0xeb0a000bu, 0x54000163u, 0xd364fd70u, 0xb5000130u,
+        0xd350fd6bu, 0xf940f52cu, 0x386b698du, 0x340000adu, 0x510005adu, 0xf940f930u, 0xb86d7a00u, 0xd65f03c0u,
+        0xd4000001u, 0xd65f03c0u};  // Perf 22
+    static const uint32_t kFastZoneFree[] = {0xd53bd069u, 0xf94bfd29u, 0xb4000629u, 0xf941012au, 0xf940014au, 0xeb0a001fu, 0x540000c0u, 0xb4000580u,
+        0xf9400c0bu, 0xf9400d4au, 0xeb0a017fu, 0x54000501u, 0xb40004c1u, 0xd2c0006au, 0xeb0a002bu, 0x54000483u,
+        0xd364fd70u, 0xb5000450u, 0xd350fd6bu, 0xf940f52cu, 0x386b698du, 0x340003cdu, 0x510005adu, 0xd289ec6fu,
+        0xf2a14f6fu, 0xf2d1c3afu, 0xf2ebe58fu, 0xf940042eu, 0xeb0f01dfu, 0x540002c0u, 0xf940fd30u, 0xb86d7a10u,
+        0x91050131u, 0xb86d7a28u, 0x6b10011fu, 0x54000202u, 0xf940f930u, 0xb86d7a10u, 0x7104021fu, 0x54000188u,
+        0xaa0103eeu, 0xa8817ddfu, 0x71004210u, 0x54ffffc1u, 0xf900042fu, 0xf86d792eu, 0xf900002eu, 0xf82d7921u,
+        0x11000508u, 0xb82d7a28u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u};
     g_fast_malloc = gheap_zeroes() && n.malloc == gh_malloc && !(getenv("X86SIM_A64_GUEST_MALLOC") && atoi(getenv("X86SIM_A64_GUEST_MALLOC")) == 0);
     std::vector<u64> starts;  // libsystem_malloc's function starts (LC_FUNCTION_STARTS of the image in the cache)
     if (g_fast_malloc) {

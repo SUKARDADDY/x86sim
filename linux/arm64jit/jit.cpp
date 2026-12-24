@@ -41,7 +41,7 @@ static Dynarmic::ExclusiveMonitor *monitor() {
     return m;
 }
 static std::atomic<size_t> g_next_cpu{0};
-static std::atomic<int> g_live_threads{0};  // GuestThreads alive (profiling)
+static std::atomic<int> g_live_threads{0};  // GuestThreads alive
 // Perf 1: initial-exec (GuestThread::self() runs on every native call; 8 bytes of glibc's static TLS surplus)
 static thread_local GuestThread *t_self __attribute__((tls_model("initial-exec")));
 static thread_local struct Owner { GuestThread *t = nullptr; ~Owner() { delete t; } } t_owner;
@@ -1052,6 +1052,7 @@ void GuestThread::ensure_stack(u64 requested) {
     stack_base = (u64)stk + kGuestStackGuard;
     stack_size = want;
 }
+int live_guest_threads() { return g_live_threads.load(); }
 // After a longjmp out of call() (pthread_exit) the Jit still counts as executing: its state is abandoned (leaked,
 // destroying it could assert) and the thread gets a fresh one for whatever guest code still runs on it (TSD
 // destructors at thread exit).
@@ -1084,6 +1085,7 @@ NRet GuestThread::call(u64 pc, const u64 *ints, int nints, const u64 *fps, int n
     depth++;
     const bool outer_native = native;
     native = false;
+    gheap_unpark();
     // X86SIM_A64_EXEC_LOCK=1: one process-wide mutex around every Run (bisect: cache/linking race vs
     // per-thread state leak). Shared-mode only; huge slowdown, for experiments.
     static std::mutex *exec_lock = []() -> std::mutex * {
@@ -1107,7 +1109,7 @@ NRet GuestThread::call(u64 pc, const u64 *ints, int nints, const u64 *fps, int n
         susp_safe_point();
     }
     native = outer_native;
-    depth--;
+    if (--depth == 0) gheap_park();
     done = outer_done;
     NRet r{jit->GetRegister(0), jit->GetRegister(1), jit->GetVector(0)[0], jit->GetVector(1)[0]};
     if (nested) {
@@ -1430,7 +1432,10 @@ void GuestThread::CallSVC(uint32_t swi) {
             mlr = x(30);
             if (mh && (mopt & 1)) msid = rd<u32>(mh + 20);
         }
+        const bool waits = g_thunks[swi].waits;
+        if (waits) gheap_park();
         g_thunks[swi].fn(*this, swi);
+        if (waits) gheap_unpark();
         if (is_msg) {
             static std::atomic<u64> n_msg{0}, ns_msg{0};
             timespec m1;

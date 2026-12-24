@@ -1,5 +1,5 @@
 // malloc(size) / malloc_type_malloc(size, type): small sizes from this thread's gheap cache (Perf 16). TSD slot 767:
-// the thread's gheap Cache (gheap.cpp: head[40] @0, count[40] u32 @320, class_of @480, chunk_class @488,
+// the thread's gheap Cache (gheap.cpp: head[40] @0, count[40] u32 @320, class_of @480, slab_class @488,
 // class_size @496, limit @504); 0 until the native handler first runs on this thread. Free blocks are zero except
 // their 16-byte header, which this clears. Anything else: the native handler (svc #0).
 	mrs x9, tpidrro_el0

@@ -8,10 +8,9 @@
 	mov x10, #0x300000000
 	subs x11, x0, x10
 	b.lo 9f
-	lsr x11, x11, #20
-	mov x16, #0xcc00
-	cmp x11, x16
-	b.hs 9f
+	lsr x16, x11, #36
+	cbnz x16, 9f
+	lsr x11, x11, #16
 	ldr x12, [x9, #488]
 	ldrb w13, [x12, x11]
 	cbz w13, 9f

@@ -411,8 +411,14 @@ widget renderer runs as an app and is not taken for the app in front; the Live A
 (WidgetRenderer_Activities) is never reclaimed, as SpringBoard does not launch it again. The grace times are
 `X86SIM_JETSAM_*` variables listed in `core/src/services/jetsam.rs`. `X86SIM_JETSAM=0` turns it off.
 
+A phone's processes are those in its container's pid namespace, or, where Darling runs without one (nonroot mode, as in
+a Docker container), the descendants of its darlingserver.
+
 Other memory measures: the frame ring's idle trim and skipped repeated frames (below), the translator's file trim and
-shared AOT image pages (above), pool devices
+shared AOT image pages (above), the guest heap's empty pages given back after 5 to 10 s, also those that the caches of
+waiting threads held (`linux/arm64jit/gheap.cpp`), the read-only pages that every process changes alike and the libsystem
+stubs shared through files in the JIT cache directory's `patched/`, thread variables set up on first use
+(`linux/arm64jit/pageshare.cpp`), pool devices
 opting in to kernel same-page merging (`PR_SET_MEMORY_MERGE`; [USAGE.md](USAGE.md#device-pool)), and the per-device
 memory cap `X86SIM_MEM_MAX` of the boot's systemd scope.
 
