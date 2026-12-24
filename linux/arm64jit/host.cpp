@@ -1567,8 +1567,8 @@ static void file_trim_once() {
 }
 // RAM 4 diagnostics: X86SIM_A64_COWDIFF=<secs> X86SIM_A64_COWDIFF_DIR=<dir>: once, <secs> after start, compare
 // every private (COW'd) page of the AOT image mapping with the file and classify the changed bytes by the site kind
-// they hit (link head: 8-byte aligned `mov rax, imm64` unlinked / jmp/jcc linked; RSB `mov rcx, imm64`; other), and
-// where a linked jump now points (inside the image or not). Written to <dir>/cowdiff-<exe>-<pid>.txt.
+// they hit (a link: the 4-byte aligned displacement of a jmp, call or jcc; other), and where a link now points (inside the
+// image or not). Written to <dir>/cowdiff-<exe>-<pid>.txt.
 static void cow_diff_once() {
     const char *dir = getenv("X86SIM_A64_COWDIFF_DIR");
     if (!dir) return;
@@ -1596,8 +1596,7 @@ static void cow_diff_once() {
     FILE *o = fopen(out, "w");
     if (pm < 0 || fd < 0 || !o) { if (o) fclose(o); if (pm >= 0) close(pm); if (fd >= 0) close(fd); return; }
     u64 pages = 0, same = 0, resident = 0, runs = 0;
-    u64 k_head_link = 0, k_head_unlink = 0, k_rcx = 0, k_other = 0, to_image = 0, to_outside = 0;
-    u64 rcx_to_image = 0, rcx_to_outside = 0, rcx_to_ret = 0;
+    u64 k_link = 0, k_other = 0, to_image = 0, to_outside = 0;
     uint8_t fp[4096 + 16];
     int samples = 0;
     for (u64 s = a; s < b; s += 4096) {
@@ -1616,24 +1615,13 @@ static void cow_diff_once() {
             u64 k = j;
             while (k < 4096 && m[k] != fp[k]) k++;
             runs++;
-            const u64 al = j & ~7ull;  // shared link heads are 8-byte aligned; rcx imm64 too
-            const u64 at = s + al;
-            if (fp[al] == 0x48 && fp[al + 1] == 0xB8) {
-                if (m[al] == 0xE9 || (m[al] == 0x0F && (m[al + 1] == 0x8F || m[al + 1] == 0x84))) {
-                    k_head_link++;
-                    const int len = m[al] == 0xE9 ? 5 : 6;
-                    int32_t rel; memcpy(&rel, m + al + (len - 4), 4);
-                    const u64 t = at + len + rel;
-                    (t >= a && t < b ? to_image : to_outside)++;
-                } else k_head_unlink++;
-                k = std::max<u64>(k, al + 8);
-            } else if (al >= 2 && fp[al - 2] == 0x48 && fp[al - 1] == 0xB9) {
-                k_rcx++;
-                u64 t; memcpy(&t, m + al, 8);
-                if (t >= a && t < b) rcx_to_image++; else rcx_to_outside++;
-                k = std::max<u64>(k, al + 8);
-            } else if (al < 4096 - 8 && al >= 8 && j == al + 2 && fp[al] == 0x48 && fp[al + 1] == 0xB9) {
-                k_rcx++; rcx_to_ret++;
+            const u64 al = j & ~3ull;
+            if ((al >= 1 && (fp[al - 1] == 0xE9 || fp[al - 1] == 0xE8)) || (al >= 2 && fp[al - 2] == 0x0F && (fp[al - 1] & 0xF0) == 0x80)) {
+                k_link++;
+                int32_t rel; memcpy(&rel, m + al, 4);
+                const u64 t = s + al + 4 + rel;
+                (t >= a && t < b ? to_image : to_outside)++;
+                k = std::max<u64>(k, al + 4);
             } else {
                 k_other++;
                 if (samples < 40) {
@@ -1650,10 +1638,8 @@ static void cow_diff_once() {
     }
     fprintf(o, "image %s\nresident %lu private %lu identical-to-file %lu diff-runs %lu\n", path, (unsigned long)resident,
             (unsigned long)pages, (unsigned long)same, (unsigned long)runs);
-    fprintf(o, "link heads linked %lu (to image %lu, outside %lu), unlinked %lu; rcx imm %lu (image %lu outside %lu ret %lu); other %lu\n",
-            (unsigned long)k_head_link, (unsigned long)to_image, (unsigned long)to_outside, (unsigned long)k_head_unlink,
-            (unsigned long)k_rcx, (unsigned long)rcx_to_image, (unsigned long)rcx_to_outside, (unsigned long)rcx_to_ret,
-            (unsigned long)k_other);
+    fprintf(o, "links %lu (to image %lu, outside %lu); other %lu\n", (unsigned long)k_link, (unsigned long)to_image,
+            (unsigned long)to_outside, (unsigned long)k_other);
     fclose(o);
     close(pm);
     close(fd);

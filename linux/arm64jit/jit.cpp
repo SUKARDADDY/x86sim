@@ -855,9 +855,8 @@ static std::shared_ptr<Dynarmic::A64::Jit::SharedCode> shared_code(const Dynarmi
         if (getenv("X86SIM_A64_LINK") && atoi(getenv("X86SIM_A64_LINK")) == 0) {
             c.optimizations &= ~Dynarmic::OptimizationFlag::BlockLinking;
         }
-        // Speed 25: a pop checks the shared invalidate generation (A64JitState::rsb_gen): after another thread's
-        // Invalidate/ClearCache this thread's entries are dropped and the return goes through FastDispatch. On by default
-        // (X86SIM_A64_RSB=0: off, experiments only; code-shaping: PushRSB and the pop terminal are in the image).
+        // Perf 23: guest calls and returns are host calls and returns, on by default (X86SIM_A64_RSB=0: off, experiments
+        // only; code-shaping: calls and returns are in the image).
         if (getenv("X86SIM_A64_RSB") && atoi(getenv("X86SIM_A64_RSB")) == 0) {
             c.optimizations &= ~Dynarmic::OptimizationFlag::ReturnStackBuffer;
         }
@@ -982,11 +981,13 @@ GuestThread::GuestThread() {
     c.link_import_stubs = !(getenv("X86SIM_A64_STUBLINK") && atoi(getenv("X86SIM_A64_STUBLINK")) == 0);
     // Perf 9: forward block links skip the halt check (X86SIM_A64_HALT_ALL=1: every link checks; code-shaping, debug only)
     c.halt_check_all_links = getenv("X86SIM_A64_HALT_ALL") && atoi(getenv("X86SIM_A64_HALT_ALL")) == 1;
-    // Perf 14: guest registers kept in r12/r13/r14/rbp across blocks (X86SIM_A64_PIN="32,0,8": NZCV, x0, x8; up to 4;
+    // Perf 14: guest registers kept in r12/r13/r14/rbp across blocks (X86SIM_A64_PIN="31,0,8,19": SP, x0, x8, x19; up to 4;
     // "-1": none; code-shaping, so the image builder must use the same)
     {
         const char *pin = getenv("X86SIM_A64_PIN");
-        if (!pin) pin = "32,0,8";  // NZCV (32), then the most loaded/stored guest registers in a cold Settings launch
+        // the most loaded/stored guest registers in a cold Settings launch; SP (31), which every call moves, took NZCV's
+        // place (32) when compares stopped storing flags that nothing reads (Perf 23)
+        if (!pin) pin = "31,0,8,19";
         int i = 0;
         for (const char *q = pin; *q && i < 4;) {
             c.pinned_regs[i++] = (int8_t)atoi(q);
