@@ -85,6 +85,8 @@ constexpr u64 kCacheHi = 0x300000000ull;
 // alone keeps every image chunk (tools/launcher x86sim-aot mirrors this value: core/src/key.rs).
 // Loading still checks what can be checked: the prelude size and handler layout, reloc kinds, the image UUID.
 // History (newest first):
+//   0x50 a block's ways out while it is not linked lie in cold areas, entries are not aligned, an image block runs on into the
+//        one behind it without a jump; A64JitState laid out anew (halt check, return table and dispatch mask are disp8 operands)
 //   0x4f ten pinned guest registers (r8 - r11, rdi, rsi too), values computed in them; accesses folded to
 //        [base + index * scale + offset]; constants reused; objc_msgSend's probe and the prelude's fallbacks changed
 //   0x4e #846: the stub dylibs' setjmp family saves and restores the signal mask
@@ -136,7 +138,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x0000004full;
+constexpr u64 kCodegenVersion = 0x00000050ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).
@@ -639,8 +641,8 @@ int placement_map_all() {
 //   pool <file>                     union the constant pool of an existing chunk (every chunk kept in the image)
 //   region <bytes>                  new constants go from this pool offset on (disjoint per parallel builder)
 //   chunk <name> <slot_off> <slot_size> <out> <entries>
-// Entries file (u64 LE): n_ranges, n_ranges x (lo, hi), n_hot, hot descriptors (hottest first), n_static, static PCs.
-// Hot blocks are emitted first (contiguous at the slot start); then the static entries and every direct successor
+// Entries file (u64 LE): n_ranges, n_ranges x (lo, hi), n_hot, hot descriptors (in the order to lie in: hot.rs placed), n_static,
+// static PCs. Hot blocks are emitted first (contiguous at the slot start); then the static entries and every direct successor
 // inside the ranges, breadth first. A block is only ever entered at its exact guest PC, so a guess that lands in
 // data is translated but never runs: the guest must branch to that PC, i.e. it is code (immutable cache pages; a
 // written page invalidates as before).
@@ -708,12 +710,12 @@ static void aot_job(GuestThread &t, Dynarmic::A64::Jit::SharedCode &sc, const ch
         // (a block and its far code). size/8 alone left 16 KB in a 128 KB slot ("all" scope) and the code ran past it.
         const u64 margin = std::min<u64>(std::max<u64>(ch.size / 8, 64 << 10), std::min<u64>(ch.size / 2, 256 << 10));
         const u64 limit = ch.off + ch.size - margin;
-        // to: where the successors go (nullptr: not followed)
-        auto one = [&](u64 d, std::vector<u64> *to) {
+        // to: where the successors go (nullptr: not followed). following: the block translated next, if known
+        auto one = [&](u64 d, std::vector<u64> *to, u64 following = 0) {
             if (!in_range(d & ((1ull << 56) - 1)) || !seen.insert(d).second) return;
             if (Dynarmic::A64::Jit::ChunkCodeEnd(sc) > limit) { overflow = true; return; }
             succ.clear();
-            if (t.jit->PretranslateCollect(d, succ)) blocks++;
+            if (t.jit->PretranslateCollect(d, succ, following)) blocks++;
             if (to) for (u64 s : succ) if (!seen.count(s)) to->push_back(s);
             if (blocks - tick >= 100000) {
                 tick = blocks;
@@ -725,14 +727,14 @@ static void aot_job(GuestThread &t, Dynarmic::A64::Jit::SharedCode &sc, const ch
         // from each entry (a function's blocks stay together)
         // without static entries (scope "hot": the trained blocks only) nothing is followed
         std::vector<u64> next;
-        for (u64 d : hot) { if (overflow) break; one(d, stat.empty() ? nullptr : &next); }
+        for (size_t i = 0; i < hot.size() && !overflow; i++) one(hot[i], stat.empty() ? nullptr : &next, i + 1 < hot.size() ? hot[i + 1] : 0);
         const u64 hot_used = Dynarmic::A64::Jit::ChunkCodeEnd(sc) - ch.off, hot_blocks = blocks;
         work.assign(next.rbegin(), next.rend());
         for (size_t i = 0; !overflow; i++) {
             while (!work.empty() && !overflow) {
                 const u64 d = work.back();
                 work.pop_back();
-                one(d, &work);
+                one(d, &work, Dynarmic::A64::Jit::kNextPc);  // (it is the last one put there)
             }
             if (i >= stat.size()) break;
             work.push_back(stat[i]);

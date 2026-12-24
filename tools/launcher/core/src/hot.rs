@@ -58,6 +58,11 @@ fn training_files(dirs: &[PathBuf], uuid: &str, until: Option<u64>) -> Vec<PathB
 }
 
 pub fn read_descs(p: &Path) -> Option<Vec<u64>> {
+    read_blocks(p, |r| r[0])
+}
+
+/// `f` of each block of a profile or chunk: its descriptor, and in a .bin or chunk its code's offset and size
+fn read_blocks<T>(p: &Path, get: impl Fn([u64; 3]) -> T) -> Option<Vec<T>> {
     let mut f = std::fs::File::open(p).ok()?;
     let mut h = [0u8; 160];
     f.read_exact(&mut h).ok()?;
@@ -80,7 +85,7 @@ pub fn read_descs(p: &Path) -> Option<Vec<u64>> {
     while descs.len() < n {
         let size = buf.len().min((n - descs.len()) * 24);
         f.read_exact(&mut buf[..size]).ok()?;
-        descs.extend(buf[..size].chunks_exact(24).map(|r| u64::from_le_bytes(r[..8].try_into().unwrap())));
+        descs.extend(buf[..size].chunks_exact(24).map(|r| get([0, 8, 16].map(|i| u64::from_le_bytes(r[i..i + 8].try_into().unwrap())))));
     }
     Some(descs)
 }
@@ -207,6 +212,70 @@ fn merge_counts(files: &[PathBuf], resident: &std::collections::HashSet<String>)
     m
 }
 
+/// What training runs know about a block besides that it ran, for its place in the image (`placed`)
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Run {
+    /// its place in the order programs first ran their blocks in (1 is the first; 0: not known)
+    pub place: u32,
+    /// how often it ran: the bit width of the count, the most over the programs (0: not counted)
+    pub runs: u8,
+}
+
+/// A .bin file's blocks with their `Run`. A process without an image translates a block when it runs it, one after the other,
+/// so its code offsets are the order; with X86SIM_A64_BLOCKCOUNT=1 it saved the counts too (above the size). Record one with
+/// `x86sim translator set --program X AOT=0 INTERP=0 BLOCKCOUNT=1`, then start X and leave it alone until its .bin is there.
+pub fn read_runs(p: &Path) -> Option<Vec<(u64, Run)>> {
+    if p.extension().is_none_or(|e| e != "bin") {
+        return Some(read_descs(p)?.into_iter().map(|d| (d, Run::default())).collect()); // (.live: flags and ages there)
+    }
+    let mut v = read_blocks(p, |r| (r[1], r[0], (r[2] >> 32) as u8))?;
+    v.sort_unstable();
+    // (offset 0: not known, as in the archive of a program's old files)
+    let unknown = v.partition_point(|r| r.0 == 0);
+    Some(v.into_iter().enumerate().map(|(i, (_, d, runs))| (d, Run { place: (i + 1).saturating_sub(unknown) as u32, runs })).collect())
+}
+
+/// One order from several (each in its order): a block's place is from the first list that knows it, its runs are the most
+pub fn merge_runs(lists: impl IntoIterator<Item = Vec<(u64, Run)>>) -> HashMap<u64, Run> {
+    let (mut all, mut next) = (HashMap::<u64, Run>::new(), 0);
+    for (d, run) in lists.into_iter().flatten() {
+        let r = all.entry(d).or_default();
+        if r.place == 0 && run.place != 0 {
+            next += 1;
+            r.place = next;
+        }
+        r.runs = r.runs.max(run.runs);
+    }
+    all
+}
+
+/// Every block's `Run`: the release's (`shipped`), then those of the programs in `dirs`, the ones with the most blocks first
+pub fn runs(dirs: &[PathBuf], uuid: &str, shipped: Vec<(u64, Run)>) -> HashMap<u64, Run> {
+    let mut lists: Vec<_> = training_files(dirs, uuid, None).iter().filter_map(|f| read_runs(f)).filter(|v| v.iter().any(|b| b.1 != Run::default())).collect();
+    lists.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    lists.insert(0, shipped);
+    merge_runs(lists)
+}
+
+/// The order a library's blocks lie in in the image. The main thread of a launch waited for instructions from beyond the L2
+/// cache in a third of its cycles: it runs 650,000 different blocks, and by rank, then address, a function's blocks lay
+/// apart from each other and what runs together all over the library. So the few blocks that run all the time lie together,
+/// then those that many programs run, and within such a tier in the order they first ran, the others by address, a
+/// function's together.
+pub fn placed(hot: &[(u64, u32)], runs: &HashMap<u64, Run>) -> Vec<u64> {
+    let mut v = hot.to_vec();
+    v.sort_by_cached_key(|&(d, r)| {
+        let run = runs.get(&d).copied().unwrap_or_default();
+        let tier = match run.runs {
+            13.. => 0, // 4096 times and more: 1% of what a launch runs, 95% of its block runs
+            9..13 => 1,
+            _ => 2 + [48, 16, 5, 2].iter().take_while(|&&n| exes(r) < n).count(),
+        };
+        (tier, run.place.wrapping_sub(1), d & PC_MASK, d)
+    });
+    v.into_iter().map(|b| b.0).collect()
+}
+
 // Shipped training (cli/libexec/arm64/training-<build>.x86t): the blocks programs ran on the machines that made the
 // release, so a new install's first image already holds what apps run instead of learning it one launch at a time
 // (Settings, with its own profile held out of this machine's 68: 72% of what it ran was in the image; with the
@@ -221,6 +290,9 @@ const TRN_MAGIC: &[u8; 8] = b"X86TRN01";
 // install path, a placement key; "": blocks at fixed addresses, such as libarm64jit's libsystem stubs), varint block
 // count, then per block: varint delta of the descriptor less the file's start, varint number of programs.
 const TRN2_MAGIC: &[u8; 8] = b"X86TRN02";
+// Format 3: format 2 with each block's `Run`: twice the number of programs, plus 1 when varint place (among the file's blocks)
+// and varint runs follow.
+const TRN3_MAGIC: &[u8; 8] = b"X86TRN03";
 
 /// The file of `texts` (aot::shipped_texts) that holds `pc`
 fn image_of(texts: &[(String, u64, u64)], pc: u64) -> Option<&(String, u64, u64)> {
@@ -280,36 +352,50 @@ pub fn write_shipped(dirs: &[PathBuf], uuid: &str, texts: &[(String, u64, u64)],
         files.extend(newest.into_values());
     }
     let mut m = merge_counts(&files, &Default::default());
+    let mut known = vec![by_place(runs(dirs, uuid, vec![]))];
     for f in merge {
-        let old = read_shipped(f, uuid, texts);
+        let old: Vec<_> = shipped_records(f, uuid, texts).map(|r| r.1.collect()).unwrap_or_default();
         anyhow::ensure!(!old.is_empty(), "{}: no training for dyld cache {uuid}", f.display());
-        for (d, c) in old {
+        for &(d, c, _) in &old {
             let e = m.entry(d).or_default();
             e.programs = e.programs.max(c);
         }
+        known.push(by_place(old.into_iter().map(|(d, _, r)| (d, r))));
     }
-    let mut images: std::collections::BTreeMap<&str, Vec<(u64, u32)>> = Default::default();
+    let known = merge_runs(known);
+    let mut images: std::collections::BTreeMap<&str, Vec<(u64, u32, Run)>> = Default::default();
     for (d, c) in m {
         let (path, start) = match image_of(texts, d & PC_MASK) {
             Some(t) => (t.0.as_str(), t.1),
             None if (crate::placement::LO..crate::placement::HI).contains(&(d & PC_MASK)) => continue,
             None => ("", 0),
         };
-        images.entry(path).or_default().push((d - start, c.programs));
+        images.entry(path).or_default().push((d - start, c.programs, known.get(&d).copied().unwrap_or_default()));
     }
     let n = images.values().map(Vec::len).sum();
     let mut b = Vec::with_capacity(16 + n * 3);
-    b.extend_from_slice(TRN2_MAGIC);
+    b.extend_from_slice(TRN3_MAGIC);
     varint(&mut b, images.len() as u64);
     for (path, mut v) in images {
-        v.sort_unstable();
+        // (small numbers: the place among this file's blocks)
+        v.sort_unstable_by_key(|b| b.2.place);
+        let mut place = 0;
+        for b in v.iter_mut().filter(|b| b.2.place != 0) {
+            place += 1;
+            b.2.place = place;
+        }
+        v.sort_unstable_by_key(|b| b.0);
         varint(&mut b, path.len() as u64);
         b.extend_from_slice(path.as_bytes());
         varint(&mut b, v.len() as u64);
         let mut prev = 0u64;
-        for (d, c) in v {
+        for (d, c, run) in v {
             varint(&mut b, d - prev);
-            varint(&mut b, c as u64);
+            varint(&mut b, (c as u64) << 1 | (run != Run::default()) as u64);
+            if run != Run::default() {
+                varint(&mut b, run.place as u64);
+                varint(&mut b, run.runs as u64);
+            }
             prev = d;
         }
     }
@@ -317,11 +403,23 @@ pub fn write_shipped(dirs: &[PathBuf], uuid: &str, texts: &[(String, u64, u64)],
     Ok(n)
 }
 
+/// Blocks with a `Run`, the first one first
+fn by_place(blocks: impl IntoIterator<Item = (u64, Run)>) -> Vec<(u64, Run)> {
+    let mut v: Vec<_> = blocks.into_iter().filter(|b| b.1 != Run::default()).collect();
+    v.sort_unstable_by_key(|b| (b.1.place, b.0));
+    v
+}
+
+/// The shipped training file's `Run`s, the first block of each file first (empty: none, or format 1 or 2)
+pub fn read_shipped_runs(p: &Path, uuid: &str, texts: &[(String, u64, u64)]) -> Vec<(u64, Run)> {
+    shipped_records(p, uuid, texts).map(|r| by_place(r.1.map(|(d, _, run)| (d, run)))).unwrap_or_default()
+}
+
 /// The shipped training file's blocks at this cache's addresses (empty when missing or, format 1, for another cache).
 pub fn read_shipped(p: &Path, uuid: &str, texts: &[(String, u64, u64)]) -> Vec<(u64, u32)> {
     let Some((n, records)) = shipped_records(p, uuid, texts) else { return vec![] };
     let mut blocks = Vec::with_capacity(n);
-    blocks.extend(records);
+    blocks.extend(records.map(|(d, c, _)| (d, c)));
     blocks
 }
 
@@ -338,14 +436,15 @@ fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
     None
 }
 
-type Records = Box<dyn Iterator<Item = (u64, u32)>>;
+type Records = Box<dyn Iterator<Item = (u64, u32, Run)>>;
 
 /// Shipped descriptors in increasing order. Format 1's are decoded on demand so the planner needs neither another full
 /// vector nor a hash entry for every block in the release; format 2's are placed by this install's files (`texts`,
 /// aot::shipped_texts: a file it lacks, or an offset past the file's end, drops the block) and sorted.
 fn shipped_records(p: &Path, uuid: &str, texts: &[(String, u64, u64)]) -> Option<(usize, Records)> {
     let b = std::fs::read(p).ok()?;
-    if b.get(..8)? == TRN2_MAGIC {
+    let with_runs = b.get(..8)? == TRN3_MAGIC;
+    if with_runs || &b[..8] == TRN2_MAGIC {
         let at: HashMap<&str, (u64, u64)> = texts.iter().map(|t| (t.0.as_str(), (t.1, t.2 - t.1))).collect();
         let (mut i, mut v) = (8usize, vec![]);
         for _ in 0..read_varint(&b, &mut i)? {
@@ -356,13 +455,20 @@ fn shipped_records(p: &Path, uuid: &str, texts: &[(String, u64, u64)]) -> Option
             let mut d = 0u64;
             for _ in 0..read_varint(&b, &mut i)? {
                 d = d.checked_add(read_varint(&b, &mut i)?)?;
-                let c = read_varint(&b, &mut i)? as u32;
+                let mut c = read_varint(&b, &mut i)? as u32;
+                let mut run = Run::default();
+                if with_runs {
+                    if c & 1 != 0 {
+                        run = Run { place: read_varint(&b, &mut i)? as u32, runs: read_varint(&b, &mut i)? as u8 };
+                    }
+                    c >>= 1;
+                }
                 if let Some((start, _)) = image.filter(|&(_, size)| d & PC_MASK < size) {
-                    v.push((d + start, c));
+                    v.push((d + start, c, run));
                 }
             }
         }
-        v.sort_unstable();
+        v.sort_unstable_by_key(|b| b.0);
         return Some((v.len(), Box::new(v.into_iter())));
     }
     if b.len() < 48 || &b[..8] != TRN_MAGIC || &b[8..40] != uuid.as_bytes() {
@@ -374,7 +480,7 @@ fn shipped_records(p: &Path, uuid: &str, texts: &[(String, u64, u64)]) -> Option
         let dd = read_varint(&b, &mut i)?;
         let c = read_varint(&b, &mut i)?;
         prev = prev.checked_add(dd)?;
-        Some((prev, c as u32))
+        Some((prev, c as u32, Run::default()))
     });
     Some((n, Box::new(records)))
 }
@@ -386,8 +492,8 @@ fn ranked_blocks(local: HashMap<u64, Count>, shipped: Option<&Path>, uuid: &str,
     let mut result = Vec::with_capacity(n + blocks.len());
     let mut local = blocks.into_iter().peekable();
     let mut shipped = records.peekable();
-    while let Some((d, mut count)) = shipped.next() {
-        while let Some((_, c)) = shipped.next_if(|&(key, _)| key == d) {
+    while let Some((d, mut count, _)) = shipped.next() {
+        while let Some((_, c, _)) = shipped.next_if(|b| b.0 == d) {
             count = count.saturating_add(c);
         }
         while let Some(b) = local.next_if(|&(key, _)| key < d) {
@@ -631,6 +737,47 @@ mod tests {
         std::fs::remove_file(dir.join("abc-x.Two.live")).unwrap();
         write_shipped(std::slice::from_ref(&dir), "abc", &here, &again, &[out]).unwrap();
         assert_eq!(read_shipped(&again, "abc", &here), want);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn blocks_lie_in_the_order_programs_first_ran_them() {
+        let dir = std::env::temp_dir().join(format!("x86sim-runs-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        // (descriptor, code offset, count's bit width), as libarm64jit saves a process without an image
+        let bin = |name: &str, blocks: &[(u64, u64, u64)]| {
+            profile(&dir.join(name), &blocks.iter().map(|b| b.0).collect::<Vec<_>>());
+            let mut b = std::fs::read(dir.join(name)).unwrap();
+            for (e, &(_, off, runs)) in b[160..].chunks_exact_mut(24).zip(blocks) {
+                e[8..16].copy_from_slice(&off.to_le_bytes());
+                e[16..].copy_from_slice(&(runs << 32 | 60).to_le_bytes());
+            }
+            std::fs::write(dir.join(name), b).unwrap();
+        };
+        let run = |place, runs| Run { place, runs };
+        bin("abc-1.Big.bin", &[(0x1010, 900, 1), (0x1020, 100, 14), (0x1030, 500, 0), (0x1040, 0, 0)]);
+        bin("abc-2.Small.bin", &[(0x1030, 40, 10), (0x1050, 30, 2)]);
+        let dirs = std::slice::from_ref(&dir);
+        let all = runs(dirs, "abc", vec![]);
+        assert_eq!([0x1020, 0x1030, 0x1010, 0x1050, 0x1040].map(|d| all[&d]), [run(1, 14), run(2, 10), run(3, 1), run(4, 2), run(0, 0)]);
+        // run all the time, often, then by programs, then in that order, then by address
+        let hot = [0x1010, 0x1020, 0x1030, 0x1040, 0x1050, 0x1060, 0x1000].map(|d| (d, rank(if d == 0x1060 { 9 } else { 1 }, false, 0)));
+        assert_eq!(placed(&hot, &all), [0x1020, 0x1030, 0x1060, 0x1010, 0x1050, 0x1000, 0x1040]);
+        // through the shipped file, places among a file's blocks, to another install
+        let texts = |a: u64| vec![("/usr/lib/libA.dylib".to_string(), a, a + 0x1030), ("/usr/lib/libB.dylib".to_string(), a + 0x1030, a + 0x2000)];
+        profile(&dir.join("abc-1.Big.live"), &[0x1010, 0x1020, 0x1030, 0x1040, 0x1050]);
+        let out = dir.join("t.x86t");
+        write_shipped(dirs, "abc", &texts(0), &out, &[]).unwrap();
+        let want = [(0x1020, run(1, 14)), (0x1030, run(1, 10)), (0x1010, run(2, 1)), (0x1050, run(2, 2))];
+        assert_eq!(read_shipped_runs(&out, "abc", &texts(0)), want);
+        assert_eq!(read_shipped_runs(&out, "abc", &texts(0x8000)), want.map(|(d, r)| (d + 0x8000, r)));
+        assert_eq!(read_shipped(&out, "abc", &texts(0)), [0x1010, 0x1020, 0x1030, 0x1040, 0x1050].map(|d| (d, 1)));
+        // folded into a later export without the .bin files
+        std::fs::remove_file(dir.join("abc-1.Big.bin")).unwrap();
+        std::fs::remove_file(dir.join("abc-2.Small.bin")).unwrap();
+        let again = dir.join("u.x86t");
+        write_shipped(dirs, "abc", &texts(0), &again, &[out]).unwrap();
+        assert_eq!(read_shipped_runs(&again, "abc", &texts(0)), want);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

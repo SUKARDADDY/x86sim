@@ -343,6 +343,16 @@ install's `~/.cache/x86sim/jc-<build>`; each dir adds every program's newest pro
     tools/launcher/target/release/x86sim aot --jc ~/scratch/x86sim/jc-24B8117 export-training \
         --out $T --merge $T ~/.cache/x86sim/jc-24B8117
 
+It also holds the order programs first ran their blocks in and how often each ran, by which the image is laid out
+([ARCHITECTURE.md](ARCHITECTURE.md) "Where the code lies"; an image without them has a third more instruction cache
+misses in a launch). `.live` files do not have these: they come from training runs of a program without the image, whose
+`.bin` lists its blocks in the order it translated them. Record one for each of the apps people start most, then export (the
+`.bin` files of the cache dir are read, also after the upkeep folded them into its archives):
+
+    x86sim translator set --program Preferences AOT=0 INTERP=0 BLOCKCOUNT=1
+    x86sim launch com.apple.Preferences        # leave it alone until <cache dir>/*.Preferences.bin is there (about 30 s)
+    x86sim terminate com.apple.Preferences && x86sim translator clear
+
 The file names each block by the file that holds it and its offset there: a dyld cache image by its install path, a
 placed Mach-O by its placement key, and only libarm64jit's libsystem stubs by address. The planner places the blocks
 with the install's own cache and placement table (core `aot::shipped_texts`), dropping those of a file it lacks. iOS
