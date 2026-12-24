@@ -321,6 +321,16 @@ fn place(slice: u64, level: u64, origin: [u32; 3]) -> TexturePlace {
     TexturePlace { slice: slice as u32, level: level as u32, origin }
 }
 
+/// Whether `device`'s driver is Dozen (WSL 2: Vulkan on the host's Direct3D 12).
+fn on_dozen(device: &Device) -> bool {
+    let raw = device.raw();
+    let mut driver = ash::vk::PhysicalDeviceDriverProperties::default();
+    let mut props = ash::vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
+    // SAFETY: a query of the device's own physical device (Vulkan 1.2 is in the runtime's floor).
+    unsafe { raw.instance.get_physical_device_properties2(raw.physical_device, &mut props) };
+    driver.driver_id == ash::vk::DriverId::MESA_DOZEN
+}
+
 /// The device's name and the `registryID` mtlvk answers for it: Vulkan's vendor and device ids (the old runtime's
 /// `Device::name` / `registry_id`, which the new one does not keep).
 pub fn device_identity(device: &Device) -> (String, u64) {
@@ -740,6 +750,9 @@ pub struct State {
     /// Textures over the same surface pages (`buf_keys`: buffer -> memfd dev/inode/offset) share one VRAM texture;
     /// views of a proxied texture count as it (`proxy_views`).
     vram_targets: bool,
+    /// Dozen: the copy back runs as the runtime's own kernel. Intel's Direct3D 12 driver takes 1.8 ms of GPU time to copy
+    /// an iPhone's screen from its texture into a buffer, the kernel 0.4 ms (Core Ultra 7 155U, WSL 2).
+    kernel_copies: bool,
     proxies: HashMap<u64, Proxy>,
     /// the set-1 index each texture object holds (given back at OBJ_DEL and when the connection ends)
     idx: HashMap<u64, (IndexClass, u32)>,
@@ -996,6 +1009,7 @@ impl State {
         if vram_targets {
             eprintln!("mtlvk: render targets over IOSurfaces are drawn in VRAM (MTLVK_VRAM_TARGETS)");
         }
+        let kernel_copies = on_dozen(&device);
         Ok(State {
             device,
             objs: HashMap::new(),
@@ -1013,6 +1027,7 @@ impl State {
             lib_bytes: HashMap::new(),
             func_src: HashMap::new(),
             vram_targets,
+            kernel_copies,
             proxies: HashMap::new(),
             idx: HashMap::new(),
             sampler_keys: HashMap::new(),
@@ -2243,7 +2258,9 @@ impl State {
                     copied_back.push(p.buf_id);
                     let (w, h) = (v.descriptor().width, v.descriptor().height);
                     let layout = BufferLayout { offset: p.offset, bytes_per_row: p.bpr, bytes_per_image: p.bpr * h as u64 };
-                    r = r.and(be.copy_from_texture_to_buffer(v, place(0, 0, [0; 3]), [w, h, 1], &p.buf, layout).map_err(err("copy back")));
+                    let (at, size) = (place(0, 0, [0; 3]), [w, h, 1]);
+                    let copy = if self.kernel_copies { be.copy_texels_to_buffer(v, at, size, &p.buf, layout) } else { be.copy_from_texture_to_buffer(v, at, size, &p.buf, layout) };
+                    r = r.and(copy.map_err(err("copy back")));
                 }
             }
             be.end_encoding();
