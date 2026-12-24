@@ -202,6 +202,10 @@ void native_objc_install() {
 // Apple's behaviour.
 // Replace a shared-cache function's entry with `mov x0/w0, #ret; ret` when its first instruction matches (the
 // cache text is a private mapping), and drop any translation of it (persistent cache / AOT image included).
+static bool ends_flow(uint32_t w) {  // b, ret(aa/ab), br, brk or udf padding: nothing runs on to the next instruction
+    return (w & 0xfc000000u) == 0x14000000u || (w & 0xfffffc1fu) == 0xd65f0000u || w == 0xd65f0bffu || w == 0xd65f0fffu ||
+           (w & 0xfffffc1fu) == 0xd61f0000u || (w & 0xffe0001fu) == 0xd4200000u || (w & 0xffff0000u) == 0;
+}
 static bool patch_return(GuestThread &t, u64 addr, uint32_t expect, uint32_t mov_ret, const char *what) {
     auto *p = (uint32_t *)addr;
     if (!patch_found(what, addr && p[0] == expect)) return false;
@@ -215,7 +219,10 @@ static bool patch_return(GuestThread &t, u64 addr, uint32_t expect, uint32_t mov
     p[1] = 0xd65f03c0u;  // ret
     mprotect((void *)page, len, PROT_READ | PROT_EXEC);
     g.unlock();
-    t.jit->InvalidateCacheRange(addr, 8);
+    // Every process patches libobjc so: dropping the image's blocks up to 4 KB before the entry too (InvalidateCacheRange:
+    // they keep no length) had each one translate ~235 blocks of libobjc's again, 10 ms of CPU.
+    if (ends_flow(p[-1])) t.jit->InvalidateFunctionEntry(addr, 8);
+    else t.jit->InvalidateCacheRange(addr, 8);
     if (getenv("X86SIM_A64_STATS")) logf("patch %s at %#lx", what, (unsigned long)addr);
     return true;
 }

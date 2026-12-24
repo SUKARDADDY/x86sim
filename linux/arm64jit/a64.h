@@ -6,6 +6,7 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 #include <mutex>
@@ -219,6 +220,18 @@ constexpr u32 kAstcSvc = 0xfff0;
 constexpr u32 kLzfseSvcA = 0xffef, kLzfseSvcB = 0xffee;
 // "svc #0xffed".."#0xffea": compression_stream_init / _reinit / _process / _destroy (lzfse.cpp)
 constexpr u32 kLzfseSvcInit = 0xffed, kLzfseSvcReinit = 0xffec, kLzfseSvcProc = 0xffeb, kLzfseSvcDestroy = 0xffea;
+// "svc #0xffcd": libxpc's parse of the process's own entitlements (entitlements.cpp), substituted by MemoryReadCode.
+constexpr u32 kEntitlementsSvc = 0xffcd;
+std::optional<u32> entitlements_read_code(u64 a);
+void entitlements_step(GuestThread &t, u64 site);
+// "svc #0xffcc": libobjc's search through a class's method lists (objcindex.cpp), substituted by MemoryReadCode.
+constexpr u32 kObjcListsSvc = 0xffcc;
+std::optional<u32> objc_lists_read_code(u64 a);
+void objc_lists_step(GuestThread &t, u64 site);
+// "svc #0xffcb": libsystem_featureflags' load of a file (featureflags.cpp), substituted by MemoryReadCode.
+constexpr u32 kFeatureFileSvc = 0xffcb;
+std::optional<u32> feature_file_read_code(u64 a);
+void feature_file_step(GuestThread &t, u64 site);
 void lzfse_prepare(const std::string &cache_path);
 std::optional<u32> lzfse_read_code(u64 a);
 void astc_prepare(const std::string &cache_path);
@@ -263,6 +276,16 @@ void gsample_forget(GuestThread *t);  // X86SIM_A64_GSAMPLE (jit.cpp)
 void h_generic(GuestThread &t, u32 i);
 void h_generic_bool(GuestThread &t, u32 i);  // bool result: zero-extend al
 void h_variadic(GuestThread &t, u32 i);      // fixed args in registers, the rest from guest stack slots
+// syscache.cpp: answers to repeated system calls
+const std::string &sim_root();  // the runtime root as Darling sees it, no '/' at its end (host.cpp)
+bool path_known_missing(const char *path);
+void path_was_missing(const char *path);
+bool path_cache_verify();
+int open_runtime_file(const char *path, u32 darwin_flags);
+bool runtime_file_there(const char *path);
+enum class FileAsk { Stat, Attrs, Statfs };
+int file_answer(FileAsk kind, const char *path, const std::string &args, void *buf, size_t size, const std::function<int()> &native);
+bool csops_cached(const void *fn, const u64 *ints, int at, NRet &r);
 void h_noop(GuestThread &t, u32 i);           // leaves every register as it is (___chkstk_darwin)
 void h_zero(GuestThread &t, u32 i);           // returns 0 (__libkernel_init and friends: native side is initialized)
 void h_missing(GuestThread &t, u32 i);        // not provided by Darling: logs once, returns -1/ENOSYS
@@ -336,6 +359,7 @@ void h_thread_resume(GuestThread &t, u32 i);
 Handler special_handler(const std::string &name, int *nfixed, const char **native_name);
 bool special_needs_native(const std::string &name);
 bool is_guest_code_export(const std::string &name);  // setjmp family: emitted as arm64 code in the stub dylib
+constexpr size_t kGuestFnWords = 96;  // the longest function emit_guest_code writes
 size_t emit_guest_code(const std::string &name, uint32_t *out, u32 slow_thunk);  // arm64 code for those, returns instruction count
 
 // ---- stub dylibs ------------------------------------------------------------------------------------------------
@@ -359,6 +383,7 @@ StubLib build_stub_dylib(const std::string &install_name, const std::vector<std:
 std::vector<std::string> cache_exports(const std::string &cache_path, const std::string &image, std::vector<u64> *addrs = nullptr,
                                        u64 *text_lo = nullptr, u64 *text_hi = nullptr, bool optional = false);
 void cache_exports_done();  // after the last cache_exports of process setup
+u64 cache_export_address(const char *image, const char *name);  // later on, on a guest thread; 0: none
 std::optional<u32> cache_read_u32(const std::string &cache_path, u64 addr);
 // Native malloc (malloc.cpp): replaces libsystem_malloc's exports in the mapped cache with thunks to Darling's malloc.
 void native_malloc_prepare(const std::string &cache_path);  // before dyld_sim maps the cache: reads the exports

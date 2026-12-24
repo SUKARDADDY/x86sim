@@ -1,13 +1,9 @@
-// void _os_unfair_lock_lock(os_unfair_lock *l) (and _with_options: x1 kept for the slow path): an unowned lock is
-// taken with one exclusive pair, storing the owner value Darwin's libplatform uses (TSD slot 3, the thread's mach
-// port, which the guest TSD shares with the native one); anything else goes to the native function (svc #0).
+// os_unfair_lock_lock(_with_options): the uncontended path, one compare-and-swap of 0 for the owner (TSD slot 3)
 	mrs x8, tpidrro_el0
+	mov w10, #0
 	ldr w9, [x8, #24]
-1:	ldaxr w10, [x0]
-	cbnz w10, 9f
-	stxr w11, w9, [x0]
-	cbnz w11, 1b
+	casa w10, w9, [x0]
+	cbnz w10, 1f
 	ret
-9:	clrex
-	svc #0
+1:	svc #0
 	ret

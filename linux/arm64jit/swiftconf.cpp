@@ -258,6 +258,7 @@ void swiftconf_verify(GuestThread &t) {
 }
 
 void swiftconf_step(GuestThread &t) {
+    enabled();  // (the image's block came here without a code read)
     t_would_skip = 0;
     u64 rec = t.x(23), end = t.x(20);
     const u64 want = t.x(21), sp = t.sp();

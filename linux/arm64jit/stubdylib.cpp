@@ -191,6 +191,7 @@ std::string stub_real_copy(const std::string &install, const std::vector<uint8_t
 // lookups, which each opened and mapped all of them).
 struct CacheFile { const uint8_t *p; size_t size; };
 static std::vector<CacheFile> g_cache_files;
+static std::string g_cache_path;  // as Darling sees it
 void cache_exports_done() {
     for (auto &f : g_cache_files) munmap((void *)f.p, f.size);
     g_cache_files.clear();
@@ -199,6 +200,7 @@ void cache_exports_done() {
 std::vector<std::string> cache_exports(const std::string &cache_path, const std::string &image, std::vector<u64> *addrs,
                                        u64 *text_lo, u64 *text_hi, bool optional) {
     auto &files = g_cache_files;
+    if (g_cache_path.empty()) g_cache_path = cache_path;
     static const char *suffixes[] = {"", ".01", ".02", ".03", ".04", ".05", ".06", ".07", ".08", ".09", ".10"};
     static auto *dopen = (int (*)(const char *, int, ...))dsym("open");
     for (const char *s : suffixes) {
@@ -281,6 +283,17 @@ std::vector<std::string> cache_exports(const std::string &cache_path, const std:
     return out;
 }
 
+u64 cache_export_address(const char *image, const char *name) {
+    static std::mutex mu;
+    std::lock_guard<std::mutex> l(mu);
+    std::vector<u64> addrs;
+    const auto names = cache_exports(g_cache_path, image, &addrs, nullptr, nullptr, /*optional=*/true);
+    cache_exports_done();
+    const auto it = std::find(names.begin(), names.end(), name);
+    const u64 a = it == names.end() ? ~0ull : addrs[it - names.begin()];
+    return a == ~0ull ? 0 : a;
+}
+
 std::optional<u32> cache_read_u32(const std::string &cache_path, u64 addr) {
     static const char *suffixes[] = {"", ".01", ".02", ".03", ".04", ".05", ".06", ".07", ".08", ".09", ".10"};
     static auto *dopen = (int (*)(const char *, int, ...))dsym("open");
@@ -325,7 +338,7 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
         if (is_guest_code_export(name)) {
             const void *nat = dsym(name.c_str() + 1);  // slow path of guest-code fast paths
             const Handler slow = name.find("longjmp") != name.npos ? h_longjmp : name.find("setjmp") != name.npos ? h_setjmp : h_generic;
-            uint32_t buf[64]; size_t n = emit_guest_code(name, buf, nat ? add_thunk(name, slow, nat) : 0);
+            uint32_t buf[kGuestFnWords]; size_t n = emit_guest_code(name, buf, nat ? add_thunk(name, slow, nat) : 0);
             code.insert(code.end(), buf, buf + n);
             entries.push_back({name, 0, at}); nfunc++; continue;
         }

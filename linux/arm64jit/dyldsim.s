@@ -163,3 +163,66 @@ fail:
     strb wzr, [x8]
     strb wzr, [x8, #0x10]
     ret
+
+// bool mach_o::Header::addressInCodeSection(uint64_t address) const, without the blocks: the first section that holds the
+// address, by the same rules (dyld's forEachLoadCommand and parse_segment_command<true> skip or end at the same commands).
+// x0: Header {const mach_header*, size}, x1: address
+address_in_code_section:
+	ldp x9, x10, [x0]           // header, size
+	mov w0, #0
+	cmp x10, #0x1b
+	b.ls 8f                     // dyld's own traps
+	ldr w12, [x9]
+	mov w13, #0xfacf
+	movk w13, #0xfeed, lsl #16
+	cmp w12, w13
+	b.ne 8f                     // 32-bit: dyld's own
+	ldr w11, [x9, #16]          // ncmds
+	mov x12, #0x20              // offset of the command
+1:	cbz w11, 9f
+	sub w11, w11, #1
+	add x13, x12, #8
+	cmp x13, x10
+	b.hs 9f
+	add x14, x9, x12            // the command
+	ldp w13, w15, [x14]         // cmd, cmdsize
+	tst w15, #3
+	b.ne 9f
+	cmp w15, #7
+	b.ls 9f
+	add x12, x12, x15
+	cmp x12, x10
+	b.hi 9f
+	cmp w13, #1
+	b.eq 8f                     // LC_SEGMENT: dyld's own
+	cmp w13, #0x19
+	b.ne 1b
+	cmp w15, #0x48
+	b.lo 1b
+	ldr w16, [x14, #0x40]       // nsects
+	mov w17, #0x50
+	umull x17, w16, w17
+	add x17, x17, #0x48
+	cmp x17, x15
+	b.ne 1b
+	ldr w17, [x14, #0x2c]       // fileoff, filesize: above 4 GB the command is skipped
+	ldr w13, [x14, #0x34]
+	orr w17, w17, w13
+	cbnz w17, 1b
+	add x14, x14, #0x48
+2:	cbz w16, 1b
+	sub w16, w16, #1
+	ldp x13, x15, [x14, #0x20]  // address, size
+	add x14, x14, #0x50
+	cmp x13, x1
+	b.hi 2b
+	add x15, x13, x15
+	cmp x1, x15
+	b.hs 2b
+	ldur w13, [x14, #-0x10]     // flags: S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
+	mov w15, #0x400
+	movk w15, #0x8000, lsl #16
+	tst w13, w15
+	cset w0, ne
+9:	ret
+8:	sub sp, sp, #0x70           // the replaced first instruction, then on in the function (replace_function)

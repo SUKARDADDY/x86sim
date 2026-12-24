@@ -7,6 +7,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <chrono>
+#include <utility>
 #include <vector>
 // libarm64jit: libsystem_kernel/platform/pthread exports that the generic pass-through can't serve: variadic
 // functions, function-pointer arguments (native -> guest trampolines), bool results, Darling names that differ from
@@ -1325,12 +1326,93 @@ static void h_cache_control(GuestThread &t, u32) {
     t.set_x(0, fn == 1 || fn == 2 ? 0 : 45);
 }
 
+// open, stat and the like with a path in x0 that Darling did not find before (syscache.cpp). Darling reads the path in
+// user space too, so it may be read here. An open that creates (O_CREAT) is never answered.
+template <Handler H, bool Open> static void h_path_cached(GuestThread &t, u32 i) {
+    const char *path = (const char *)t.x(0);
+    if (!path || (Open && (t.x(1) & 0x200 /* O_CREAT */))) return H(t, i);
+    const bool missing = path_known_missing(path);
+    if (missing && !path_cache_verify()) {
+        *g_darwin->error() = ENOENT;
+        t.set_x(0, ~0ull);
+        return;
+    }
+    if constexpr (Open)
+        if (const int fd = missing ? -1 : open_runtime_file(path, (u32)t.x(1)); fd >= 0) { t.set_x(0, (u64)fd); return; }
+    H(t, i);
+    const bool enoent = (int)t.x(0) == -1 && *g_darwin->error() == ENOENT;
+    if (missing && !enoent) logf("path cache: %s(%s) is not missing", g_thunks[i].name.c_str(), path);
+    if (!missing && enoent) path_was_missing(path);
+}
+
+static void h_access(GuestThread &t, u32 i) {
+    const char *path = (const char *)t.x(0);
+    if (path && !(u32)t.x(1) && runtime_file_there(path)) return t.set_x(0, 0);
+    h_path_cached<h_generic, false>(t, i);
+}
+// stat, lstat, statfs (path, buf) and getattrlist(path, attrs, buf, size, options) of a path asked about before
+template <FileAsk Kind> static void h_file_answer(GuestThread &t, u32 i) {
+    const char *path = (const char *)t.x(0);
+    const u64 *at = (const u64 *)t.x(1);  // struct attrlist: count, reserved, common, volume, dir, file, fork
+    // attributes that depend on the file alone (not the access time, nor names and paths of its parents)
+    const bool plain = Kind != FileAsk::Attrs || (path && at && !(((const u32 *)at)[1] & ~0x8607efffu) && !((const u32 *)at)[2] &&
+                                                  !((const u32 *)at)[3] && !((const u32 *)at)[5] && !(((const u32 *)at)[4] & ~0x20fu));
+    if (!path || !plain) return h_path_cached<h_generic, false>(t, i);
+    std::string args((const char *)&g_thunks[i].native, 8);
+    if (Kind == FileAsk::Attrs) args.append((const char *)at, 24), args += std::to_string(t.x(3)) + "," + std::to_string(t.x(4));
+    const size_t size = Kind == FileAsk::Stat ? 144 : Kind == FileAsk::Statfs ? 2168 : t.x(3);
+    bool asked = false;
+    const int r = file_answer(Kind, path, args, (void *)t.x(Kind == FileAsk::Attrs ? 2 : 1), size, [&] {
+        asked = true;
+        h_path_cached<h_generic, false>(t, i);
+        return (int)t.x(0);
+    });
+    if (!asked) t.set_x(0, (u64)(int64_t)r);
+}
+// csops(pid, op, buf, size), csops_audittoken(pid, op, buf, size, token) and libsimshim's syscall(SYS_csops, ...)
+template <bool Syscall> static void h_csops(GuestThread &t, u32 i) {
+    if (!Syscall || (int)t.x(0) == 169 /* SYS_csops */) {
+        u64 ints[16] = {};
+        for (int k = 0; k < 8; k++) ints[k] = Syscall && k ? t.stack_slot(k - 1) : t.x(k);
+        NRet r;
+        if (csops_cached(g_thunks[i].native, ints, Syscall, r)) {
+            t.set_x(0, r.rax);
+            return;
+        }
+    }
+    Syscall ? h_variadic(t, i) : h_generic(t, i);
+}
+
+// _pthread_set_properties_self(flags, priority, voucher): libdispatch makes a work item's voucher the thread's before the
+// item and drops it after. XNU charges the thread's work to it (importance, bank, activity ids); messages carry their
+// voucher in their header, which libdispatch fills in from its own copy. Darling accounts for nothing, so there it is only
+// a name that thread_get_mach_voucher gives back, but each change is a round trip to darlingserver: 600 in a cold Settings
+// launch, 1,200 in Photos', 35 us each on this side and more on the server's. The name is kept here and handed over when
+// it is asked for. X86SIM_A64_THREAD_VOUCHER=1 hands over every one.
+static thread_local bool t_voucher_kept = false;
+static thread_local u64 t_voucher = 0;
+static void h_set_properties_self(GuestThread &t, u32 i) {
+    static const bool each = getenv("X86SIM_A64_THREAD_VOUCHER") && atoi(getenv("X86SIM_A64_THREAD_VOUCHER")) == 1;
+    constexpr u64 kVoucherFlag = 2;  // _PTHREAD_SET_SELF_VOUCHER_FLAG
+    if (!each && (t.x(0) & kVoucherFlag)) {
+        t_voucher = t.x(2), t_voucher_kept = true;
+        if (t.x(0) == kVoucherFlag) { t.set_x(0, 0); return; }
+        t.set_x(0, t.x(0) & ~kVoucherFlag);
+    }
+    h_generic(t, i);
+}
+static void h_thread_get_voucher(GuestThread &t, u32 i) {
+    static auto *set = (int (*)(u64, u64, u64))dsym("_pthread_set_properties_self");
+    if (std::exchange(t_voucher_kept, false) && set) set(2, 0, t_voucher);
+    h_generic(t, i);
+}
+
 // RAM 6: see g_cache_prot_mu (host.cpp file trim)
 template <Handler H> static void h_cachelock(GuestThread &t, u32 i) {
     std::shared_lock g(g_cache_prot_mu);
     H(t, i);
 }
-Handler special_handler(const std::string &n, int *nfixed, const char **native_name) {
+static Handler special_handler_uncached(const std::string &n, int *nfixed, const char **native_name) {
     static const std::map<std::string, int> variadic = {
         {"_open", 2}, {"_open$NOCANCEL", 2}, {"_openat", 3}, {"_openat$NOCANCEL", 3}, {"_fcntl", 2}, {"_fcntl$NOCANCEL", 2},
         {"_ioctl", 2}, {"_syscall", 1}, {"_semctl", 3}, {"_sem_open", 2}, {"_shm_open", 2}, {"_msgsys", 1}, {"_semsys", 1},
@@ -1377,7 +1459,8 @@ Handler special_handler(const std::string &n, int *nfixed, const char **native_n
         {"__os_once", h_callbacks<2>}, {"__os_alloc_once", h_callbacks<2>},
         {"__pthread_workqueue_init", h_callbacks<0>}, {"__pthread_workqueue_init_with_kevent", h_callbacks<0, 1>},
         {"__pthread_workqueue_init_with_workloop", h_callbacks<0, 1, 2>}, {"_pthread_workqueue_setdispatch_np", h_callbacks<0>},
-        {"_pthread_workqueue_setup", h_workqueue_setup}, {"_pthread_introspection_hook_install", h_introspection_hook},
+        {"_pthread_workqueue_setup", h_workqueue_setup}, {"__pthread_set_properties_self", h_set_properties_self},
+        {"_thread_get_mach_voucher", h_thread_get_voucher}, {"_pthread_introspection_hook_install", h_introspection_hook},
         {"_mach_msg_server", h_callbacks<0>}, {"_mach_msg_server_once", h_callbacks<0>},
         {"_mach_msg_server_importance", h_callbacks<0>}, {"___sigaction", h_sigaction}, {"___platform_sigaction", h_platform_sigaction},
         {"_sigaltstack", h_sigaltstack}, {"___sigaltstack", h_sigaltstack},
@@ -1415,6 +1498,25 @@ Handler special_handler(const std::string &n, int *nfixed, const char **native_n
         n == "_kdebug_using_continuous_time")
         return h_generic_bool;
     return nullptr;
+}
+// ... and with the answers kept in syscache.cpp in front of those that have some
+Handler special_handler(const std::string &n, int *nfixed, const char **native_name) {
+    Handler h = special_handler_uncached(n, nfixed, native_name);
+    if (h && h != h_generic && h != h_variadic) return h;
+    static const std::unordered_map<std::string, Handler> cached = {
+        {"_open", h_path_cached<h_variadic, true>}, {"_open$NOCANCEL", h_path_cached<h_variadic, true>},
+        {"___open", h_path_cached<h_generic, true>}, {"___open_nocancel", h_path_cached<h_generic, true>},
+        {"_access", h_access}, {"___access", h_access},
+        {"_readlink", h_path_cached<h_generic, false>}, {"___readlink", h_path_cached<h_generic, false>},
+        {"_stat", h_file_answer<FileAsk::Stat>}, {"_lstat", h_file_answer<FileAsk::Stat>},
+        {"___stat", h_file_answer<FileAsk::Stat>}, {"___lstat", h_file_answer<FileAsk::Stat>},
+        {"_statfs", h_file_answer<FileAsk::Statfs>}, {"___statfs", h_file_answer<FileAsk::Statfs>},
+        {"_getattrlist", h_file_answer<FileAsk::Attrs>}, {"___getattrlist", h_file_answer<FileAsk::Attrs>},
+        {"_csops", h_csops<false>}, {"___csops", h_csops<false>}, {"_csops_audittoken", h_csops<false>},
+        {"___csops_audittoken", h_csops<false>}, {"_syscall", h_csops<true>},
+    };
+    const auto it = cached.find(n);
+    return it != cached.end() && dsym(*native_name ? *native_name : n.c_str() + 1) ? it->second : h;
 }
 
 // ---- setjmp family as guest code -----------------------------------------------------------------------------------

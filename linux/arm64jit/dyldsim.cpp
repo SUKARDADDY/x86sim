@@ -16,7 +16,7 @@
 
 // Bump with every change to what dyld_sim_patches() writes or dyld_scan_read_code() answers: the launcher keys the AOT
 // image's dyld_sim chunk by it (tools/launcher key.rs, discover.rs), so an update translates that chunk again.
-extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 3;
+extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 4;
 
 namespace a64 {
 
@@ -52,7 +52,22 @@ constexpr uint32_t kTrieFindSig[] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa9
 constexpr uint32_t kStrlenSig[] = {0xaa0003e8u, 0xf2400809u, 0x540001c0u, 0x39400008u, 0x340004a8u, 0xcb090008u, 0x91002108u};
 constexpr uint32_t kStrnlenSig[] = {0xb4000141u, 0xaa0003e8u, 0xd2800000u, 0x38606909u, 0x340000a9u, 0x91000400u, 0xeb00003fu};
 constexpr uint32_t kMemcmpSig[] = {0xb40000e2u, 0x38401408u, 0x38401429u, 0x6b090108u, 0x54000081u, 0xf1000442u, 0x54ffff61u};
-constexpr u64 kTriePad = 0x5b100, kStringPad = 0x5b400;  // __unwind_info ends at 0x5914c, __TEXT at 0x5c000
+// mach_o::Header::addressInCodeSection(address): whether a symbol is code, asked for every symbol that is bound (~17 ms of
+// an app's start, 0.7% of a launch, through three nested blocks that make a SectionInfo of every section). The sections in a
+// plain loop, same rules. What it does not take (a 32-bit header or segment, a header cut short) goes to Apple's: its last word but one is
+// that function's first instruction, a branch to the second follows (replace_function's `on`).
+static const uint32_t kCodeSection[] = {
+    0xa9402809u, 0x52800000u, 0xf1006d5fu, 0x540006c9u, 0xb940012cu, 0x529f59edu, 0x72bfddadu, 0x6b0d019fu, 0x54000621u, 0xb940112bu,
+    0xd280040cu, 0x340005abu, 0x5100056bu, 0x9100218du, 0xeb0a01bfu, 0x54000522u, 0x8b0c012eu, 0x29403dcdu, 0x720005ffu, 0x540004a1u,
+    0x71001dffu, 0x54000469u, 0x8b0f018cu, 0xeb0a019fu, 0x54000408u, 0x710005bfu, 0x540003e0u, 0x710065bfu, 0x54fffde1u, 0x710121ffu,
+    0x54fffda3u, 0xb94041d0u, 0x52800a11u, 0x9bb17e11u, 0x91012231u, 0xeb0f023fu, 0x54fffce1u, 0xb9402dd1u, 0xb94035cdu, 0x2a0d0231u,
+    0x35fffc71u, 0x910121ceu, 0x34fffc30u, 0x51000610u, 0xa9423dcdu, 0x910141ceu, 0xeb0101bfu, 0x54ffff68u, 0x8b0f01afu, 0xeb0f003fu,
+    0x54ffff02u, 0xb85f01cdu, 0x5280800fu, 0x72b0000fu, 0x6a0f01bfu, 0x1a9f07e0u, 0xd65f03c0u, 0xd101c3ffu,
+};
+constexpr uint32_t kCodeSectionSig[] = {0xd101c3ffu, 0xa9054ff4u, 0xa9067bfdu, 0x910183fdu, 0x9100c3e8u, 0xa90323ffu, 0xb0000069u, 0xfd42f120u,
+                                        0xfd0023e0u, 0x390123ffu, 0xd0000129u, 0x91022129u, 0xf90003e9u, 0xb0000069u, 0xfd42f520u, 0xfd0007e0u,
+                                        0x90000009u};
+constexpr u64 kTriePad = 0x5b100, kStringPad = 0x5b400, kSectionPad = 0x5b600;  // __unwind_info ends at 0x5914c, __TEXT at 0x5c000
 
 // Speed 28: the loaded-image scans themselves. JustInTimeLoader::loadDependents (one per dependent path) and
 // Loader::getLoader (one per path variant) walk the whole loaded-loader vector calling Loader::matchesPath on each:
@@ -144,6 +159,9 @@ u64 str_hash(const char *s, size_t n) {
     for (size_t i = 0; i < n; i++) h = (h ^ (uint8_t)s[i]) * 0x100000001b3ull;
     return h;
 }
+// The bits of a loader's flags word that do not change while it lives: its path's offset and whether it is a dylib. The
+// others tell how far it is loaded; with them, what is kept of a loader was made anew at every image load.
+constexpr u64 kLdId = 0xffffull | 1ull << 20;
 struct LdInfo {
     u64 mh, f, path_hash, in_hash;
     std::string in;
@@ -156,7 +174,7 @@ const bool g_ld_cache = !(getenv("X86SIM_A64_DYLD_SCAN_CACHE") && atoi(getenv("X
 LdInfo &ld_info(u64 ld, u64 f) {
     const u64 mh = *(const u64 *)(ld + 0x20);
     LdInfo &e = g_ld[ld];
-    if (e.mh != mh || e.f != f || !e.path_len) {
+    if (e.mh != mh || ((e.f ^ f) & kLdId) || !e.path_len) {
         const char *p = (const char *)(ld + (f & 0xffff));
         const size_t pl = strlen(p);
         e.mh = mh, e.f = f, e.path_hash = str_hash(p, pl), e.path_len = (uint32_t)pl;
@@ -335,7 +353,7 @@ bool read_segs(u64 mh, std::vector<Seg> &out) {
 LdSegs &segs_of(u64 ld) {  // g_seg_mu held; ld a JustInTimeLoader
     const u64 mh = *(const u64 *)(ld + 0x20), f = *(const u64 *)(ld + 0x28);
     LdSegs &e = g_segs[ld];
-    if (e.mh != mh || e.f != f || !e.state) {
+    if (e.mh != mh || ((e.f ^ f) & kLdId) || !e.state) {
         e.mh = mh, e.f = f;
         e.state = read_segs(mh, e.segs) ? 1 : -1;
     }
@@ -346,11 +364,17 @@ LdSegs &segs_of(u64 ld) {  // g_seg_mu held; ld a JustInTimeLoader
 // and the scan's first match in vector order is that segment's loader, or none: its hidden flag and "address below the
 // mach header" are still tested per lookup). Built for one (vector, count, generation); any other shape, or a vector
 // the index cannot take, is scanned loader by loader as before.
-struct Iv { u64 start, end, ld, cur; uint8_t prot; };
+// Kept from one build to the next: a launch asks between its library loads, and each load makes a new generation (about
+// 1400 loaders, 5600 segments). Loaders are appended, so only the new ones' segments are sorted and merged in; a vector
+// whose earlier loaders changed (a dlclose) is indexed from scratch.
+struct Iv { u64 start, end, ld; uint32_t slot; uint8_t prot; };  // slot: the loader's place in the vector
+struct Slot { u64 ld, mh, f; };
 struct Index {
     u64 vec = 0, count = 0;
     uint32_t gen = 0;
     bool ok = false, built = false;
+    std::vector<Slot> slots;                // the loaders `all` was made from, in vector order
+    std::vector<Iv> all, fresh, merged;     // their segments, sorted by start; the last two are scratch space
     std::vector<Iv> ivs;                    // sorted, disjoint
     std::vector<std::pair<u64, u64>> slow;  // sorted, disjoint: where segments overlap, scanned
 };
@@ -374,31 +398,45 @@ u64 walk(u64 vec, u64 count, u64 addr, uint8_t hidden) {
 const bool g_find_index = !(getenv("X86SIM_A64_DYLD_FIND_INDEX") && atoi(getenv("X86SIM_A64_DYLD_FIND_INDEX")) == 0);
 const Index &index_for(u64 vec, u64 count, uint32_t gen) {  // g_seg_mu held
     if (g_idx.built && g_idx.vec == vec && g_idx.count == count && g_idx.gen == gen) return g_idx;
-    g_idx = Index{};
-    g_idx.vec = vec, g_idx.count = count, g_idx.gen = gen, g_idx.built = true;
-    for (u64 i = 0; i < count; i++) {
-        const u64 cur = vec + 8 * i, ld = *(const u64 *)cur;
-        if (*(const uint32_t *)ld != kJitLoaderMagic || *(const u64 *)(ld + 0x68)) return g_idx;
-        const LdSegs &e = segs_of(ld);
-        if (e.state < 0) return g_idx;
-        const u64 mh = *(const u64 *)(ld + 0x20);
-        for (const Seg &sg : e.segs)  // a segment ending at or below the mach header (__PAGEZERO) never holds a match
-            if (sg.size && sg.start + sg.size > mh) g_idx.ivs.push_back({sg.start, sg.start + sg.size, ld, cur, sg.prot});
+    Index &x = g_idx;
+    x.vec = vec, x.count = count, x.gen = gen, x.built = true, x.ok = false;
+    const auto by_start = [](const Iv &a, const Iv &b) { return a.start < b.start; };
+    bool same = x.slots.size() <= count;
+    for (u64 i = 0; same && i < x.slots.size(); i++) {
+        const u64 ld = *(const u64 *)(vec + 8 * i);
+        const Slot &s = x.slots[i];
+        same = ld == s.ld && *(const uint32_t *)ld == kJitLoaderMagic && !*(const u64 *)(ld + 0x68) &&
+               *(const u64 *)(ld + 0x20) == s.mh && !((*(const u64 *)(ld + 0x28) ^ s.f) & kLdId);
     }
-    std::sort(g_idx.ivs.begin(), g_idx.ivs.end(), [](const Iv &a, const Iv &b) { return a.start < b.start; });
+    if (!same) x.slots.clear(), x.all.clear();
+    x.fresh.clear();
+    for (u64 i = x.slots.size(); i < count; i++) {
+        const u64 ld = *(const u64 *)(vec + 8 * i);
+        const LdSegs *e = *(const uint32_t *)ld != kJitLoaderMagic || *(const u64 *)(ld + 0x68) ? nullptr : &segs_of(ld);
+        if (!e || e->state < 0) {
+            x.slots.clear(), x.all.clear();
+            return x;
+        }
+        x.slots.push_back({ld, e->mh, e->f});
+        for (const Seg &sg : e->segs)  // a segment ending at or below the mach header (__PAGEZERO) never holds a match
+            if (sg.size && sg.start + sg.size > e->mh) x.fresh.push_back({sg.start, sg.start + sg.size, ld, (uint32_t)i, sg.prot});
+    }
+    std::sort(x.fresh.begin(), x.fresh.end(), by_start);
+    x.merged.resize(x.all.size() + x.fresh.size());
+    std::merge(x.all.begin(), x.all.end(), x.fresh.begin(), x.fresh.end(), x.merged.begin(), by_start);
+    x.all.swap(x.merged);
     // Segments that overlap another (the shared cache images' common __LINKEDIT) leave the index: an address in one of
     // them is scanned loader by loader, so the first in vector order still answers. Every other address is in at most
     // one indexed segment.
-    std::vector<Iv> clean;
-    for (size_t i = 0; i < g_idx.ivs.size();) {
+    x.ivs.clear(), x.slow.clear();
+    for (size_t i = 0; i < x.all.size();) {
         size_t j = i + 1;
-        u64 end = g_idx.ivs[i].end;
-        while (j < g_idx.ivs.size() && g_idx.ivs[j].start < end) end = std::max(end, g_idx.ivs[j].end), j++;
-        if (j == i + 1) clean.push_back(g_idx.ivs[i]);
-        else g_idx.slow.push_back({g_idx.ivs[i].start, end});
+        u64 end = x.all[i].end;
+        while (j < x.all.size() && x.all[j].start < end) end = std::max(end, x.all[j].end), j++;
+        if (j == i + 1) x.ivs.push_back(x.all[i]);
+        else x.slow.push_back({x.all[i].start, end});
         i = j;
     }
-    g_idx.ivs.swap(clean);
     g_idx.ok = true;
     return g_idx;
 }
@@ -452,7 +490,7 @@ void dyld_find_step(GuestThread &t) {
                 *(u64 *)(sp + 0x10) = hit->end - hit->start;
                 *(uint8_t *)(sp + 0xf) = hit->prot;
                 t.set_x(21, hit->ld);
-                cur = hit->cur, left = 8 * count - (hit->cur - vec);
+                cur = vec + 8 * (u64)hit->slot, left = 8 * (count - hit->slot);
                 return guest(g_loop_c_found);
             }
             cur = vec + 8 * count, left = 0;
@@ -572,14 +610,16 @@ static void patch_overridden(u64 slide) {
 }
 
 // Puts `code` at `pad` (zero padding at the end of __TEXT) and a branch to it at the function that starts with `sig`
-template <size_t N, size_t M> static void replace_function(u64 slide, const char *what, const uint32_t (&sig)[M], const uint32_t (&code)[N], u64 pad) {
+// (on: and behind it a branch back into that function, after its first instruction)
+template <size_t N, size_t M> static void replace_function(u64 slide, const char *what, const uint32_t (&sig)[M], const uint32_t (&code)[N], u64 pad, bool on = false) {
     auto *to = (uint32_t *)(slide + pad);
-    for (size_t i = 0; i < N; i++)
+    for (size_t i = 0; i < N + on; i++)
         if (to[i]) return logf("%s: __TEXT padding in use; not replaced", what);
     for (u64 a = kSearchLo; a + sizeof sig < kSearchHi; a += 4) {
         auto *q = (uint32_t *)(slide + a);
         if (memcmp(q, sig, sizeof sig)) continue;
         memcpy(to, code, sizeof code);
+        if (on) to[N] = 0x14000000u | (uint32_t)(((a + 4 - (pad + 4 * N)) >> 2) & 0x3ffffff);  // b
         q[0] = 0x14000000u | (uint32_t)((pad - a) >> 2);  // b
         patch_found(what, true);
         return;
@@ -607,6 +647,7 @@ void dyld_sim_patches(u64 slide) {
         replace_function(slide, "dyld_sim strlen", kStrlenSig, kStrlen, kStringPad);
         replace_function(slide, "dyld_sim strnlen", kStrnlenSig, kStrnlen, kStringPad + sizeof kStrlen);
         replace_function(slide, "dyld_sim memcmp", kMemcmpSig, kMemcmp, kStringPad + sizeof kStrlen + sizeof kStrnlen);
+        replace_function(slide, "dyld_sim code section check", kCodeSectionSig, kCodeSection, kSectionPad, /*on=*/true);
     }
 }
 

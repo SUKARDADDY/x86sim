@@ -1,6 +1,7 @@
 // Speed 6: arm64 versions of the hottest pure libsystem_platform exports, run as guest code under the JIT instead of
 // an svc to Darling's x86 libsystem. An svc round trip costs ~40-60 ns (leaves the JIT's run loop, X86SIM_A64_SVCBENCH);
-// these take ~5-15 ns for typical short strings. memmove/bzero hand sizes >= 256 bytes to the native function, memchr what is
+// these take ~5-15 ns for typical short strings. memmove/bzero hand sizes >= 256 bytes to the native function, memset (780K
+// calls of 0 to 7 bytes in a Photos launch) those above 1 KB, memchr what is
 // left after 256 (the `svc #0` in their code is patched to that thunk). Preferences calls these ~50M times in a Settings open.
 // 16 bytes at a time: cmeq + shrn #4 gives a 64-bit mask with 4 bits per byte. Its lowest set bit is found with sub / bic / clz,
 // not rbit / clz: the translator writes rbit out in shifts and masks.
@@ -36,6 +37,13 @@ static const uint32_t kBzero[] = {
     0xd65f03c0u, 0x36100081u, 0xb900001fu, 0xb81fc07fu, 0xd65f03c0u, 0xb40000a1u, 0x3900001fu, 0x381ff07fu,
     0x8b410403u, 0x3900007fu, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
 };
+static const uint32_t kMemset[] = {
+    0xf100045fu, 0x54000088u, 0x54000043u, 0x39000001u, 0xd65f03c0u, 0x4e010c20u, 0x8b020009u, 0xf100405fu,
+    0x54000182u, 0x36180082u, 0xfd000000u, 0xfc1f8120u, 0xd65f03c0u, 0x36100082u, 0xbd000000u, 0xbc1fc120u,
+    0xd65f03c0u, 0x7d000000u, 0x7c1fe120u, 0xd65f03c0u, 0xf100805fu, 0x54000082u, 0x3d800000u, 0x3c9f0120u,
+    0xd65f03c0u, 0xf110005fu, 0x54000108u, 0xaa0003e8u, 0xd1008129u, 0xac810100u, 0xeb09011fu, 0x54ffffc3u,
+    0xad000120u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
+};
 static const uint32_t kStrcmp[] = {
     0xaa010004u, 0x92402c84u, 0xf13fc09fu, 0x540002a8u, 0x3dc00000u, 0x3dc00021u, 0x6e218c01u, 0x4e201c21u,
     0x4e209821u, 0x0f0c8421u, 0x9e660025u, 0xb5000085u, 0x91004000u, 0x91004021u, 0x17fffff2u, 0xd10004a4u,
@@ -45,7 +53,7 @@ static const uint32_t kStrcmp[] = {
 
 // Perf 15: the next hottest platform calls of a cold Settings launch (strncmp ~820K, memchr ~210K, strchr ~210K;
 // strnlen), and os_unfair_lock's uncontended paths
-// (~2M lock/unlock calls): one exclusive pair on the lock word with the owner value libplatform uses (TSD slot 3, the
+// (~2M lock/unlock calls): one compare-and-swap of the lock word with the owner value libplatform uses (TSD slot 3, the
 // thread's mach port, shared by the guest and native TSD); contention, waiters or a foreign owner go native (svc #0).
 // Sources: tests/arm64/guestlibc/{strncmp,memchr,strchr,strnlen,unfair_lock,unfair_unlock}.s.
 // X86SIM_A64_GUEST_LOCKS=0 keeps the lock functions native.
@@ -69,10 +77,13 @@ static const uint32_t kStrchr[] = {
     0x0f0c8400u, 0x9e660009u, 0xb4ffff49u, 0xd100052au, 0x8a29014au, 0xdac0114au, 0x91004108u, 0xcb4a0900u,
     0x39400009u, 0x6b21013fu, 0x9a9f0000u, 0xd65f03c0u,
 };
-static const uint32_t kUnfairLock[] = {0xd53bd068u, 0xb9401909u, 0x885ffc0au, 0x3500008au, 0x880b7c09u,
-                                       0x35ffffabu, 0xd65f03c0u, 0xd5033f5fu, 0xd4000001u, 0xd65f03c0u};
-static const uint32_t kUnfairUnlock[] = {0xd53bd068u, 0xb9401909u, 0x885f7c0au, 0x6b09015fu, 0x54000081u, 0x880bfc1fu,
-                                         0x35ffff8bu, 0xd65f03c0u, 0xd5033f5fu, 0xd4000001u, 0xd65f03c0u};
+static const uint32_t kUnfairLock[] = {
+    0xd53bd068u, 0x5280000au, 0xb9401909u, 0x88ea7c09u, 0x3500004au, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
+};
+static const uint32_t kUnfairUnlock[] = {
+    0xd53bd068u, 0xb9401909u, 0x2a0903eau, 0x88aafc1fu, 0x6b09015fu, 0x54000041u, 0xd65f03c0u, 0xd4000001u,
+    0xd65f03c0u,
+};
 
 // Perf 18: libpthread's QoS encode/decode (SpringBoard ~280K calls), pure arithmetic as in Darling's libpthread qos.c
 // (sources tests/arm64/guestlibc/qos_{encode,decode}.s; GUESTLIB_TEST compares them with the native functions).
@@ -112,6 +123,7 @@ static const GuestFn kFns[] = {
     {"_kdebug_is_enabled", kKdebugZero, sizeof kKdebugZero / 4},
     {"_os_unfair_lock_assert_owner", kAssertOwner, sizeof kAssertOwner / 4},
     {"_pthread_main_np", kMainNp, sizeof kMainNp / 4},
+    {"__platform_memset", kMemset, sizeof kMemset / 4},
 };
 
 static const GuestFn *find(const std::string &n) {
@@ -125,7 +137,7 @@ static const GuestFn *find(const std::string &n) {
 
 bool is_guest_libc_export(const std::string &n) { return find(n) != nullptr; }
 
-// Copies the function to o (<= 64 words); `svc #0` becomes `svc #slow` (the native function's thunk).
+// Copies the function to o (<= kGuestFnWords); `svc #0` becomes `svc #slow` (the native function's thunk).
 size_t emit_guest_libc(const std::string &n, uint32_t *o, u32 slow) {
     const GuestFn *f = find(n);
     for (size_t i = 0; i < f->n; i++) o[i] = f->code[i] == 0xd4000001u ? 0xd4000001u | slow << 5 : f->code[i];
@@ -212,8 +224,13 @@ void svc_bench(GuestThread &t) {
     u64 at[16]{};
     for (size_t k = 0; k < 15; k++) {
         const void *nat = dsym(kFns[k].name + 1);
-        at[k] = (u64)(page + 64 * (k + 1));
-        emit_guest_libc(kFns[k].name, page + 64 * (k + 1), nat ? add_thunk(kFns[k].name, h_generic, nat) : 0);
+        at[k] = (u64)(page + kGuestFnWords * (k + 1));
+        emit_guest_libc(kFns[k].name, page + kGuestFnWords * (k + 1), nat ? add_thunk(kFns[k].name, h_generic, nat) : 0);
+    }
+    const u64 at_memset = (u64)(page + kGuestFnWords * 16);
+    {
+        const void *nat = dsym("_platform_memset");
+        emit_guest_libc("__platform_memset", page + kGuestFnWords * 16, nat ? add_thunk("__platform_memset", h_generic, nat) : 0);
     }
     if (e) {
         const u64 n = strtoull(e, nullptr, 0);
@@ -255,6 +272,14 @@ void svc_bench(GuestThread &t) {
                 int gr = -99, nr = -99; u64 gf = 1, nf = 1;
                 const u32 g = (u32)t.call(at[14], (u64[]){pp, (u64)&gr, (u64)&gf}, 3).rax, n = ndec(pp, &nr, &nf);
                 if (g != n || gr != nr || gf != nf) { bad++; fprintf(stderr, "qos_decode mismatch pp %#lx: %#x/%d/%#lx vs %#x/%d/%#lx\n", (unsigned long)pp, g, gr, (unsigned long)gf, n, nr, (unsigned long)nf); }
+            }
+            {  // memset
+                static auto *buf = (unsigned char *)malloc(0x1000), *ref = (unsigned char *)malloc(0x1000);
+                const size_t a = random() % 64, len = random() % 4 ? random() % 40 : random() % 2000;
+                const int v = random() & 0xffff;
+                memset(buf, 0x5a, 0x1000), memset(ref, 0x5a, 0x1000), memset(ref + a, v, len);
+                const u64 r = t.call(at_memset, (u64[]){(u64)(buf + a), (u64)v, len}, 3).rax;
+                if (r != (u64)(buf + a) || memcmp(ref, buf, 0x1000)) { bad++; fprintf(stderr, "memset mismatch %zu %zu\n", a, len); }
             }
         }
         fprintf(stderr, "guestlib test: %d mismatches (qos natives %s)\n", bad,
