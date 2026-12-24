@@ -172,32 +172,35 @@ and a later update re-admits it when room frees. Run by hand, `x86sim aot` with 
 the cache dir of the configured phone's iOS version. The hub runs the same update by itself (while a page of it is open): at start, after a device stops, when versions
 change and every 30 min (Pre-translate > Options > Automatic, or `X86SIM_NO_AUTO_AOT=1`, turns that off: runs
 then start only from Start / Update). An automatic run waits while pool devices are taken or resetting (tests run on
-them) and while app installs are still queued for translation.
+them) and while app installs are still queued for translation (`X86SIM_APP_AOT=1`, below).
 
-Apps go into the image too (core `appcache.rs`): an install (`x86sim install`, MCP `app_install`) queues a job in the cache dir (`aot/queue/`) and returns; one drainer per cache dir (`x86sim aot app drain`,
-nice 19, idle IO, log `aot/queue.log`) waits until no job came for 15 s (at most 90 s), then places each phone's new
-apps and builds their chunks in one transaction under the cache dir's lock, so an app and its test runner cost one new
-image. For each `.app` name the drainer picks the newest copy still installed when it runs. The other copies run live.
-Each transaction writes a whole new image (a new placement is a new key), so before the queue (#294) installs on
-every phone of a version ran one at a time behind it. What one costs, measured on iOS 27.2 (2026-12-18, a 180 KB
-test app, its chunk built in about 5 s): a 2.9 GB image (2.2 GB allocated; the old one is deleted), then the image's
-relocated copy (`.map`, 1.8 GB, 1.3 GB allocated) and index (`.map.idx`, 0.6 GB); about 4.1 GB in all, whatever the
-app's size, and the new `.map` (1.7 GB) lands in the page cache. The copy is made before the image gets its name
-(core `aot.rs`, `relocate`): one niced process in the builders' prefix loads the image through a hard link in
-`aot/relocate/`, and its files move beside the image. Until then new processes go on with the old image and its copy.
-The copy fits because every process of a runtime has the same layout: no address randomization, and the layout's hash
-takes the image's inode, which the link keeps. Where that process fails, or a library loads at other addresses later,
-the first process that starts writes the copy under the layout's lock and the others wait for it: that took 8 s once and
-71 s another time (a daemon built it in a phone held to `X86SIM_IO_MAX` 40M, the default until #728, docs/LIMITS.md),
-and an app launched then took 101 s. Processes already running keep the old
-`.map` mapped (deleted) until they exit: right after an install, 59 of a phone's processes were on the old one (236 MB
-PSS) and 4 on the new. Installing the same app again rewrites it too: installd gives it a new container, and the
-container's UUID is in its placement row. Uninstalls and erases (`x86sim uninstall|erase`, a pool's `apps` reset) queue
-nothing: an uninstalled app's files are never mapped again, so its rows and code stay in the image until the next
-install's transaction drops them with its own (`x86sim aot app prune` drops them at once). `X86SIM_APP_AOT=sync` does the transaction in the install
-again, `0` never (apps run on the JIT; the system's image stays). Until its turn an app runs live, as one that does
-not fit the app window does. A boot's `x86sim aot maintain` never waits for the lock (it skips: "busy") and starts a
-drainer for jobs a killed one left.
+Apps run live: an install does not touch the image. Their own code gains nothing there. Launched in turn from the image
+and live (iOS 27.2 in WSL, 2026-12-24, 12 times each), a small app showed its first picture after 1.49 s and 1.50 s, with
+the same CPU time and memory: most of what runs at a launch is the system's code, which is in the image either way. And
+only small apps fitted: the slab is full with system code, and an app is given 12 times its code size.
+
+`X86SIM_APP_AOT=1` puts apps into the image (core `appcache.rs`): an install (`x86sim install`, MCP `app_install`) then
+queues a job in the cache dir (`aot/queue/`) and returns; one drainer per cache dir (`x86sim aot app drain`, nice 19,
+idle IO, log `aot/queue.log`) waits until no job came for 15 s (at most 90 s), then places each phone's new apps and
+builds their chunks in one transaction under the cache dir's lock, so an app and its test runner cost one new image. For
+each `.app` name the drainer picks the newest copy still installed when it runs; the other copies, and an app until its
+turn or without room, run live. `X86SIM_APP_AOT=sync` does the transaction in the install. Each one writes a whole new
+image, whatever the app's size, because the app's row in the placement table is part of the image's key (and installd
+gives the same app a new container, so a new row, each time): about 4.5 GB and 20 s of CPU, and running processes keep
+the old copy mapped until they exit. Uninstalls and erases queue nothing: an uninstalled app's files are never mapped
+again, so its rows and code stay in the image until the next install's transaction drops them (`x86sim aot app prune`
+drops them at once). A boot's `x86sim aot maintain` never waits for the lock (it skips: "busy") and starts a drainer for
+jobs a killed one left. Without `X86SIM_APP_AOT`, `x86sim aot update` drops the rows of all apps, which earlier installs
+left, with the image it makes; until then they are used as before.
+
+A process maps the image from a relocated copy (`.map`, 1.8 GB, 1.3 GB allocated) and an index (`.map.idx`, 0.6 GB). They
+are made before a new image gets its name (core `aot.rs`, `relocate`): one niced process in the builders' prefix loads
+the image through a hard link in `aot/relocate/`, and its files move beside the image. Until then new processes go on with
+the old image and its copy. The copy fits because every process of a runtime has the same layout: no address
+randomization, and the layout's hash takes the image's inode, which the link keeps. Where that process fails, or a library
+loads at other addresses later, the first process that starts writes the copy under the layout's lock and the others wait
+for it: that took 8 s once and 71 s another time (a daemon built it in a phone held to `X86SIM_IO_MAX` 40M, the default
+until #728, docs/LIMITS.md), and an app launched then took 101 s.
 
 The launcher names images and chunks itself (core `key.rs`), so it must key them as the installed translator looks them
 up. libarm64jit says how in its `x86sim_a64_key_scheme` symbol (3: codegen, flags, placement, host CPU features and whether multiply-adds are unfused;

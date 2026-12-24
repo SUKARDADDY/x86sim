@@ -599,8 +599,8 @@ impl Ctx<'_, '_> {
         }
         let _ = std::fs::remove_dir_all(dev.join("LaunchDaemons"));
         crate::devlife::regenerate(&dev, &repo_root()).context("x86sim")?;
-        // the pre-translated code of apps that were only on this device stays in the AOT image until the next install's
-        // transaction drops it (crate::appcache): an erase writes no new image
+        // the pre-translated code of apps that were only on this device stays in the AOT image until the next update or
+        // install's transaction drops it (crate::appcache): an erase writes no new image
         self.out(&format!("erased {} (its next boot is a first boot)", dev.display()));
         Ok(())
     }

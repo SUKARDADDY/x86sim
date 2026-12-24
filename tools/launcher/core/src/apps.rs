@@ -105,17 +105,17 @@ fn line_request(data: &Path, line: &str, is_answer: impl Fn(&str) -> bool, timeo
 /// How an install / uninstall updates the app tier of the AOT cache (X86SIM_APP_AOT, cli/lib/config.sh)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AppAot {
-    /// unset or 1: queued, translated in the background (crate::appcache's drainer); the install returns at once
+    /// 1: queued, translated in the background (crate::appcache's drainer); the install returns at once
     Queued,
     /// sync: in the install, which waits for the cache dir's lock and the image (before #294, the only way)
     Sync,
-    /// 0 (anything else): never; apps run live
+    /// unset, 0 (anything else): never; apps run live, which opens them as fast (docs/ARCHITECTURE.md)
     Off,
 }
 
 pub fn app_aot_mode() -> AppAot {
     match std::env::var("X86SIM_APP_AOT").unwrap_or_default().trim() {
-        "" | "1" => AppAot::Queued,
+        "1" => AppAot::Queued,
         "sync" => AppAot::Sync,
         _ => AppAot::Off,
     }
@@ -152,8 +152,8 @@ fn aot_queue(dev: &Path, jc: &Path, path: &Path) -> Option<String> {
 }
 
 /// Installs a simulator .app on a running device: staged into its data dir (visible in Darling; installd copies it
-/// again), installed by installd, then translated ahead of time: queued (the default) or in the install
-/// (X86SIM_APP_AOT=sync). Returns the answer lines.
+/// again), installed by installd, then with X86SIM_APP_AOT translated ahead of time: queued (1) or in the install (sync).
+/// Returns the answer lines.
 fn install_app(dev: &Path, app: &Path) -> Result<String> {
     let base = app.file_name().context("no app name")?.to_string_lossy().into_owned();
     let data = dev.join("data");

@@ -365,9 +365,8 @@ does the same).
   the last 12 s by any x86sim command is reused (longer on a host with many device processes: the hub and a long-running
   command keep their PSS reads under ~2% of a core, re-reading each process every 12 s to 2 min and following its
   resident size in between), so CI workers polling for a free device cost little; it answers an
-  error after 60 s rather than hang. Installs return once installd has the app; its pre-translation runs in the
-  background, one image per batch of installs ([ARCHITECTURE.md](ARCHITECTURE.md#pre-translation-toolslauncher-x86sim-aot),
-  `X86SIM_APP_AOT`).
+  error after 60 s rather than hang. Installs return once installd has the app; they leave the pre-translated image
+  alone ([ARCHITECTURE.md](ARCHITECTURE.md#pre-translation-toolslauncher-x86sim-aot), `X86SIM_APP_AOT`).
 - **Hung devices**: a device whose SpringBoard stops answering (its simax reader, asked on SpringBoard's main
   thread, silent for 3 checks in a row over 10 s or more), or whose backboardd is gone or stopped, shows `hung` in
   `pool status` and `"hung": true` in MCP `phones_list`; it is not handed out. A free one, and one an `apps` reset
