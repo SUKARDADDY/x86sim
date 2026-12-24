@@ -17,13 +17,8 @@
 //     makes plain system calls.
 //   - Only private mappings that are not executable, of the native side (above the guest's range), arm64host and dyld_sim.
 //
-// share_const_pages does the same later on for what is read-only in the guest: the dyld cache's __TEXT that this library
-// patches, the cache's __DATA_CONST that dyld_sim binds to the stub dylibs and the inserted libraries, and those
-// libraries' own (~190 KB in every process). Other threads run then, and may read these pages, but not write them:
-//   - A patch of code holds g_text_patch_mu, and a write to the others needs a change of protection first, which holds
-//     g_cache_prot_mu shared (as for the file pages' trim, host.cpp). Both are held here from before the comparison until
-//     after the swap, which is one step for the readers too.
-// X86SIM_A64_SHARE_START=0 turns both off.
+// What dyld and this library change in the guest's read-only pages later: pageshare.cpp.
+// X86SIM_A64_SHARE_START=0 turns it off.
 #include "a64.h"
 #include "procmap_query.h"
 #include <algorithm>
@@ -46,8 +41,6 @@ constexpr u64 kPage = 4096, kNativeLo = 0x500000000000ull;
 constexpr u64 kMagic = 0x3130737472617473ull;  // "startp01"
 constexpr int kMaxVmas = 1024, kMaxSegs = 160;
 constexpr u32 kMaxPages = 16384;  // of one mapping, and of all segments together
-// Room for inserted libraries, between the top of Linux's own placement (without randomization) and the stack
-constexpr u64 kInsertedLo = 0x7ffff8000000ull, kInsertedHi = kInsertedLo + 2 * kInsertedSlot;
 constexpr u64 kGap = 32;          // untouched pages between two touched ones that still make one segment
 
 struct Vma { u64 lo, hi; int prot; bool file; };
@@ -68,8 +61,8 @@ inline long sys(long n, long a = 0, long b = 0, long c = 0, long d = 0, long e =
 inline bool failed(long r) { return (unsigned long)r > -4096ul; }
 
 // The mappings to share. At the start: private, readable, not executable ones of files, and unnamed memory that starts
-// where a file's writable mapping ends (its zero-filled data). Else (consts) the guest's read-only ones, see above.
-void read_maps(Maps &m, bool consts) {
+// where a file's writable mapping ends (its zero-filled data).
+void read_maps(Maps &m) {
     m.n = 0;
     FILE *f = fopen("/proc/self/maps", "re");
     if (!f) return;
@@ -84,15 +77,11 @@ void read_maps(Maps &m, bool consts) {
         if (perm[0] != 'r' || perm[3] != 'p' || lo >> 47) continue;
         const char *name = line + at;
         const bool w = perm[1] == 'w', x = perm[2] == 'x', file = *name == '/';
-        if (consts) {
-            if (w || !file || !(strstr(name, "/dyld_sim_shared_cache") || (lo >= kInsertedLo && hi <= kInsertedHi))) continue;
-        } else {
-            auto ends = [name](const char *s) { const size_t n = strcspn(name, "\n"), k = strlen(s); return n >= k && !memcmp(name + n - k, s, k); };
-            const bool zero_fill = w && (!*name || *name == '\n') && lo == file_end;
-            if (x || (lo < kNativeLo && !ends("/arm64host") && !ends("/dyld_sim")) || !(file || zero_fill)) continue;
-            if (file && (strstr(name, ".aot") || !strncmp(name, "/dev/", 5) || !strncmp(name, "/memfd:", 7))) continue;
-            if (w) file_end = hi;
-        }
+        auto ends = [name](const char *s) { const size_t n = strcspn(name, "\n"), k = strlen(s); return n >= k && !memcmp(name + n - k, s, k); };
+        const bool zero_fill = w && (!*name || *name == '\n') && lo == file_end;
+        if (x || (lo < kNativeLo && !ends("/arm64host") && !ends("/dyld_sim")) || !(file || zero_fill)) continue;
+        if (file && (strstr(name, ".aot") || !strncmp(name, "/dev/", 5) || !strncmp(name, "/memfd:", 7))) continue;
+        if (w) file_end = hi;
         m.v[m.n++] = {lo, hi, PROT_READ | (w ? PROT_WRITE : 0) | (x ? PROT_EXEC : 0), file};
     }
     free(line);
@@ -112,13 +101,13 @@ bool own_pages(int pm, u64 lo, u64 n, uint8_t *flags) {
 }
 
 // Writes the file from this process's segments.
-bool write_file(const std::string &path, int pm, bool consts) {
+bool write_file(const std::string &path, int pm) {
     static_assert(sizeof(Head) <= 2 * kPage);
     auto m = std::make_unique<Maps>();
     auto h = std::make_unique<Head>();
     std::vector<uint8_t> flags, f;
     std::vector<bool> filled;  // per page of flags: a file's page, or touched
-    read_maps(*m, consts);
+    read_maps(*m);
     h->magic = kMagic;
     auto joins = [&](u64 lo, int prot) {
         const Seg *p = h->segs ? &h->seg[h->segs - 1] : nullptr;
@@ -127,7 +116,7 @@ bool write_file(const std::string &path, int pm, bool consts) {
     for (int i = 0; i < m->n; i++) {
         const Vma &v = m->v[i];
         const u64 n = (v.hi - v.lo) / kPage;
-        if (n > kMaxPages && !consts) continue;
+        if (n > kMaxPages) continue;
         f.assign(n, 0);
         if (!own_pages(pm, v.lo, n, f.data())) return false;
         for (u64 a = 0; a < n;) {  // stretches of touched pages
@@ -237,14 +226,14 @@ std::string file_name(const char *which) {
 }
 
 // Makes the file if there is none, and takes it.
-void share(const std::string &path, const char *what, bool consts) {
+void share(const std::string &path) {
     timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     const int pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC), maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     bool made = false;
     if (fd < 0 && errno == ENOENT && pm >= 0) {
-        made = write_file(path, pm, consts);
+        made = write_file(path, pm);
         fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);  // this process's or the one another linked first
     }
     Counts c{};
@@ -256,7 +245,7 @@ void share(const std::string &path, const char *what, bool consts) {
                 std::unique_ptr<Maps> m;
                 ProcmapQuery q{};
                 q.query_addr = (u64)__ehdr_start;
-                if (procmap_query(maps, q) != 0) read_maps(*(m = std::make_unique<Maps>()), consts);
+                if (procmap_query(maps, q) != 0) read_maps(*(m = std::make_unique<Maps>()));
                 const u64 all = ~0ull;
                 u64 old = 0;
                 sys(SYS_rt_sigprocmask, SIG_SETMASK, (long)&all, (long)&old, 8);
@@ -270,7 +259,7 @@ void share(const std::string &path, const char *what, bool consts) {
     clock_gettime(CLOCK_MONOTONIC, &t1);
     static const bool stats = getenv("X86SIM_A64_STATS") != nullptr;
     if (stats && (c.segs || made))
-        logf("%s pages: %lu KB shared in %lu segments, %lu KB differ, %.2f ms%s", what, c.shared * 4, c.segs, c.differ * 4,
+        logf("start pages: %lu KB shared in %lu segments, %lu KB differ, %.2f ms%s", c.shared * 4, c.segs, c.differ * 4,
              (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6, made ? " (made the file)" : "");
 }
 }  // namespace
@@ -293,25 +282,6 @@ void share_start_pages(const std::string &exe) {
     // ld.so finds this library one of a few places, and its data and what lies below it differ with that
     char at[32];
     snprintf(at, sizeof at, "%lx", (unsigned long)__ehdr_start);
-    if (const std::string f = file_name(at); !f.empty()) share(f, "start", false);
-}
-
-// Where the i-th of the libraries that DYLD_INSERT_LIBRARIES names goes, 0: anywhere. The cache's __DATA_CONST holds
-// their addresses, so they have to be the same in every process. Just above where Linux places mappings by itself.
-u64 inserted_library_address(const char *path) {
-    static const std::string list = [] { const char *e = getenv("X86SIM_A64_DYLD_INSERT_LIBRARIES"); return e ? ":" + std::string(e) + ":" : std::string(); }();
-    const size_t at = list.find(std::string(":") + path + ":");
-    if (at == std::string::npos) return 0;
-    const u64 a = kInsertedLo + std::count(list.begin(), list.begin() + at, ':') * kInsertedSlot;
-    return a + kInsertedSlot <= kInsertedHi ? a : 0;
-}
-
-// On the helper thread, when the process went quiet (host.cpp, file_trim_once).
-void share_const_pages() {
-    static const std::string f = file_name("const");
-    if (f.empty()) return;
-    std::unique_lock prot(g_cache_prot_mu);
-    std::lock_guard text(g_text_patch_mu);
-    share(f, "const", true);
+    if (const std::string f = file_name(at); !f.empty()) share(f);
 }
 }  // namespace a64

@@ -351,6 +351,24 @@ fn cgroup_covers(listed: &[u32], seen: &[String]) -> bool {
     seen.iter().all(|p| p.parse().is_ok_and(|p| listed.contains(&p)) || !Path::new(&format!("/proc/{p}")).exists())
 }
 
+fn own_ns() -> Option<String> {
+    Some(std::fs::read_link("/proc/self/ns/pid").ok()?.to_string_lossy().into_owned())
+}
+
+/// The descendants of `top` among `pids`
+fn below(top: u32, pids: &[String]) -> HashSet<u32> {
+    let mut kids: HashMap<u32, Vec<u32>> = HashMap::new();
+    for p in pids.iter().filter_map(|p| p.parse().ok()) {
+        kids.entry(crate::boot::proc::Proc(p).ppid()).or_default().push(p);
+    }
+    let (mut out, mut work) = (HashSet::new(), vec![top]);
+    while let Some(p) = work.pop() {
+        let new: Vec<u32> = kids.get(&p).into_iter().flatten().copied().filter(|k| out.insert(*k)).collect();
+        work.extend(new);
+    }
+    out
+}
+
 /// Darling's .init.pid names the server, not the container's pid 1. Verify
 /// the server, its prefix and its direct child in a nested pid namespace.
 /// While the scope is still being joined, use the regular discovery scan.
@@ -500,9 +518,17 @@ impl World for Live {
             info!("the container is found again");
         }
         let (pids, full) = self.sweep_pids(now());
+        // Darling without a pid namespace (nonroot mode, setup::nonroot): the phone's are the darlingserver's descendants
+        // (it is their subreaper). Every process there was skipped below, so such a phone, as every one in a Docker
+        // container, never reclaimed anything.
+        let tree = own_ns().is_some_and(|ns| ns == want).then(|| self.server.as_deref().and_then(|s| s.parse().ok()).map(|s| below(s, &pids)).unwrap_or_default());
         let mut seen: Vec<String> = Vec::new();
         for p in pids {
-            if !std::fs::read_link(format!("/proc/{p}/ns/pid")).is_ok_and(|ns| ns.to_string_lossy() == want.as_str()) {
+            let ours = match &tree {
+                Some(t) => p.parse().is_ok_and(|p: u32| t.contains(&p)),
+                None => std::fs::read_link(format!("/proc/{p}/ns/pid")).is_ok_and(|ns| ns.to_string_lossy() == want.as_str()),
+            };
+            if !ours {
                 continue;
             }
             if full {
@@ -510,7 +536,7 @@ impl World for Live {
             }
             let Ok(status) = std::fs::read_to_string(format!("/proc/{p}/status")) else { continue };
             let ns: Vec<&str> = status.lines().find_map(|l| l.strip_prefix("NSpid:")).map(|l| l.split_whitespace().collect()).unwrap_or_default();
-            if ns.len() < 2 {
+            if ns.len() < 2 && tree.is_none() {
                 continue;
             }
             let Ok(cmd) = std::fs::read(format!("/proc/{p}/cmdline")) else { continue };
@@ -1207,6 +1233,24 @@ mod tests {
         assert!(!live.ns_missing);
         live.start -= NS_KEEP + 1.0;
         assert!(live.procs().is_empty() && live.ns_missing);
+    }
+
+    /// without a pid namespace the phone's processes are those below its darlingserver, not everything in the container
+    #[test]
+    fn descendants_without_a_pid_namespace() {
+        use std::io::BufRead;
+        let mut server = std::process::Command::new("sh").args(["-c", "sleep 60 & echo $!; wait"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let guest: u32 = line.trim().parse().unwrap();
+        let found = below(server.id(), &proc_pids());
+        crate::boot::proc::kill(guest, libc::SIGKILL);
+        for c in [&mut server, &mut other] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        assert_eq!(found, HashSet::from([guest]));
     }
 
     /// a phone up for two days had 8985 marks of processes long gone, all read every 2 s

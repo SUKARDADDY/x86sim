@@ -17,6 +17,7 @@
 #include <memory>
 #include <atomic>
 #include <optional>
+#include <span>
 #include <dynarmic/interface/A64/a64.h>
 #include <dynarmic/interface/A64/config.h>
 #include <dynarmic/interface/exclusive_monitor.h>
@@ -191,6 +192,7 @@ struct Thunk {
     const void *native = nullptr;  // target of the generic handlers
     Name name;
     int nfixed = 0;                // variadic: number of fixed arguments
+    bool waits = false;            // a call threads wait in: their heap cache is parked meanwhile (gheap.cpp)
 };
 extern Thunk *g_thunks;
 constexpr u32 kExitSvc = 0xffff;
@@ -426,9 +428,16 @@ void heap_trim();  // host.cpp: free memory back to the kernel
 // (read-only now) mappings, so no write can land between its pagemap check and the MADV_DONTNEED.
 extern std::shared_mutex g_cache_prot_mu;
 // pageshare.cpp: a read-only fd of a file in the JIT cache directory that holds exactly these bytes, shared by all processes
-// that ask for them (-1: none, this process keeps its own copy)
+// that ask for them (-1: none, this process keeps its own copy); the read-only pages of [lo, hi) changed here, from such a file
 int content_file(const std::string &name, const std::vector<std::span<const uint8_t>> &parts);
-void share_thunk_tables();  // boundary.cpp
+void share_thunk_tables();                                  // boundary.cpp
+void share_changed_pages(u64 lo, u64 hi);
+void tlv_prepare(const std::string &cache);                // pageshare.cpp: thread variables set up on use
+void tlv_install(GuestThread &t);
+void tlv_revert(u64 lo, u64 hi);
+void tlv_revert_cache();
+int live_guest_threads();  // jit.cpp
+void share_cache_pages(GuestThread &t);    // host.cpp: the dyld cache's and dyld_sim's
 extern std::mutex g_text_patch_mu;  // RAM 4: held while libarm64jit patches guest __TEXT (host.cpp file trim)
 // a plain std::thread (the cache saver, memlog, the debug stub): logf writes the log file by its Linux path, with
 // plain Linux calls (Darling's abort on a thread it does not know)
@@ -470,6 +479,9 @@ void jit_fork_unlock();
 void gheap_fork_unlock();
 void *gh_malloc(size_t); void *gh_calloc(size_t, size_t); void *gh_realloc(void *, size_t); void gh_free(void *);
 void *gh_memalign(size_t align, size_t size); size_t gh_size(const void *); size_t gh_good_size(size_t);
+size_t gheap_relief();
+void gheap_park();         // this thread runs no guest code until gheap_unpark(): its cache may be emptied (gheap.cpp)
+void gheap_unpark();
 void ax_euid_prepare(const std::string &cache, const std::string &exe);  // handlers.cpp: non-root euid for libAccessibility & fileproviderd
 int stub_fd_for_path(const char *path);  // open() redirect: a dup of the stub dylib's fd, or -1
 const char *stub_path_for_fd(int fd);    // F_GETPATH for a stub dylib open on fd (its real copy), or nullptr
@@ -484,9 +496,6 @@ std::string where(u64 guest_addr);  // file+offset (non-cache) or "cache"
 [[noreturn]] void die(const char *fmt, ...);
 void logf(const char *fmt, ...);
 void share_start_pages(const std::string &exe);  // startpages.cpp
-void share_const_pages();
-constexpr u64 kInsertedSlot = 0x100000;
-u64 inserted_library_address(const char *path);
 void helper_start();                             // helper.cpp: the library's one background thread
 void helper_go();
 void helper_job(double ms, std::function<double()> job);

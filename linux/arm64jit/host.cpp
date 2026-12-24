@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <array>
+#include <utility>
 #include <mutex>
 #include <string>
 // libarm64jit: process setup. Called by the x86_64 host program (host/arm64host) after Darling's libSystem is up.
@@ -281,7 +282,27 @@ static void set_guest_errno(int e) {
 // address, A64StubLinkPass links the cache's libsystem import stubs straight to the stub (guarded), in the image too.
 // X86SIM_A64_STUB_FIXED=0: anywhere.
 static thread_local u64 tl_stub_addr;
-static thread_local u64 tl_insert_addr;  // startpages.cpp
+// RAM 23: so do x86Sim's own inserted libraries (libsimshim, libsimaudio, ...): dyld writes the addresses of their functions
+// over the cache's constants (__interpose), and 20 different places for them made 20 versions of 14 pages that are the same
+// otherwise (pageshare.cpp). Far below what the kernel hands out from the top. Taken already, or larger: anywhere.
+constexpr u64 kShimBase = 0x7e0000000000ull, kShimSlot = 0x1000000ull;
+static thread_local u64 tl_shim_addr;
+static std::vector<std::string> g_shims;  // from the guest's environment (a64_host_main)
+static void shims_from_env(const char *e) {
+    for (const char *k : {"DYLD_INSERT_LIBRARIES=", "X86SIM_AX_DYLIB=", "X86SIM_NET_DYLIB="})
+        if (const size_t n = strlen(k); !strncmp(e, k, n))
+            for (e += n; *e;) {
+                const char *c = strchrnul(e, ':');
+                g_shims.emplace_back(e, c);
+                e = *c ? c + 1 : c;
+            }
+}
+static u64 shim_fixed_address(const char *path) {
+    if (std::find(g_shims.begin(), g_shims.end(), path) == g_shims.end()) return 0;
+    uint32_t h = 2166136261u;  // by path: another process may have more of them, or in another order
+    for (const char *c = path; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    return kShimBase + (h >> 24) * kShimSlot;
+}
 u64 stub_fixed_address(const char *install) {
     static const bool on = !(getenv("X86SIM_A64_STUB_FIXED") && atoi(getenv("X86SIM_A64_STUB_FIXED")) == 0);
     if (!on) return 0;
@@ -331,6 +352,7 @@ static void h_helper_open(GuestThread &t, u32) {
         return;
     }
     if (fd < 0) fd = d_open(path, (int)t.x(1), (int)t.stack_slot(0));
+    tl_shim_addr = fd >= 0 && !tl_stub_addr ? shim_fixed_address(path) : 0;
     if (fd >= 0) {
         std::lock_guard<std::mutex> l(g_rooted_dir_mu);
         g_rooted_dir_fds.erase(fd);  // a reused descriptor
@@ -343,7 +365,6 @@ static void h_helper_open(GuestThread &t, u32) {
     }
     if (g_trace) logf("dyld_sim open %s -> %d", path, fd);
     tl_open_place = fd >= 0 ? placement_find(path) : nullptr;
-    tl_insert_addr = fd >= 0 ? inserted_library_address(path) : 0;
     // RAM 14: placement keys are real paths; a framework moved into the OS cryptex is opened through its symlink
     // (System/Library/PrivateFrameworks/MobileSafariUI.framework -> ../../../System/Cryptexes/OS/...), so the suffix
     // never matched and it loaded "anywhere", never trained or in the image. Retry with the opened file's real path.
@@ -369,12 +390,10 @@ static u64 place_reservation(u64 size, int prot) {
         if (getenv("X86SIM_A64_STATS")) logf("stub dylib not at %#lx (reserve %#lx)", (unsigned long)a, (unsigned long)size);
         return 0;
     }
-    if (u64 a = tl_insert_addr) {
-        tl_insert_addr = 0;
-        void *p = size && size <= kInsertedSlot ? mmap((void *)a, size, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0) : MAP_FAILED;
+    if (const u64 a = std::exchange(tl_shim_addr, 0); a && size && size <= kShimSlot) {
+        void *p = mmap((void *)a, size, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
         if (p == (void *)a) return a;
         if (p != MAP_FAILED) munmap(p, size);
-        return 0;
     }
     const Placement *pl = tl_open_place;
     tl_open_place = nullptr;
@@ -403,6 +422,14 @@ static const bool g_dyld_keep = !(getenv("X86SIM_A64_DYLD_PROTECT") && atoi(gete
 static bool vm_within(const std::vector<VmRange> &v, u64 lo, u64 hi) {
     for (const VmRange &r : v) if (r.lo <= lo && hi <= r.hi) return true;
     return false;
+}
+// The cache's mappings lie below the files that libarm64jit places (jitcache.cpp placement_load)
+constexpr u64 kCacheMapLo = 0x180000000ull, kCacheMapHi = 0x2ac000000ull;
+void tlv_revert_cache() { tlv_revert(kCacheMapLo, kCacheMapHi); }
+void share_cache_pages(GuestThread &t) {
+    tlv_install(t);
+    share_changed_pages(kCacheMapLo, kCacheMapHi);
+    share_changed_pages(g_dyld_image.lo, g_dyld_image.hi);
 }
 static void dyld_vm_changed(u64 lo, u64 size) {
     std::lock_guard<std::mutex> l(g_dyld_vm_mu);
@@ -1468,29 +1495,31 @@ std::mutex g_text_patch_mu;
 // of a 4 KB pread of pagemap per chunk (thousands per trim across a cache's read-only gigabytes, every 3 s in every
 // process). Only those chunks are stepped; the step still re-reads its chunk's pagemap under its lock before any
 // madvise, so a page made private meanwhile is never dropped. false: no PAGEMAP_SCAN (an older kernel), walk them all.
-struct PmRegion { u64 start, end, categories; };
-struct PmScanArg { u64 size, flags, start, end, walk_end, vec, vec_len, max_pages, category_inverted, category_mask,
-                   category_anyof_mask, return_mask; };
-static bool present_file_chunks(int pm, u64 a, u64 b, std::vector<u64> &out) {
-    static bool unsupported;
-    if (unsupported) return false;
-    constexpr u64 kPresent = 1u << 3, kFile = 1u << 2;  // PAGE_IS_PRESENT, PAGE_IS_FILE (linux/fs.h)
-    constexpr unsigned long kScan = 0xc0606610;          // PAGEMAP_SCAN = _IOWR('f', 16, struct pm_scan_arg)
-    static PmRegion vec[256];
+bool pagemap_scan(int pm, u64 a, u64 b, u64 mask, u64 inverted, std::vector<PmRegion> &out) {
+    PmRegion vec[256];
     out.clear();
     for (u64 s = a; s < b;) {
-        PmScanArg arg{sizeof(PmScanArg), 0, s, b, 0, (u64)vec, 256, 0, 0, kPresent | kFile, 0, kPresent | kFile};
-        const long n = ioctl(pm, kScan, &arg);
-        if (n < 0) {
-            if (errno == ENOTTY || errno == EINVAL || errno == EOPNOTSUPP) unsupported = true;
-            return false;
-        }
-        for (long i = 0; i < n; i++)
-            for (u64 c = vec[i].start & ~0x1fffffull; c < vec[i].end; c += 0x200000)
-                if (out.empty() || out.back() != std::max(c, a)) out.push_back(std::max(c, a));
+        PmScanArg arg{sizeof(PmScanArg), 0, s, b, 0, (u64)vec, 256, 0, inverted, mask, 0, mask};
+        const long n = ioctl(pm, kPagemapScan, &arg);
+        if (n < 0) return false;
+        out.insert(out.end(), vec, vec + n);
         if (arg.walk_end <= s) break;
         s = arg.walk_end;
     }
+    return true;
+}
+static bool present_file_chunks(int pm, u64 a, u64 b, std::vector<u64> &out) {
+    static bool unsupported;
+    static std::vector<PmRegion> v;
+    if (unsupported) return false;
+    out.clear();
+    if (!pagemap_scan(pm, a, b, kPageIsPresent | kPageIsFile, 0, v)) {
+        if (errno == ENOTTY || errno == EINVAL || errno == EOPNOTSUPP) unsupported = true;
+        return false;
+    }
+    for (const PmRegion &r : v)
+        for (u64 c = r.start & ~0x1fffffull; c < r.end; c += 0x200000)
+            if (out.empty() || out.back() != std::max(c, a)) out.push_back(std::max(c, a));
     return true;
 }
 std::shared_mutex g_cache_prot_mu;
@@ -1532,10 +1561,6 @@ static bool priv_trim() {  // X86SIM_A64_FILETRIM_PRIV=0: leave non-cache read-o
     return on;
 }
 static void file_trim_once() {
-    // what it shares is there after a process's start; some processes come here every few seconds for good
-    static unsigned trims = 0;
-    if (trims < 4 || trims % 64 == 0) share_const_pages();
-    trims++;
     struct V { u64 a, b; int kind; };  // 0 cache (g_text_patch_mu), 1 shared, 2 AOT image (emitter lock)
     static const bool image = !(getenv("X86SIM_A64_FILETRIM_IMAGE") && atoi(getenv("X86SIM_A64_FILETRIM_IMAGE")) == 0);
     std::vector<V> v;
@@ -2042,6 +2067,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
         if (!s.compare(0, 15, "DYLD_ROOT_PATH=")) root = s.substr(15);
         if (!s.compare(0, 22, "DYLD_SHARED_CACHE_DIR=")) cache_dir = s.substr(22);
         genv.push_back(strdup(s.c_str()));
+        shims_from_env(genv.back());
     }
     // JavaScriptCore keeps its FTL tier (JSC's default, as in Apple's simulator). From 2026-11-03 to 2026-11-24 every
     // guest got JSC_useFTLJIT=false, as a short JS bench lost 20% with FTL. Likely why: an AOT image trained without
@@ -2072,6 +2098,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     astc_prepare(cache);  // Speed 31: libate's ASTC decode entry (astc.cpp)
     lzfse_prepare(cache);  // Speed 32: libcompression's LZFSE buffer decode entries (lzfse.cpp)
     ax_euid_prepare(cache, exe);  // libAccessibility & fileproviderd root check (handlers.cpp h_geteuid)
+    tlv_prepare(cache);
     cache_exports_done();
     jitcache_prepare(cache, exe);
     atlas_set_paths(root, cache);

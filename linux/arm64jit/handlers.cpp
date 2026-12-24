@@ -695,6 +695,13 @@ static void h_libkernel_init(GuestThread &t, u32) {
     native_objc_install();  // shared-cache text is mapped; patch before any guest objc runs
     objc_cache_gc_guard(t);
     sim_service_patches(t);
+    share_cache_pages(t);
+    t.set_x(0, 0);
+}
+
+// The next call of libSystem's initializer after dyld's own, which sets every library's thread variables up
+static void h_pthread_late_init(GuestThread &t, u32) {
+    tlv_revert_cache();
     t.set_x(0, 0);
 }
 
@@ -741,6 +748,7 @@ static void h_pthread_exit(GuestThread &t, u32 i) {
             t.run_guest_tsd_destructors();
         } else logf("pthread_exit on the main thread (pid %d): parking it", (int)getpid());
         static auto *dsleep = (unsigned (*)(unsigned))dsym("sleep");
+        gheap_park();
         for (;;) dsleep(100000);
     }
     if (t_exit_jmp) { t_exit_value = t.x(0); __builtin_longjmp(*t_exit_jmp, 1); }
@@ -1306,7 +1314,7 @@ void h_xnu_syscall(GuestThread &t, u32) {
 
 // Special handlers that don't use g_thunks[i].native (everything else does)
 bool special_needs_native(const std::string &n) {
-    static const char *own[] = {"___libkernel_init", "_pthread_create_with_workgroup_np", "__simple_dprintf", "__simple_vdprintf",
+    static const char *own[] = {"___libkernel_init", "___pthread_late_init", "_pthread_create_with_workgroup_np", "__simple_dprintf", "__simple_vdprintf",
                                 "__simple_sprintf", "__simple_vsprintf", "__simple_esprintf", "__simple_vesprintf",
                                 "____chkstk_darwin", "_thread_chkstk_darwin", "___shared_region_check_np"};
     for (const char *o : own) if (n == o) return false;
@@ -1459,7 +1467,7 @@ static Handler special_handler_uncached(const std::string &n, int *nfixed, const
         {"_sys_icache_invalidate", h_icache_invalidate}, {"_sys_cache_control", h_cache_control}, {"_sys_dcache_flush", h_noop},
         {"___libkernel_init", h_libkernel_init}, {"___libkernel_platform_init", h_zero}, {"___libkernel_voucher_init", h_zero},
         {"___libkernel_init_after_boot_tasks", h_zero}, {"___libplatform_init", h_zero}, {"___pthread_init", h_zero},
-        {"___pthread_late_init", h_zero}, {"_mach_init", h_zero}, {"__pthread_yield_to_enqueuer_4dispatch", h_zero},
+        {"___pthread_late_init", h_pthread_late_init}, {"_mach_init", h_zero}, {"__pthread_yield_to_enqueuer_4dispatch", h_zero},
         {"__pthread_mutex_enable_legacy_mode", h_zero}, {"_pthread_prefer_alternate_cluster_self", h_zero},
         {"_pthread_create", h_pthread_create}, {"_pthread_create_suspended_np", h_pthread_create},
         {"_pthread_create_from_mach_thread", h_pthread_create}, {"_pthread_create_with_workgroup_np", h_pthread_create_with_workgroup},

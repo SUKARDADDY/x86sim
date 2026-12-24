@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <mutex>
 #include <set>
+#include <unordered_set>
 #include <map>
 #include <tuple>
 #include <algorithm>
@@ -64,6 +65,17 @@ Name keep_name(std::string_view n) {
     return name;
 }
 
+// Where threads wait: run loops, workers and timers (Thunk::waits)
+static bool waits_in(std::string_view name) {
+    static constexpr std::string_view w[] = {
+        "_mach_msg", "_mach_msg_overwrite", "_mach_msg_trap", "_mach_msg_overwrite_trap", "_mach_msg2_trap", "_mach_msg2_internal",
+        "_mach_msg_server", "_kevent", "_kevent64", "_kevent_qos", "_kevent_id", "_semaphore_wait", "_semaphore_wait_trap",
+        "_semaphore_timedwait", "_semaphore_timedwait_trap", "___psynch_cvwait", "___ulock_wait", "___ulock_wait2", "___semwait_signal",
+        "___semwait_signal_nocancel", "___workq_kernreturn", "_pthread_cond_wait", "_pthread_cond_timedwait",
+        "_pthread_cond_timedwait_relative_np", "_select", "_select$DARWIN_EXTSN", "___select", "_poll", "___poll_nocancel", "_read",
+        "___read_nocancel", "_recvmsg", "_recvfrom", "_accept", "_sigwait", "___sigwait", "_sigsuspend", "___sigsuspend"};
+    return std::find(std::begin(w), std::end(w), name) != std::end(w);
+}
 u32 add_thunk(Name name, Handler fn, const void *native, int nfixed) {
     std::lock_guard<std::mutex> lock(g_thunks_mu);
     u32 i = g_n_thunks.load(std::memory_order_relaxed);
@@ -73,7 +85,7 @@ u32 add_thunk(Name name, Handler fn, const void *native, int nfixed) {
         i++;
     }
     if (i >= kMaxThunks) die("too many thunks");
-    g_thunks[i] = {fn, native, name, nfixed};
+    g_thunks[i] = {fn, native, name, nfixed, waits_in(name.c_str())};
     emit_stub(&g_stub_page[2 * i], i);
     g_n_thunks.store(i + 1, std::memory_order_release);
     return i;

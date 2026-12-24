@@ -213,6 +213,9 @@ Darling's per-process buffers. Before RAM 15 the native guest heap (`linux/arm64
 MB: zero on free memset free 5-32 KB blocks (now their whole pages are given back), and a large `calloc` memset its
 fresh mapping.
 
+How much of the guest heap is in use, per process: `X86SIM_A64_MEMLOG=<s>` (or a queued SIGUSR1) logs a `memlog: gheap`
+line: slabs taken, free in them, given back so far, in thread caches, large blocks, and the largest size classes.
+
 ## Web Inspector
 
 Safari's pages and apps' web views can be inspected as from Safari's Develop menu on a Mac: WebKit's own Web
