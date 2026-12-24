@@ -399,8 +399,9 @@ publish wakes Linux readers through a futex on the ring's seq word (ring version
   either turns it off), as on Apple's simulator, where the render server cannot start a frame before a swapchain surface
   is free. Without it the render server encoded frames as fast as the CPU went and a slow GPU built up a queue of about
   half a second, most of it frames that were then dropped.
-- **Pacing**: a completed present is published at the next refresh slot (`SIMFB_HZ`, default 60; 0 = at once); a newer
-  ready present replaces one still waiting.
+- **Pacing**: a present returns to the render server at the next refresh slot (`SIMFB_HZ`, default 60; 0 = at once), so
+  it draws no more frames than are shown; a completed one is published at the next slot, and a newer ready one replaces
+  one still waiting.
 - **Repeated frames**: a present equal to the latest frame is not copied (visionOS composites a still scene at
   60 fps); the latest slot is republished at most once a second. The ring has 3 slots, and after
   `SIMFB_RING_IDLE_MS` (default 1500) without a new frame the slots other than the latest are given back to the

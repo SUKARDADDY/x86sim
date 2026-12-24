@@ -29,7 +29,10 @@ on the global queue's threads.
   previous one is on the GPU: on Dozen (WSL 2, Intel Arc) the app-close animation went from 34 to 25 ms a frame, at most
   one frame more of latency. So the boot sets 2 when the phone's GPU helper serves on Dozen (`boot/mod.rs`
   `gpu_defaults`, from mtlvk's `.gpu` record) and the user set none.
-- **Pacing.** A present whose GPU work is done is published at the next refresh slot after the previous publish
+- **Pacing.** `SFBSwapchainSwapSubmit` returns in the next refresh slot after the last one's, as a present that waits
+  for vsync. CoreAnimation starts a frame for every commit as it comes and keeps the refresh only between the frames of
+  its own animations, so a dragged app had more frames drawn than shown. The first frame after a pause does not wait.
+  A present whose GPU work is done is published at the next refresh slot after the previous publish
   (`SIMFB_HZ`, default 60; 0 publishes at once); a newer ready present replaces one still waiting (counted as
   superseded).
 
