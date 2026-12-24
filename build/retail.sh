@@ -99,6 +99,8 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	# reims-vgpu's Cargo.toml takes metal2vulkan from ../metal2vulkan: x86Sim's, at the commit this tree pins, made anew
 	# when that changes (iDroid's own copy, an earlier build's, goes too: it has no stamp)
 	M2V=$GS/metal2vulkan
+	# (CI checks it out only where it builds mtlvk too)
+	[ -e "$X/external/metal2vulkan/Cargo.toml" ] || git -C "$X" submodule update --init --depth 1 external/metal2vulkan
 	m2v_rev=$(git -C "$X" rev-parse HEAD:external/metal2vulkan)
 	if [ "$(cat "$M2V/.x86sim-stamp" 2>/dev/null)" != "$m2v_rev" ]; then
 		rm -rf "$M2V.new"
