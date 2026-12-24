@@ -44,7 +44,7 @@ bool enabled() {
         const char *e = getenv("X86SIM_A64_SWIFT_CONF_NATIVE");
         if (e && atoi(e) == 0) return false;
         kNextSection = swift_text_find(kExpect, nullptr, sizeof kExpect / 4);
-        if (!kNextSection) { logf("swift conformance step: code not found in libswiftCore; not used"); return false; }
+        if (!patch_found("libswiftCore conformance scan", kNextSection)) return false;
         kStep = kNextSection + 0x3c;
         kMatch = kNextSection + 0x6c;
         const u32 beq = swift_text_word(kNextSection + 0x10);  // b.eq kDone
@@ -229,6 +229,8 @@ const Index *index_for(u64 base, u64 count, Hazard &h) {
     reclaim_locked();
     return n;
 }
+
+bool swiftconf_found() { return enabled(); }
 
 std::optional<u32> swiftconf_read_code(u64 a) {
     // The search reads libswiftCore's whole __TEXT (4.9 MB), and a process on the AOT image rarely translates any of it:

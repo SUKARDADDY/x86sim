@@ -167,7 +167,7 @@ bool enabled() {
         const char *e = getenv("X86SIM_A64_SWIFT_TYPE_NATIVE");
         if (e && atoi(e) == 0) return false;
         kBase = swift_text_find(kLoop, kLoopMask, sizeof kLoop / 4);
-        if (!kBase) { logf("swift type scan step: code not found in libswiftCore; not used"); return false; }
+        if (!patch_found("libswiftCore type scan", kBase)) return false;
         return true;
     }();
     return ok;
@@ -331,6 +331,8 @@ u64 index_next(u64 pos, const Want &w) {
     return best;
 }
 }  // namespace
+
+bool swifttype_found() { return enabled(); }
 
 std::optional<u32> swifttype_read_code(u64 a) {
     // as swiftconf_read_code: the search waits for the step's own word (ldrsw x8, [x27])
