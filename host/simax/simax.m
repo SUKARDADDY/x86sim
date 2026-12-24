@@ -68,8 +68,8 @@ void simax_log(const char* fmt, ...) {
 // Accessibility bundles. Without them UIKit answers only for its own controls: SpringBoard's icons, SwiftUI views and
 // most system UI have no labels. UIKit loads them at launch when accessibility automation is on (what XCUITest turns
 // on); a running process loads them when the AX preference changes. We turn automation on the first time a process is
-// asked for its tree, so a phone nobody inspects pays nothing. The two settings are the device's preferences (every app
-// launched afterwards gets the bundles too): the boot turns them off again at the next boot.
+// asked for its tree, so a phone nobody inspects pays nothing. The two settings are the device's preferences: they go
+// off again once the bundles are in (ax_settings_back), and at the next boot if the process ended before that.
 //
 // Whether UIKit's accessibility bundle is in this process (an image .../AccessibilityBundles/UIKit.axbundle/UIKit)
 static bool uikit_ax_loaded(void) {
@@ -93,6 +93,35 @@ static int ax_initial_load_finished(void) {
 	return ((BOOL(*)(id, SEL))objc_msgSend)(l, fin) ? 1 : 0;
 }
 
+// The device's two accessibility settings, off again once this process has its bundles: they stay loaded, and nothing
+// here reads the settings after that. While they were left on, every app launched later loaded all its bundles
+// too (~150 images, ~19 MB of memory of its own each, a tenth of its launch's CPU time), also on a phone where only
+// `x86sim wait home` had ever looked at SpringBoard. Only the process that found them off turns them off: when
+// something else has them on (XCTest, Settings), they stay. Two processes asked at once: the one that finishes first
+// turns them off, the other sees that before its own bundles are in, turns them on again and is then the one that does.
+static void ax_settings_back(int (*app)(void), int (*autom)(void), void (*set_app)(int), void (*set_auto)(int), bool ours, uint32_t images, uint64_t since, uint64_t until) {
+	uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+	uint32_t n = _dyld_image_count();
+	if (n != images) images = n, since = now;
+	// (quiet for 2 s: bundles of frameworks that load with the first screen come later than AXCodeLoader's first round)
+	bool done = now - since >= 2 * NSEC_PER_SEC && uikit_ax_loaded();
+	if (!done && now < until) {
+		if (!app() || !autom()) {
+			set_app(1);
+			set_auto(1);
+			ours = true;
+		}
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+			ax_settings_back(app, autom, set_app, set_auto, ours, images, since, until);
+		});
+		return;
+	}
+	if (!ours) return;
+	set_auto(0);
+	set_app(0);
+	simax_log("ax: settings off again, the bundles stay (%s)", done ? "all in" : "timed out");
+}
+
 // true when this call turned accessibility on in a process that had no bundles yet: they load asynchronously, on the
 // main queue, so an answer taken now comes before they labelled anything (tree() waits for them). A process launched
 // while the settings were already on (every app after the phone's first inspection) loaded them at launch.
@@ -102,11 +131,19 @@ static bool load_ax(void) {
 	void* h = dlopen("/usr/lib/libAccessibility.dylib", RTLD_LAZY);
 	void (*set_auto)(int) = h ? dlsym(h, "_AXSSetAutomationEnabled") : NULL;
 	void (*set_app)(int) = h ? dlsym(h, "_AXSApplicationAccessibilitySetEnabled") : NULL;
+	int (*app)(void) = h ? dlsym(h, "_AXSApplicationAccessibilityEnabled") : NULL;
+	int (*autom)(void) = h ? dlsym(h, "_AXSAutomationEnabled") : NULL;
+	bool ours = app && autom && !app() && !autom();
 	if (set_app) set_app(1);
 	if (set_auto) set_auto(1);
 	// UIKit's own initializer re-reads the settings and loads the bundles for UIKit and this process's frameworks
 	void (*init)(void) = dlsym(RTLD_DEFAULT, "_UIAccessibilityInitialize");
 	if (init) init();
+	if (app && autom && set_app && set_auto) {
+		uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+		uint32_t images = _dyld_image_count();
+		dispatch_async(dispatch_get_main_queue(), ^{ ax_settings_back(app, autom, set_app, set_auto, ours, images, now, now + 20 * NSEC_PER_SEC); });
+	}
 	simax_log("ax: automation %p app %p init %p, bundles before: %s", set_auto, set_app, init, had ? "yes" : "no");
 	return !had;
 }
