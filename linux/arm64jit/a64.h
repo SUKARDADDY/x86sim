@@ -417,6 +417,14 @@ void register_stub_symbols(const std::string &file, std::vector<std::pair<u64, s
 std::string where(u64 guest_addr);  // file+offset (non-cache) or "cache"
 [[noreturn]] void die(const char *fmt, ...);
 void logf(const char *fmt, ...);
+// A place in Apple's code that x86sim replaces or steps into: was it found in this runtime? A miss is logged. X86SIM_A64_PATCHES=1 logs
+// all of them, those that are only looked for when a process gets there too (tests/arm64/patches.sh prints a table of the runtimes)
+bool patch_found(const char *what, bool found);
+bool patch_report();
+bool swiftconf_found();  // the ones looked for late (the cache is mapped)
+bool swifttype_found();
+bool astc_found();
+bool lzfse_found();
 extern bool g_trace;
 std::string guest_format(const char *fmt, const u64 *slot);  // printf with Apple arm64 vararg slots
 

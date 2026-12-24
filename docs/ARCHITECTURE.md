@@ -90,7 +90,9 @@ Inside libarm64jit (`linux/arm64jit`):
   `h_xnu_syscall` (`handlers.cpp`) runs with XNU's register and carry-flag convention; `xnulog.cpp` logs those calls
   with their arguments and results (`X86SIM_A64_SYSCALL_LOG`, docs/DEBUGGING.md).
 - `objc.cpp`: an inline x86 `objc_msgSend` cache probe emitted when `_objc_msgSend` is translated.
-- `dyldsim.cpp`: native shortcuts applied to `dyld_sim` before it runs (`X86SIM_A64_DYLD_NATIVE=0` turns them off).
+- `dyldsim.cpp`: native shortcuts applied to `dyld_sim` before it runs. Like every place in Apple's code that x86sim replaces
+  or steps into, they are found by their code. `tests/arm64/patches.sh` prints which ones each installed runtime has: run it
+  when a new runtime comes out (`X86SIM_A64_PATCHES=1` logs them for one process).
   `X86SIM_A64_DYLD_ROUTINES=0` keeps only Apple's trie and string routines (ours: `dyldsim.s`, `guest_strings.h`);
   `X86SIM_A64_DYLD_SCAN_VERIFY=1` also walks the loaded libraries that the scan index skips and logs a match among them.
 - `atlas.cpp`: the compact image info ("atlas") a Mac's host dyld keeps for every process, written for
@@ -295,7 +297,7 @@ differs from iOS:
 - **Libraries built like device ones**: libdispatch receives large messages with `mach_msg2` and an aux buffer
   (Darling's `mach_msg2_internal` counts receive vectors). The translator's patches into Apple code find their
   targets by the code around them, not iOS offsets: libobjc's `_collecting_in_critical` and BackBoardServices' UI
-  sensor connect (objc.cpp), dyld_sim's `matchesPath` install-name call (dyldsim.cpp).
+  sensor connect (objc.cpp), dyld_sim's loops over the loaded libraries (dyldsim.cpp).
 - **Placement and training**: `placement-24K150.txt` / `placement-24S118.txt` place every non-cache Mach-O the
   runtime ships (small enough to fit the window whole); `training-<build>.x86t` as for iOS.
 - **Input**: Apple TV has no touchscreen; tvOS takes the hardware keyboard as the remote (arrows, return = select,

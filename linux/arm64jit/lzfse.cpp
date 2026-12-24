@@ -100,19 +100,31 @@ void lzfse_prepare(const std::string &cache_path) {
     }
 }
 
+// The entries start with the instructions their handlers stand in for; a stream is replaced whole or not at all
+static bool streams_found() {
+    auto is = [](u64 a, u32 w) { return a && GuestThread::rd<u32>(a) == w; };
+    static const bool ok = patch_found("libcompression streams", is(g_sinit, kCmpW2) && is(g_sreinit, kCmpW2) && is(g_sproc, kLdrX8X0) && is(g_sdestroy, kLdrX8X0));
+    return ok;
+}
+static bool buffers_found() {
+    static const bool ok = [] {
+        if (g_cdb) g_cdb_word = GuestThread::rd<u32>(g_cdb);
+        if (g_ldb) g_ldb_word = GuestThread::rd<u32>(g_ldb);  // not exported in 27.x
+        return patch_found("libcompression buffer decode", is_stp_pre_sp(g_cdb_word) && (!g_ldb || is_stp_pre_sp(g_ldb_word)));
+    }();
+    return ok;
+}
+bool lzfse_found() { return streams_found() & buffers_found(); }
+
 std::optional<u32> lzfse_read_code(u64 a) {
     if (!a || !mode()) return std::nullopt;
     if (a == g_sinit || a == g_sreinit || a == g_sproc || a == g_sdestroy) {
         if (mode() != 1) return std::nullopt;  // verify covers the buffer calls only
-        const u32 want = (a == g_sinit || a == g_sreinit) ? kCmpW2 : kLdrX8X0;
-        if (GuestThread::rd<u32>(a) != want) return std::nullopt;
+        if (!streams_found()) return std::nullopt;
         return 0xd4000001u | ((a == g_sinit ? kLzfseSvcInit : a == g_sreinit ? kLzfseSvcReinit : a == g_sproc ? kLzfseSvcProc
                                                                                                         : kLzfseSvcDestroy) << 5);
     }
-    if (a != g_cdb && a != g_ldb) return std::nullopt;
-    u32 &w = a == g_cdb ? g_cdb_word : g_ldb_word;
-    if (!w) w = GuestThread::rd<u32>(a);
-    if (!is_stp_pre_sp(w)) return std::nullopt;
+    if ((a != g_cdb && a != g_ldb) || !buffers_found()) return std::nullopt;
     return 0xd4000001u | ((a == g_cdb ? kLzfseSvcA : kLzfseSvcB) << 5);
 }
 

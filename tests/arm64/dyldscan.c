@@ -5,7 +5,7 @@
 // Cases (argument; default: both, in this order):
 //   garbage   the image's header says 0x7fffffff load commands, the first one 0x7ff00000 bytes long. dyld walks load
 //             commands within sizeofcmds and stops at a malformed one: the second dlopen of the image's path must
-//             give the first one's handle (as Apple's dyld_sim: X86SIM_A64_DYLD_SCAN=0 X86SIM_A64_DYLD_NATIVE=0)
+//             give the first one's handle (as Apple's dyld_sim: X86SIM_A64_DYLD_SCAN=0)
 //   noaccess  the header's page is PROT_NONE: dyld's own code reads it (another path variant's install name) and
 //             faults; that fault must reach this process's handler as a guest signal, as with Apple's dyld_sim
 // Each case loads its own copy of the library (dyldscan-<case>.dylib in $TMPDIR, copied from gcsuspend-lib.dylib next
