@@ -1,61 +1,74 @@
 // Speed 6: arm64 versions of the hottest pure libsystem_platform exports, run as guest code under the JIT instead of
 // an svc to Darling's x86 libsystem. An svc round trip costs ~40-60 ns (leaves the JIT's run loop, X86SIM_A64_SVCBENCH);
-// these take ~10-15 ns for typical short strings. memmove/bzero hand sizes >= 256 bytes to the native function
-// (the `svc #0` in their code is patched to that thunk). Preferences calls these ~50M times in a Settings open.
-// Sources: tests/arm64/guestlibc/*.s (llvm-mc -triple=aarch64). X86SIM_A64_GUEST_LIBC=0 keeps every one native;
-// X86SIM_A64_GUESTLIB_TEST=1 runs a randomized comparison against glibc and exits.
+// these take ~5-15 ns for typical short strings. memmove/bzero hand sizes >= 256 bytes to the native function, memchr what is
+// left after 256 (the `svc #0` in their code is patched to that thunk). Preferences calls these ~50M times in a Settings open.
+// 16 bytes at a time: cmeq + shrn #4 gives a 64-bit mask with 4 bits per byte. Its lowest set bit is found with sub / bic / clz,
+// not rbit / clz: the translator writes rbit out in shifts and masks.
+// Sources: tests/arm64/guestlibc/*.s (llvm-mc -triple=aarch64), at most 64 words each. X86SIM_A64_GUEST_LIBC=0 keeps every one
+// native; X86SIM_A64_GUESTLIB_TEST=1 compares them with glibc and exits.
 #include "a64.h"
+#include "guest_strings.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <sys/mman.h>
+#include <utility>
+#include <vector>
 
 namespace a64 {
 
 static const uint32_t kMemmove[] = {
-    0xf104005fu, 0x54000422u, 0xaa0003e3u, 0xb40003c2u, 0xeb01007fu, 0x54000229u, 0x8b020024u, 0xeb04007fu,
-    0x540001c2u, 0x8b020021u, 0x8b020063u, 0xf100205fu, 0x540000a3u, 0xf85f8c25u, 0xf81f8c65u, 0xd1002042u,
-    0x17fffffbu, 0xb4000202u, 0x385ffc25u, 0x381ffc65u, 0xd1000442u, 0x17fffffcu, 0xf100205fu, 0x540000a3u,
-    0xf8408425u, 0xf8008465u, 0xd1002042u, 0x17fffffbu, 0xb40000a2u, 0x38401425u, 0x38001465u, 0xd1000442u,
-    0x17fffffcu, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
+    0x8b020024u, 0x8b020005u, 0xf100405fu, 0x54000443u, 0xf100805fu, 0x540000c8u, 0x3dc00020u, 0x3cdf0081u,
+    0x3d800000u, 0x3c9f00a1u, 0xd65f03c0u, 0xf104005fu, 0x540005c2u, 0xad400420u, 0xad7f0c82u, 0xf101005fu,
+    0x54000589u, 0xd1008042u, 0xcb010006u, 0xeb0200dfu, 0x54000123u, 0xaa0003e3u, 0xac810460u, 0xf1008042u,
+    0x54000069u, 0xadc10420u, 0x17fffffcu, 0xad3f0ca2u, 0xd65f03c0u, 0xd1008084u, 0xadbf0ca2u, 0xf1008042u,
+    0x54000069u, 0xadff0c82u, 0x17fffffcu, 0xad000400u, 0xd65f03c0u, 0x361800c2u, 0xf9400023u, 0xf85f8084u,
+    0xf9000003u, 0xf81f80a4u, 0xd65f03c0u, 0x361000c2u, 0xb9400023u, 0xb85fc084u, 0xb9000003u, 0xb81fc0a4u,
+    0xd65f03c0u, 0xb4000102u, 0xd341fc46u, 0x39400023u, 0x38666827u, 0x385ff084u, 0x39000003u, 0x38266807u,
+    0x381ff0a4u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u, 0xad000400u, 0xad3f0ca2u, 0xd65f03c0u,
 };
 static const uint32_t kBzero[] = {
-    0xf104003fu, 0x54000182u, 0xaa0003e3u, 0xf100203fu, 0x54000083u, 0xf800847fu, 0xd1002021u, 0x17fffffcu,
-    0xb4000081u, 0x3800147fu, 0xd1000421u, 0x17fffffdu, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
+    0x8b010003u, 0xf100403fu, 0x54000163u, 0x6f00e400u, 0xf104003fu, 0x540002c2u, 0x3c9f0060u, 0xf1004021u,
+    0x54000240u, 0x3c810400u, 0xf100403fu, 0x54ffff68u, 0xd65f03c0u, 0x36180081u, 0xf900001fu, 0xf81f807fu,
+    0xd65f03c0u, 0x36100081u, 0xb900001fu, 0xb81fc07fu, 0xd65f03c0u, 0xb40000a1u, 0x3900001fu, 0x381ff07fu,
+    0x8b410403u, 0x3900007fu, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
 };
 static const uint32_t kStrcmp[] = {
-    0xb200c3e6u, 0xb201c3e7u, 0x92402c04u, 0xf13fe09fu, 0x54000308u, 0x92402c24u, 0xf13fe09fu, 0x540002a8u,
-    0xf9400002u, 0xf9400023u, 0xcb060044u, 0x8a220084u, 0x8a070084u, 0xca030045u, 0xaa0400a5u, 0xb5000085u,
-    0x91002000u, 0x91002021u, 0x17fffff0u, 0xdac000a5u, 0xdac010a5u, 0x927d08a5u, 0x9ac52442u, 0x9ac52463u,
-    0x12001c42u, 0x12001c63u, 0x4b030040u, 0xd65f03c0u, 0x38401402u, 0x38401423u, 0x7100045fu, 0x7a432040u,
-    0x54fffc40u, 0x4b030040u, 0xd65f03c0u,
-};
-static const uint32_t kMemcmp[] = {
-    0xf100205fu, 0x54000263u, 0xf9400004u, 0xf9400025u, 0xeb05009fu, 0x540000a1u, 0x91002000u, 0x91002021u,
-    0xd1002042u, 0x17fffff7u, 0xca050086u, 0xdac000c6u, 0xdac010c6u, 0x927d08c6u, 0x9ac62484u, 0x9ac624a5u,
-    0x12001c84u, 0x12001ca5u, 0x4b050080u, 0xd65f03c0u, 0xb4000102u, 0x38401404u, 0x38401425u, 0xd1000442u,
-    0x6b05009fu, 0x54ffff60u, 0x4b050080u, 0xd65f03c0u, 0x52800000u, 0xd65f03c0u,
-};
-static const uint32_t kStrlen[] = {
-    0xaa0003e1u, 0xf240083fu, 0x540000a0u, 0x39400022u, 0x340001c2u, 0x91000421u, 0x17fffffbu, 0xb200c3e4u,
-    0xf9400022u, 0xcb040043u, 0x8a220063u, 0xf201c063u, 0x54000061u, 0x91002021u, 0x17fffffau, 0xdac00063u,
-    0xdac01063u, 0x8b430c21u, 0xcb000020u, 0xd65f03c0u,
+    0xaa010004u, 0x92402c84u, 0xf13fc09fu, 0x540002a8u, 0x3dc00000u, 0x3dc00021u, 0x6e218c01u, 0x4e201c21u,
+    0x4e209821u, 0x0f0c8421u, 0x9e660025u, 0xb5000085u, 0x91004000u, 0x91004021u, 0x17fffff2u, 0xd10004a4u,
+    0x8a250085u, 0xdac010a5u, 0xd2800204u, 0xcb450884u, 0x38646802u, 0x38646823u, 0x4b030040u, 0xd65f03c0u,
+    0x38401402u, 0x38401423u, 0x7100045fu, 0x7a432040u, 0x54fffc80u, 0x4b030040u, 0xd65f03c0u,
 };
 
 // Perf 15: the next hottest platform calls of a cold Settings launch (strncmp ~820K, memchr ~210K, strchr ~210K;
-// strnlen) as byte loops (memchr scans 64 bytes, then hands the rest to the native function), and os_unfair_lock's uncontended paths
+// strnlen), and os_unfair_lock's uncontended paths
 // (~2M lock/unlock calls): one exclusive pair on the lock word with the owner value libplatform uses (TSD slot 3, the
 // thread's mach port, shared by the guest and native TSD); contention, waiters or a foreign owner go native (svc #0).
 // Sources: tests/arm64/guestlibc/{strncmp,memchr,strchr,strnlen,unfair_lock,unfair_unlock}.s.
 // X86SIM_A64_GUEST_LOCKS=0 keeps the lock functions native.
-static const uint32_t kStrncmp[] = {0xb4000102u, 0x38401403u, 0x38401424u, 0x6b040065u, 0x540000c1u, 0x34000063u,
-                                    0xf1000442u, 0x54ffff41u, 0x52800000u, 0xd65f03c0u, 0x2a0503e0u, 0xd65f03c0u};
-static const uint32_t kMemchr[] = {0x12001c21u, 0xb4000182u, 0xd2800804u, 0x39400003u, 0x6b01007fu, 0x54000120u, 0x91000400u, 0xf1000442u, 0x540000a0u, 0xf1000484u, 0x54ffff21u, 0xd4000001u, 0xd65f03c0u, 0xd2800000u, 0xd65f03c0u};
-static const uint32_t kStrchr[] = {0x12001c21u, 0x39400003u, 0x6b01007fu, 0x540000a0u, 0x34000063u,
-                                   0x91000400u, 0x17fffffbu, 0xd2800000u, 0xd65f03c0u};
-static const uint32_t kStrnlen[] = {0xaa0003e2u, 0xb40000c1u, 0x39400043u, 0x34000083u, 0x91000442u,
-                                    0xf1000421u, 0x54ffff81u, 0xcb000040u, 0xd65f03c0u};
+static const uint32_t kStrncmp[] = {
+    0xb4000482u, 0xaa010004u, 0x92402c84u, 0xf13fc09fu, 0x54000328u, 0x3dc00000u, 0x3dc00021u, 0x6e218c01u,
+    0x4e201c21u, 0x4e209821u, 0x0f0c8421u, 0x9e660025u, 0xb50000c5u, 0x91004000u, 0x91004021u, 0xf1004042u,
+    0x54fffe28u, 0x14000013u, 0xd10004a4u, 0x8a250085u, 0xdac010a5u, 0xd2800204u, 0xcb450884u, 0xeb02009fu,
+    0x54000182u, 0x38646803u, 0x38646824u, 0x4b040060u, 0xd65f03c0u, 0x38401403u, 0x38401424u, 0x7100047fu,
+    0x7a442060u, 0x540000a1u, 0xf1000442u, 0x54fffbc1u, 0x52800000u, 0xd65f03c0u, 0x4b040060u, 0xd65f03c0u,
+};
+static const uint32_t kMemchr[] = {
+    0xb4000482u, 0x4e010c22u, 0x927cec08u, 0x3dc00100u, 0x6e228c00u, 0x0f0c8400u, 0x9e660009u, 0xd37ef40au,
+    0x9aca2529u, 0x9aca2129u, 0xab02000bu, 0xda9f316bu, 0xd280020cu, 0xb5000169u, 0x91004108u, 0xeb0b011fu,
+    0x54000282u, 0xd100058cu, 0xb40001ccu, 0x3dc00100u, 0x6e228c00u, 0x0f0c8400u, 0x9e660009u, 0xb4fffee9u,
+    0xd100052au, 0x8a29014au, 0xdac0114au, 0x91004108u, 0xcb4a0900u, 0xeb0b001fu, 0x9a9f3000u, 0xd65f03c0u,
+    0xaa0803e0u, 0xcb080162u, 0xd4000001u, 0xd65f03c0u, 0xd2800000u, 0xd65f03c0u,
+};
+static const uint32_t kStrchr[] = {
+    0x4e010c22u, 0x927cec08u, 0x3dc00100u, 0x4e209801u, 0x6e228c00u, 0x4ea11c00u, 0x0f0c8400u, 0x9e660009u,
+    0xd37ef40au, 0x9aca2529u, 0x9aca2129u, 0xb5000109u, 0x3cc10d00u, 0x4e209801u, 0x6e228c00u, 0x4ea11c00u,
+    0x0f0c8400u, 0x9e660009u, 0xb4ffff49u, 0xd100052au, 0x8a29014au, 0xdac0114au, 0x91004108u, 0xcb4a0900u,
+    0x39400009u, 0x6b21013fu, 0x9a9f0000u, 0xd65f03c0u,
+};
 static const uint32_t kUnfairLock[] = {0xd53bd068u, 0xb9401909u, 0x885ffc0au, 0x3500008au, 0x880b7c09u,
                                        0x35ffffabu, 0xd65f03c0u, 0xd5033f5fu, 0xd4000001u, 0xd65f03c0u};
 static const uint32_t kUnfairUnlock[] = {0xd53bd068u, 0xb9401909u, 0x885f7c0au, 0x6b09015fu, 0x54000081u, 0x880bfc1fu,
@@ -119,8 +132,74 @@ size_t emit_guest_libc(const std::string &n, uint32_t *o, u32 slow) {
     return f->n;
 }
 
+// X86SIM_A64_GUESTLIB_TEST=1: the string functions against glibc, on strings that start or end 0 to 16 bytes from an unmapped page,
+// at every length up to 100. Returns the number of wrong answers.
+static int test_strings(const std::function<u64(const char *, u64, u64, u64)> &call) {
+    constexpr size_t kPage = 0x4000;
+    auto page = [] {
+        auto *m = (uint8_t *)mmap(nullptr, 3 * kPage, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        mprotect(m + kPage, kPage, PROT_READ | PROT_WRITE);
+        return m + kPage;
+    };
+    uint8_t *const a = page(), *const b = page();
+    std::vector<uint8_t> ref(kPage);
+    int bad = 0;
+    auto sign = [](int v) { return (u64)(v < 0 ? -1 : v > 0); };
+    for (u64 p : {(u64)0, (u64)(a + kPage)})  // length 0: nothing may be read or written
+        for (const char *name : {"strnlen", "memchr", "memcmp", "strncmp", "memmove", "bzero"}) {
+            const bool two = !strcmp(name, "memcmp") || !strcmp(name, "strncmp") || !strcmp(name, "memmove");
+            const u64 r = call(name, p, two ? p : 0, 0);
+            if (r != (strcmp(name, "memmove") && strcmp(name, "bzero") ? 0 : p)) bad++, fprintf(stderr, "%s: %#lx for length 0 at %#lx\n", name, (unsigned long)r, (unsigned long)p);
+        }
+    for (int round = 0; round < 8; round++) for (size_t len = 0; len <= 100; len++) for (size_t gap = 0; gap < 17; gap++) {
+        auto check = [&](const char *name, u64 got, u64 want) {
+            if (got != want && bad++ < 10) fprintf(stderr, "%s: length %zu, %zu from the page's %s: %#lx, not %#lx\n", name, len, gap, round & 1 ? "end" : "start", (unsigned long)got, (unsigned long)want);
+        };
+        const size_t gap2 = gap * 5 & 15;
+        uint8_t *s = round & 1 ? a + kPage - gap - len - 1 : a + gap, *q = round & 1 ? b + kPage - gap2 - len - 1 : b + gap2;
+        for (size_t i = 0; i <= len; i++) s[i] = round & 2 ? 1 + random() % 255 : "\x01\x80\xff\x7f"[random() % 4];
+        const uint8_t last = s[len], some = s[random() % (len + 1)];
+        check("strnlen", call("strnlen", (u64)s, len + 1, 0), len + 1);  // no NUL up to the limit
+        for (int c : {(int)some, some | 0x500, 0, (int)(random() % 256)})
+            check("memchr", call("memchr", (u64)s, c, len + 1), (u64)memchr(s, c, len + 1));
+        for (u64 n : {(u64)SIZE_MAX, (u64)SIZE_MAX - (u64)s, (u64)1 << 63}) check("memchr", call("memchr", (u64)s, some, n), (u64)memchr(s, some, len + 1));
+        s[len] = 0;
+        check("strlen", call("strlen", (u64)s, 0, 0), len);
+        for (u64 n : {(u64)0, (u64)1, (u64)len / 2, (u64)len, (u64)len + 1, (u64)len + 9, (u64)SIZE_MAX, (u64)SIZE_MAX - (u64)s})
+            check("strnlen", call("strnlen", (u64)s, n, 0), std::min<u64>(len, n));
+        for (int c : {(int)some, some | 0x500, 0, (int)(random() % 256)}) check("strchr", call("strchr", (u64)s, c, 0), (u64)strchr((char *)s, c));
+        for (int k = 0; k < 4; k++) {  // equal, two with another byte, one that ends early
+            const size_t at = random() % (len + 1);
+            memcpy(q, s, len + 1);
+            if (k && at < len) q[at] = k == 3 ? 0 : 1 + random() % 255;
+            for (auto [x, y] : {std::pair(s, q), std::pair(q, s)}) {
+                check("strcmp", sign((int)call("strcmp", (u64)x, (u64)y, 0)), sign(strcmp((char *)x, (char *)y)));
+                for (size_t n : {(size_t)0, at, at + 1, len, len + 1}) {
+                    check("memcmp", sign((int)call("memcmp", (u64)x, (u64)y, n)), sign(memcmp(x, y, n)));
+                    check("strncmp", sign((int)call("strncmp", (u64)x, (u64)y, n)), sign(strncmp((char *)x, (char *)y, n)));
+                }
+                check("strncmp", sign((int)call("strncmp", (u64)x, (u64)y, SIZE_MAX)), sign(strcmp((char *)x, (char *)y)));
+            }
+        }
+        s[len] = last;
+        // up to 300 bytes (256 and more are the native function's), overlapping in both directions
+        const size_t n = len < 100 ? len : 100 + random() % 200, off = random() % (n + 2);
+        uint8_t *lo = round & 1 ? a + kPage - gap - n - off : a + gap, *hi = lo + off;
+        if (random() % 2) std::swap(lo, hi);
+        for (size_t i = 0; i < kPage; i++) a[i] = (uint8_t)(i * 7 + i / 251 + round);
+        memcpy(ref.data(), a, kPage);
+        memmove(&ref[lo - a], &ref[hi - a], n);
+        check("memmove", call("memmove", (u64)lo, (u64)hi, n), (u64)lo);
+        check("memmove", memcmp(ref.data(), a, kPage), 0);
+        memset(&ref[lo - a], 0, n);
+        call("bzero", (u64)lo, n, 0);
+        check("bzero", memcmp(ref.data(), a, kPage), 0);
+    }
+    return bad;
+}
+
 // X86SIM_A64_SVCBENCH=n: time n calls of strlen through its svc thunk and as guest code, then exit.
-// X86SIM_A64_GUESTLIB_TEST=1: compare each guest function with glibc on random inputs, then exit.
+// X86SIM_A64_GUESTLIB_TEST=1: compare the string and QoS functions with the native ones, then exit.
 void svc_bench(GuestThread &t) {
     const char *e = getenv("X86SIM_A64_SVCBENCH");
     const bool test = getenv("X86SIM_A64_GUESTLIB_TEST") != nullptr;
@@ -153,74 +232,32 @@ void svc_bench(GuestThread &t) {
     }
     if (test) {
         srandom(1);
-        auto *buf = (unsigned char *)mmap(nullptr, 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        auto *ref = (unsigned char *)malloc(0x10000);
-        int bad = 0, runs = 0;
-        auto sgn = [](long v) { return v < 0 ? -1 : v > 0; };
-        for (int it = 0; it < 20000; it++) {
-            for (int i = 0; i < 0x10000; i++) buf[i] = (unsigned char)(random() % 4 ? 'a' + random() % 3 : 0);
-            // strings end near page ends too (page-crossing guard)
-            const u64 a = random() % 2 ? 0x1000 - 1 - random() % 24 : random() % 0xf000, b = random() % 2 ? 0x2000 - 1 - random() % 24 : random() % 0xf000;
-            buf[0xffff] = 0;
-            const size_t n = random() % 4 ? random() % 40 : random() % 600;
-            runs++;
-            {  // strlen
-                u64 r = t.call(at[5], (u64[]){(u64)(buf + a)}, 1).rax;
-                if (r != strlen((char *)buf + a)) { bad++; fprintf(stderr, "strlen mismatch at %#lx\n", (unsigned long)a); }
+        int bad = test_strings([&](const char *name, u64 a, u64 b, u64 c) {
+            size_t k = 0;
+            while (strcmp(kFns[k].name + sizeof "__platform_" - 1, name)) k++;
+            return t.call(at[k], (u64[]){a, b, c}, 3).rax;
+        });
+        for (int it = 0; it < 20000 && bad <= 10; it++) {
+            // Perf 18: QoS encode/decode against Darling's native functions
+            static auto *nenc = (u64 (*)(u32, int, u64))dsym("_pthread_qos_class_encode");
+            static auto *ndec = (u32 (*)(u64, int *, u64 *))dsym("_pthread_qos_class_decode");
+            static const u32 qcs[] = {0, 5, 9, 0x11, 0x15, 0x19, 0x21, 7, 0x40};
+            const u32 qc = qcs[random() % 9];
+            const int rel = (int)(random() % 24) - 20;
+            const u64 fl = ((u64)random() << 32) ^ (u64)random();
+            if (nenc) {
+                const u64 g = t.call(at[13], (u64[]){qc, (u64)(u32)rel, fl}, 3).rax, n = nenc(qc, rel, fl);
+                if (g != n) { bad++; fprintf(stderr, "qos_encode mismatch qc %#x rel %d flags %#lx: %#lx vs %#lx\n", qc, rel, (unsigned long)fl, (unsigned long)g, (unsigned long)n); }
             }
-            {  // strcmp: make b a near copy of a sometimes
-                if (random() % 2) { size_t l = strlen((char *)buf + a); if (b + l + 1 < 0xffff && (b > a + l || b + l < a)) { memcpy(buf + b, buf + a, l + 1); if (l && random() % 2) buf[b + random() % l] ^= 1; } }
-                long r = (int)t.call(at[3], (u64[]){(u64)(buf + a), (u64)(buf + b)}, 2).rax;
-                if (sgn(r) != sgn(strcmp((char *)buf + a, (char *)buf + b))) { bad++; fprintf(stderr, "strcmp mismatch %#lx %#lx\n", (unsigned long)a, (unsigned long)b); }
+            if (ndec) {
+                u64 pp = random() % 2 ? (nenc ? nenc(qc, rel, fl) : 0) : (((u64)random() << 32) ^ (u64)random());
+                if (random() % 2) pp &= 0xffffffffull;
+                int gr = -99, nr = -99; u64 gf = 1, nf = 1;
+                const u32 g = (u32)t.call(at[14], (u64[]){pp, (u64)&gr, (u64)&gf}, 3).rax, n = ndec(pp, &nr, &nf);
+                if (g != n || gr != nr || gf != nf) { bad++; fprintf(stderr, "qos_decode mismatch pp %#lx: %#x/%d/%#lx vs %#x/%d/%#lx\n", (unsigned long)pp, g, gr, (unsigned long)gf, n, nr, (unsigned long)nf); }
             }
-            if (a + n < 0x10000 && b + n < 0x10000) {  // memcmp
-                long r = (int)t.call(at[4], (u64[]){(u64)(buf + a), (u64)(buf + b), n}, 3).rax;
-                if (sgn(r) != sgn(memcmp(buf + a, buf + b, n))) { bad++; fprintf(stderr, "memcmp mismatch %#lx %#lx %zu\n", (unsigned long)a, (unsigned long)b, n); }
-                // memmove (overlapping both ways) against glibc on a copy
-                memcpy(ref, buf, 0x10000);
-                memmove(ref + b, ref + a, n);
-                u64 r2 = t.call(at[0], (u64[]){(u64)(buf + b), (u64)(buf + a), n}, 3).rax;
-                if (r2 != (u64)(buf + b) || memcmp(ref, buf, 0x10000)) { bad++; fprintf(stderr, "memmove mismatch %#lx %#lx %zu\n", (unsigned long)b, (unsigned long)a, n); }
-                memset(ref + a, 0, n);
-                t.call(at[2], (u64[]){(u64)(buf + a), n}, 2);
-                if (memcmp(ref, buf, 0x10000)) { bad++; fprintf(stderr, "bzero mismatch %#lx %zu\n", (unsigned long)a, n); }
-            }
-            {  // Perf 15: strncmp, memchr, strchr, strnlen
-                const size_t m = random() % 48;
-                long r = (int)t.call(at[6], (u64[]){(u64)(buf + a), (u64)(buf + b), m}, 3).rax;
-                if (sgn(r) != sgn(strncmp((char *)buf + a, (char *)buf + b, m))) { bad++; fprintf(stderr, "strncmp mismatch %#lx %#lx %zu\n", (unsigned long)a, (unsigned long)b, m); }
-                const int c = random() % 2 ? 'a' + random() % 3 : 0;
-                if (a + n < 0x10000) {
-                    u64 r2 = t.call(at[7], (u64[]){(u64)(buf + a), (u64)c, n}, 3).rax;
-                    if (r2 != (u64)memchr(buf + a, c, n)) { bad++; fprintf(stderr, "memchr mismatch %#lx %d %zu\n", (unsigned long)a, c, n); }
-                }
-                u64 r3 = t.call(at[8], (u64[]){(u64)(buf + a), (u64)c}, 2).rax;
-                if (r3 != (u64)strchr((char *)buf + a, c)) { bad++; fprintf(stderr, "strchr mismatch %#lx %d\n", (unsigned long)a, c); }
-                u64 r4 = t.call(at[9], (u64[]){(u64)(buf + a), m}, 2).rax;
-                if (r4 != strnlen((char *)buf + a, m)) { bad++; fprintf(stderr, "strnlen mismatch %#lx %zu\n", (unsigned long)a, m); }
-            }
-            {  // Perf 18: QoS encode/decode against Darling's native functions
-                static auto *nenc = (u64 (*)(u32, int, u64))dsym("_pthread_qos_class_encode");
-                static auto *ndec = (u32 (*)(u64, int *, u64 *))dsym("_pthread_qos_class_decode");
-                static const u32 qcs[] = {0, 5, 9, 0x11, 0x15, 0x19, 0x21, 7, 0x40};
-                const u32 qc = qcs[random() % 9];
-                const int rel = (int)(random() % 24) - 20;
-                const u64 fl = ((u64)random() << 32) ^ (u64)random();
-                if (nenc) {
-                    const u64 g = t.call(at[13], (u64[]){qc, (u64)(u32)rel, fl}, 3).rax, n = nenc(qc, rel, fl);
-                    if (g != n) { bad++; fprintf(stderr, "qos_encode mismatch qc %#x rel %d flags %#lx: %#lx vs %#lx\n", qc, rel, (unsigned long)fl, (unsigned long)g, (unsigned long)n); }
-                }
-                if (ndec) {
-                    u64 pp = random() % 2 ? (nenc ? nenc(qc, rel, fl) : 0) : (((u64)random() << 32) ^ (u64)random());
-                    if (random() % 2) pp &= 0xffffffffull;
-                    int gr = -99, nr = -99; u64 gf = 1, nf = 1;
-                    const u32 g = (u32)t.call(at[14], (u64[]){pp, (u64)&gr, (u64)&gf}, 3).rax, n = ndec(pp, &nr, &nf);
-                    if (g != n || gr != nr || gf != nf) { bad++; fprintf(stderr, "qos_decode mismatch pp %#lx: %#x/%d/%#lx vs %#x/%d/%#lx\n", (unsigned long)pp, g, gr, (unsigned long)gf, n, nr, (unsigned long)nf); }
-                }
-            }
-            if (bad > 10) break;
         }
-        fprintf(stderr, "guestlib test: %d iterations, %d mismatches (qos natives %s)\n", runs, bad,
+        fprintf(stderr, "guestlib test: %d mismatches (qos natives %s)\n", bad,
                 dsym("_pthread_qos_class_encode") && dsym("_pthread_qos_class_decode") ? "compared" : "NOT FOUND");
     }
     exit(0);

@@ -8,6 +8,7 @@
 // LC_ID_DYLIB from the loader's mach header; the rest of matchesPath (strlen/memcmp, PseudoDylib) is Apple's code.
 // X86SIM_A64_DYLD_NATIVE=0 leaves dyld_sim alone.
 #include "a64.h"
+#include "guest_strings.h"
 #include <algorithm>
 #include "macho.h"
 #include <cstdlib>
@@ -22,7 +23,7 @@
 
 // Bump with every change to what dyld_sim_patches() writes or dyld_scan_read_code() answers: the launcher keys the AOT
 // image's dyld_sim chunk by it (tools/launcher key.rs, discover.rs), so an update translates that chunk again.
-extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 1;
+extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 2;
 
 namespace a64 {
 
@@ -86,21 +87,7 @@ static const uint32_t kTrieFind[] = {
 constexpr uint32_t kTrieFindSig[] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u, 0xa9044ff4u, 0xa9057bfdu, 0x910143fdu,
                                      0xaa0803f3u, 0xf9400408u, 0xb4000fe8u, 0xaa0303f4u, 0xaa0203f6u, 0xaa0103f7u, 0xaa0003f5u};
 // dyld_sim's own strlen / strnlen / memcmp (byte loops, or nearly), which its load command and path checks call: another
-// ~8% of loading an app's libraries. 8 bytes at a time, same results.
-static const uint32_t kStrlen[] = {
-    0x927df008u, 0xd37df00bu, 0x9280000au, 0xb200c3ecu, 0xf9400109u, 0x9acb214au, 0xaa2a0129u, 0xcb0c012au, 0x8a29014au, 0xf201c14au,
-    0x54000061u, 0xf8408d09u, 0x17fffffbu, 0xdac0014au, 0xdac0114au, 0x8b4a0d08u, 0xcb000100u, 0xd65f03c0u,
-};
-static const uint32_t kStrnlen[] = {
-    0xb4000381u, 0xab01000du, 0xda9f31adu, 0x927df008u, 0xd37df00bu, 0x9280000au, 0xb200c3ecu, 0xf9400109u, 0x9acb214au, 0xaa2a0129u,
-    0xcb0c012au, 0x8a29014au, 0xf201c14au, 0x540000c1u, 0x91002108u, 0xeb0d011fu, 0x54000142u, 0xf9400109u, 0x17fffff8u, 0xdac0014au,
-    0xdac0114au, 0x8b4a0d08u, 0xcb000100u, 0xeb01001fu, 0x9a813000u, 0xd65f03c0u, 0xaa0103e0u, 0xd65f03c0u, 0xd2800000u, 0xd65f03c0u,
-};
-static const uint32_t kMemcmp[] = {
-    0xf100205fu, 0x54000223u, 0xf8408408u, 0xf8408429u, 0xeb09011fu, 0x54000061u, 0xd1002042u, 0x17fffff9u, 0xca09010au, 0xdac0014au,
-    0xdac0114au, 0x927d094au, 0x9aca2508u, 0x9aca2529u, 0x12001d08u, 0x12001d29u, 0x4b090100u, 0xd65f03c0u, 0xb4000102u, 0x38401408u,
-    0x38401429u, 0xd1000442u, 0x6b09011fu, 0x54ffff60u, 0x4b090100u, 0xd65f03c0u, 0x52800000u, 0xd65f03c0u,
-};
+// ~8% of loading an app's libraries. guest_strings.h's have the same results.
 constexpr uint32_t kStrlenSig[] = {0xaa0003e8u, 0xf2400809u, 0x540001c0u, 0x39400008u, 0x340004a8u, 0xcb090008u, 0x91002108u};
 constexpr uint32_t kStrnlenSig[] = {0xb4000141u, 0xaa0003e8u, 0xd2800000u, 0x38606909u, 0x340000a9u, 0x91000400u, 0xeb00003fu};
 constexpr uint32_t kMemcmpSig[] = {0xb40000e2u, 0x38401408u, 0x38401429u, 0x6b090108u, 0x54000081u, 0xf1000442u, 0x54ffff61u};
