@@ -117,7 +117,10 @@ static int send_to(mach_port_t p, uint8_t* m) {
 // (host/simfb's SFBDisplayGetDisplayUID) and its screen ID | 0x40000000, built in, which SimulatorHID also files as
 // target 0x32 (IndigoHIDMessageForMouseNSEvent's). Another integrated display (an iPhone Duo's inner LCD-1,
 // $SIMULATOR_CAPABILITIES) gets its own, not built in, whose touches name its target.
-struct screen { unsigned id; uint32_t target; char uid[64]; int builtin; struct ind_touch_state st; int touching, touching2, edge; };
+struct screen {
+	unsigned id; uint32_t target; char uid[64]; int builtin; struct ind_touch_state st; int touching, touching2, edge;
+	int held; double held_at[4];   // hold_move: the fingers of the move that waits (0: none does), and where they are
+};
 static struct screen screens[4];
 static int nscreens;
 static struct screen* screen_by_id(unsigned id) {
@@ -276,6 +279,12 @@ static void pause_ms(int ms) {
 	usleep((useconds_t)ms * 1000);
 	pthread_mutex_lock(&cmd_mu);
 }
+// waits, under cmd_mu, until now_ns() is `until` or cv is signalled
+static void wait_until(pthread_cond_t* cv, uint64_t until) {
+	const uint64_t t = now_ns(), d = until > t ? until - t : 0;
+	struct timespec ts = { (time_t)(d / 1000000000ull), (long)(d % 1000000000ull) };
+	pthread_cond_timedwait_relative_np(cv, &cmd_mu, &ts);
+}
 
 // ---- touches: IndigoHIDMessageForMouseNSEvent, as Simulator's digitizer view sends a mouse's down / drag / up (a
 // second point: Option-drag's pinch). A display's touches in its pixels normalized (0..1, origin top left).
@@ -305,6 +314,39 @@ static int touch_gate(void) {
 	return 0;
 }
 
+// A move within 16 ms of the touch's last message is one SimulatorKit drops (ind_touch answers NULL). Its moves come from
+// the Mac's window server, at a screen's even pace. Ours come through a socket, most of them from a browser: with 1 ms of
+// jitter a 60 Hz screen's lost every fifth move that way and a 144 Hz screen's left 48 a second, and a list stands still
+// for a frame at each one lost. So the move waits until one refresh of the display after that message, and a newer one
+// takes its place: the phone gets no moves closer together than SimulatorKit's.
+#define REFRESH_NS 16666667ull
+static pthread_cond_t held_cv = PTHREAD_COND_INITIALIZER;
+static void* held_thread(void* arg) {
+	(void)arg;
+	pthread_mutex_lock(&cmd_mu);
+	for (;;) {
+		struct screen* s = NULL;
+		for (int i = 0; i < nscreens; i++) if (screens[i].held && (!s || screens[i].st.last_ns < s->st.last_ns)) s = &screens[i];
+		if (!s) { pthread_cond_wait(&held_cv, &cmd_mu); continue; }
+		const uint64_t due = s->st.last_ns + REFRESH_NS;
+		if (now_ns() < due) { wait_until(&held_cv, due); continue; }
+		const int two = s->held == 2;
+		s->held = 0;
+		if (!touch_gate() || !(two ? s->touching2 : s->touching)) continue;
+		// stamped with the time it was due, so that moves held one after the other keep the display's pace
+		send_msg(ind_touch(&s->st, s->held_at, two ? s->held_at + 2 : NULL, s->target, IND_NS_LDRAGGED, 1, 1, two ? 0 : (unsigned)s->edge, due));
+	}
+	return NULL;
+}
+static void hold_move(struct screen* s, const double* p, const double* p2) {
+	static int started;
+	if (!started) { started = 1; pthread_t th; pthread_create(&th, NULL, held_thread, NULL); pthread_detach(th); }
+	memcpy(s->held_at, p, 2 * sizeof *p);
+	if (p2) memcpy(s->held_at + 2, p2, 2 * sizeof *p2);
+	s->held = p2 ? 2 : 1;
+	pthread_cond_signal(&held_cv);
+}
+
 static void send_touch(struct screen* s, const char* phase, double x, double y, int edge) {
 	unsigned type = !strcmp(phase, "down") ? IND_NS_LDOWN : !strcmp(phase, "up") ? IND_NS_LUP : !strcmp(phase, "move") ? IND_NS_LDRAGGED : 0;
 	if (!type || !touch_gate()) return;
@@ -320,7 +362,8 @@ static void send_touch(struct screen* s, const char* phase, double x, double y, 
 	if (type == IND_NS_LDOWN) s->edge = edge;
 	double p[2] = { x, y };
 	uint8_t* m = ind_touch(&s->st, p, NULL, s->target, type, 1, 1, (unsigned)s->edge, now_ns());
-	if (m) send_msg(m);   // NULL: a move within 16 ms of the last message, dropped as SimulatorKit drops it
+	s->held = 0;
+	if (m) send_msg(m); else hold_move(s, p, NULL);
 }
 
 static void send_touch2(struct screen* s, const char* phase, double x1, double y1, double x2, double y2) {
@@ -336,7 +379,8 @@ static void send_touch2(struct screen* s, const char* phase, double x1, double y
 	s->touching = 0;
 	double p[2] = { x1, y1 }, q[2] = { x2, y2 };
 	uint8_t* m = ind_touch(&s->st, p, q, s->target, type, 1, 1, 0, now_ns());
-	if (m) send_msg(m);
+	s->held = 0;
+	if (m) send_msg(m); else hold_move(s, p, q);
 }
 
 // ---- keys
@@ -733,13 +777,7 @@ static void* wheel_thread(void* arg) {
 	pthread_mutex_lock(&cmd_mu);
 	for (;;) {
 		if (wh.mode == WM_NONE) { pthread_cond_wait(&wheel_cv, &cmd_mu); continue; }
-		const uint64_t t = now_ns();
-		if (t < wh.next_ns) {
-			const uint64_t d = wh.next_ns - t;
-			struct timespec ts = { (time_t)(d / 1000000000ull), (long)(d % 1000000000ull) };
-			pthread_cond_timedwait_relative_np(&wheel_cv, &cmd_mu, &ts);
-			continue;
-		}
+		if (now_ns() < wh.next_ns) { wait_until(&wheel_cv, wh.next_ns); continue; }
 		wheel_tick();
 	}
 	return NULL;
