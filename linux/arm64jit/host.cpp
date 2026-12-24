@@ -1363,38 +1363,48 @@ static void start_memlog() {
 // data can be lost: read-only shared mappings (a shared page lives in the page cache anyway), and the parts of a
 // dyld shared cache's private mappings whose cache mapping can never be written (max protection without write:
 // __TEXT, __LINKEDIT), page by page from /proc/self/pagemap (only present file pages, bit 61; a COW'd page is kept).
-// libarm64jit's own patches of guest __TEXT (mprotect, write, mprotect) hold g_text_patch_mu, as does each 2 MB step.
+// libarm64jit's own patches of guest __TEXT (mprotect, write, mprotect) hold g_text_patch_mu, as does each step.
 // The AOT image (.map, MAP_PRIVATE rwx: link sites are written at run time) the same way, page by page, with the
-// shared emitter lock held for each 2 MB step (every write to translated code happens under it), so a site being
+// shared emitter lock held for each step (every write to translated code happens under it), so a site being
 // linked can never lose its new copy-on-write page. X86SIM_A64_FILETRIM_IMAGE=0: leave the image alone.
 std::mutex g_text_patch_mu;
-// Issue #53: the 2 MB chunks of [a, b) that hold a present file page, from one PAGEMAP_SCAN ioctl (Linux 6.7+) instead
-// of a 4 KB pread of pagemap per chunk (thousands per trim across a cache's read-only gigabytes, every 3 s in every
-// process). Only those chunks are stepped; the step still re-reads its chunk's pagemap under its lock before any
-// madvise, so a page made private meanwhile is never dropped. false: no PAGEMAP_SCAN (an older kernel), walk them all.
 struct PmRegion { u64 start, end, categories; };
 struct PmScanArg { u64 size, flags, start, end, walk_end, vec, vec_len, max_pages, category_inverted, category_mask,
                    category_anyof_mask, return_mask; };
-static bool present_file_chunks(int pm, u64 a, u64 b, std::vector<u64> &out) {
+// Drops the page-table entries of [a, b) except those of pages the file does not hold (private or swapped out): one
+// madvise for each gap between such pages. A madvise per 2 MB chunk flushed the TLB of every CPU the process runs on for
+// each of a trim's hundreds of chunks. A range of whole page tables also gives those back (CONFIG_PT_RECLAIM).
+// The pages to keep come from PAGEMAP_SCAN (Linux 6.7+), else from reading pagemap. false: neither works.
+static bool drop_file_pages(int pm, u64 a, u64 b) {
+    constexpr u64 kFile = 1u << 2, kPresent = 1u << 3, kSwapped = 1u << 4;  // PAGE_IS_* (linux/fs.h)
+    constexpr unsigned long kScan = 0xc0606610;  // PAGEMAP_SCAN = _IOWR('f', 16, struct pm_scan_arg)
     static bool unsupported;
-    if (unsupported) return false;
-    constexpr u64 kPresent = 1u << 3, kFile = 1u << 2;  // PAGE_IS_PRESENT, PAGE_IS_FILE (linux/fs.h)
-    constexpr unsigned long kScan = 0xc0606610;          // PAGEMAP_SCAN = _IOWR('f', 16, struct pm_scan_arg)
-    static PmRegion vec[256];
-    out.clear();
+    static union { PmRegion region[256]; u64 entry[0x200]; } buf;
+    u64 from = a;
+    auto keep = [&](u64 s, u64 e) {
+        if (s > from) madvise((void *)from, s - from, MADV_DONTNEED);
+        from = e;
+    };
     for (u64 s = a; s < b;) {
-        PmScanArg arg{sizeof(PmScanArg), 0, s, b, 0, (u64)vec, 256, 0, 0, kPresent | kFile, 0, kPresent | kFile};
-        const long n = ioctl(pm, kScan, &arg);
-        if (n < 0) {
-            if (errno == ENOTTY || errno == EINVAL || errno == EOPNOTSUPP) unsupported = true;
-            return false;
+        if (!unsupported) {
+            PmScanArg arg{sizeof(PmScanArg), 0, s, b, 0, (u64)buf.region, 256, 0, kFile, kFile, kPresent | kSwapped, kPresent};
+            const long n = ioctl(pm, kScan, &arg);
+            if (n < 0 && errno != ENOTTY && errno != EINVAL && errno != EOPNOTSUPP) return false;
+            if (n >= 0) {
+                for (long i = 0; i < n; i++) keep(buf.region[i].start, buf.region[i].end);
+                if (arg.walk_end <= s) return false;
+                s = arg.walk_end;
+                continue;
+            }
+            unsupported = true;
         }
-        for (long i = 0; i < n; i++)
-            for (u64 c = vec[i].start & ~0x1fffffull; c < vec[i].end; c += 0x200000)
-                if (out.empty() || out.back() != std::max(c, a)) out.push_back(std::max(c, a));
-        if (arg.walk_end <= s) break;
-        s = arg.walk_end;
+        const u64 n = std::min<u64>((b - s) >> 12, 0x200);
+        if (pread(pm, buf.entry, n * 8, (off_t)(s >> 12) * 8) != (ssize_t)(n * 8)) return false;
+        for (u64 i = 0; i < n; i++)
+            if ((buf.entry[i] >> 62) && !(buf.entry[i] >> 61 & 1)) keep(s + (i << 12), s + ((i + 1) << 12));
+        s += n << 12;
     }
+    keep(b, b);
     return true;
 }
 std::shared_mutex g_cache_prot_mu;
@@ -1467,32 +1477,12 @@ static void file_trim_once() {
     }
     int pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
     if (pm < 0) return;
+    // in steps, so that a thread waiting for the lock (a patch, a translation) waits for one step at most
+    constexpr u64 kStep = 64ull << 20;
     struct Step { int pm; u64 s, e; bool ok; } st{pm, 0, 0, true};
-    // drops the present file pages of [s, e) (at most 2 MB), keeping every private page
     static void (*const step)(void *) = [](void *p) {
         auto &q = *(Step *)p;
-        static u64 ent[0x200];
-        const u64 n = (q.e - q.s) >> 12;
-        if (pread(q.pm, ent, n * 8, (off_t)(q.s >> 12) * 8) != (ssize_t)(n * 8)) { q.ok = false; return; }
-        auto file = [&](u64 k) { return (ent[k] >> 63 & 1) && (ent[k] >> 61 & 1); };
-        // Idle 1: a whole 2 MB-aligned chunk with no page to keep (no private page, nothing swapped) goes in one
-        // madvise. The kernel frees a page table (CONFIG_PT_RECLAIM) only when one MADV_DONTNEED covers all of it, so
-        // the per-run zaps below left the page table of every chunk ever touched: 2.5-4.5 MB of page tables per
-        // process (a trivial daemon: 3.5 MB of page tables for 1 MB of present pages; ~150 MB on an idle iPhone),
-        // memory that no PSS shows. Chunks with nothing present go too (the kernel's own reclaim of clean file pages
-        // also leaves their tables).
-        if (n == 0x200 && !(q.s & 0x1fffff)) {
-            bool keep = false;
-            for (u64 i = 0; i < n && !keep; i++) keep = ((ent[i] >> 63 & 1) && !(ent[i] >> 61 & 1)) || (ent[i] >> 62 & 1);
-            if (!keep) { madvise((void *)q.s, 0x200000, MADV_DONTNEED); return; }
-        }
-        for (u64 i = 0; i < n;) {
-            if (!file(i)) { i++; continue; }
-            u64 j = i;
-            while (j < n && file(j)) j++;
-            madvise((void *)(q.s + (i << 12)), (j - i) << 12, MADV_DONTNEED);
-            i = j;
-        }
+        q.ok = drop_file_pages(q.pm, q.s, q.e);
     };
     // RAM 6: the dyld cache's __DATA_CONST / __AUTH_CONST (max protection read-write, mapped read-only): ~50-140 MB of
     // clean fault-around file pages per UI process, never written here (0 anonymous pages in them at home). A write
@@ -1531,34 +1521,20 @@ static void file_trim_once() {
             }
             fclose(f);
         }
-        std::vector<u64> cs;
         for (const V &m : w) {
             st.ok = true;
-            const bool scanned = present_file_chunks(pm, m.a, m.b, cs);
-            size_t k = 0;
-            for (u64 s = m.a; s < m.b && st.ok; s = st.e) {  // 2 MB-aligned chunks (a page table each)
-                if (scanned) {
-                    if (k == cs.size()) break;
-                    s = cs[k++];
-                }
-                st.s = s; st.e = std::min(m.b, (s | 0x1fffff) + 1);
+            for (st.s = m.a; st.s < m.b && st.ok; st.s = st.e) {
+                st.e = std::min(m.b, (st.s | (kStep - 1)) + 1);
                 if (m.kind == 4) { std::lock_guard t(g_text_patch_mu); step(&st); }
                 else step(&st);
             }
         }
     }
-    std::vector<u64> cs;
     for (const V &m : v) {
         if (m.kind == 1) { madvise((void *)m.a, m.b - m.a, MADV_DONTNEED); continue; }
         st.ok = true;
-        const bool scanned = present_file_chunks(pm, m.a, m.b, cs);
-        size_t k = 0;
-        for (u64 s = m.a; s < m.b && st.ok; s = st.e) {
-            if (scanned) {
-                if (k == cs.size()) break;
-                s = cs[k++];
-            }
-            st.s = s; st.e = std::min(m.b, (s | 0x1fffff) + 1);
+        for (st.s = m.a; st.s < m.b && st.ok; st.s = st.e) {
+            st.e = std::min(m.b, (st.s | (kStep - 1)) + 1);
             if (m.kind == 0) { std::lock_guard g(g_text_patch_mu); step(&st); }
             else if (!with_shared_code_lock(step, &st)) break;
         }
