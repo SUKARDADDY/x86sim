@@ -47,6 +47,7 @@
 #include <mutex>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <thread>
 
 // What this library puts in a cache key (g_build and the chunk keys), for the tools that name images and chunks
@@ -97,6 +98,8 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //        ISHLD / ISHST emit nothing and DMB ISH is lock or, 64-bit ADD / SUB / CMP take imm32 operands, CSEL / CSET on
 //        the live host flags, CBZ / TBZ branch on the flag alone, 32-bit zero-extensions skipped when already zero
 //        (0x49 is #264's raw svc)
+//   0x55 Perf 24: a small dispatch table in front of the large one; pinned registers read and written in place; a block of an
+//        image runs into the one laid out after it
 //   0x54 Perf 23: guest calls and returns are host calls and returns; compares whose flags nothing reads leave them in the
 //        host's flags; links are one jmp / jcc rel32; code that rarely runs has pages of its own; SP and x19 pinned, not
 //        NZCV (0x4f - 0x53: unreleased experiments, not reused)
@@ -137,7 +140,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x00000054ull;
+constexpr u64 kCodegenVersion = 0x00000055ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).
@@ -726,7 +729,16 @@ static void aot_job(GuestThread &t, Dynarmic::A64::Jit::SharedCode &sc, const ch
         // from each entry (a function's blocks stay together)
         // without static entries (scope "hot": the trained blocks only) nothing is followed
         std::vector<u64> next;
-        for (u64 d : hot) { if (overflow) break; one(d, stat.empty() ? nullptr : &next); }
+        // ... and after a hot block the hot one it goes on to (the last successor): that one starts where the jump to it was
+        const std::unordered_set<u64> is_hot(hot.begin(), hot.end());
+        for (u64 d : hot) {
+            for (bool more = true; more && !overflow && !seen.count(d);) {
+                succ.clear();
+                one(d, stat.empty() ? nullptr : &next);
+                more = !succ.empty() && is_hot.count(succ.back());
+                if (more) d = succ.back();
+            }
+        }
         const u64 hot_used = Dynarmic::A64::Jit::ChunkCodeEnd(sc) - ch.off, hot_blocks = blocks;
         work.assign(next.rbegin(), next.rend());
         for (size_t i = 0; !overflow; i++) {
