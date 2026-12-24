@@ -433,6 +433,28 @@ fn service_of(args: &[String], st: &Path, state: impl FnOnce() -> Option<String>
     }
 }
 
+/// A phone that ended before lsd saved its changes (killed, or stopped within a second of an install or uninstall that
+/// did not wait for the save, host/openurl saveApps) left lsd's marker beside the old database. lsd went on with that one:
+/// an uninstalled app was still listed, and its next install failed ("Failed to install parallel placeholder for staged
+/// update"). The database goes (not the system seed beside it), and lsd builds it again from installd's apps, as after a
+/// clone. True when it did.
+fn drop_unsaved_apps_db(data: &Path) -> bool {
+    let lsd = data.join("var/db/lsd");
+    let marker = lsd.join("com.apple.LaunchServices.dirty");
+    if !marker.exists() {
+        return false;
+    }
+    for e in std::fs::read_dir(&lsd).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with("System-") && n.ends_with(".csstore") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    // last: a boot killed before this point drops it again
+    let _ = std::fs::remove_file(marker);
+    true
+}
+
 /// Ends the boot's host services of state dir `st` (jetsam, mDNS, simaudio, simcam, the FoundationModels relay): every
 /// x86sim-ctl that service_of says is one of them, found by its arguments, pinned before the signal (proc::end_if).
 /// Then their sockets go.
@@ -964,6 +986,9 @@ impl Boot {
             }
             ["var/log", "var/run", "tmp"].iter().for_each(|g| drop(std::fs::create_dir_all(dev.join("data").join(g))));
             info!("cloned data/ from {from}");
+        }
+        if drop_unsaved_apps_db(&dev.join("data")) {
+            info!("LaunchServices had changes it had not saved: its database goes, lsd builds it again (about 35 s)");
         }
         if matches!(self.platform, "ios" | "watchos") {
             self.pair_jobs(dev, &mut jobs)?;
@@ -1538,6 +1563,23 @@ fn root_links_cmd(view: &str, root: &str, host_home: Option<&Path>, prefix_in_vi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unsaved_apps_db_goes_and_the_system_seed_stays() {
+        let t = crate::dev::testutil::tmp("unsaved-apps-db");
+        let lsd = t.join("var/db/lsd");
+        std::fs::create_dir_all(&lsd).unwrap();
+        let (db, seed) = (lsd.join("System-com.apple.LaunchServices-35651614-v2.csstore"), lsd.join("SystemDataOnly-com.apple.LaunchServices-35651614-v2.csstore"));
+        std::fs::write(&db, "db").unwrap();
+        std::fs::write(&seed, "seed").unwrap();
+        // saved: nothing goes
+        assert!(!drop_unsaved_apps_db(&t));
+        assert!(db.exists());
+        std::fs::write(lsd.join("com.apple.LaunchServices.dirty"), "").unwrap();
+        assert!(drop_unsaved_apps_db(&t));
+        assert!(!db.exists() && seed.exists() && !lsd.join("com.apple.LaunchServices.dirty").exists());
+        std::fs::remove_dir_all(t).unwrap();
+    }
 
     /// Dozen (WSL 2) gets SIMFB_MAX_INFLIGHT=2, other GPUs nothing (simfb's 1), and a value the user set stays
     #[test]
