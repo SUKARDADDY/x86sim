@@ -41,7 +41,7 @@ $SIM -O1 -o "$O/icreach.sim" "$S/icreach.c"
 $SIM -Wall -O1 -o "$O/fused.sim" "$S/fused.c"
 $MAC -Wall -O1 -o "$O/fused.mac" "$S/fused.c"
 # probes that had no line here (built by hand from their headers' commands)
-for t in threadstack deadname forkstress sigmaskprobe fcntlprobe setattrprobe gheapzero dualbind usr1dfl kparity tsdorder; do $SIM -O1 -o "$O/$t.sim" "$S/$t.c"; done
+for t in threadstack smallstack deadname forkstress sigmaskprobe fcntlprobe setattrprobe gheapzero dualbind usr1dfl kparity tsdorder; do $SIM -O1 -o "$O/$t.sim" "$S/$t.c"; done
 # GitHub issue #231: a hooking library that rewrites every image's symbol pointers, with libsimshim inserted (the same
 # source builds for tvOS and watchOS: -sdk appletvsimulator / watchsimulator)
 $SIM -o "$O/shimrebind.sim" "$S/shimrebind.c"

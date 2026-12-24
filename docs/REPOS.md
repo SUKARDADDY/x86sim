@@ -452,6 +452,24 @@ Points to know:
   `libstdc++.a`, which is built for x86-64-v4 (`launchd_sim killed by signal 4`). Build it for another machine in
   Ubuntu 24.04, as CI does.
 
+### Translator: guest calls are host calls 2026-12-23
+
+dynarmic's `x86sim` (x86sim/dynarmic#21) translates a guest `bl` / `blr` / `ret` to a host call / return when translations
+are shared (libarm64jit, ikernel). Points to know:
+- The guest calls in flight are on the running thread's own stack (at most 64 KB) while translated code runs, and are
+  forgotten whenever it stops: an exit to the host, a halt, a return to another address. Only host code entered through
+  dynarmic's exits may use rsp; spills are in the JitState.
+- `UserConfig::flags_undefined_across_calls` (on by default, only used with shared translations): a guest function does
+  not read flags its caller or a function it called left. Clang's outlined functions do ("cmp; ret"), so a return counts
+  only after the function restored its frame. The fuzzer (`tests/A64/x86sim_diff.cpp --shared`) turns it off.
+- `HaltExecution` lowers the call stack limit, so the one compare a call makes sees a halt too.
+- Links are one `jmp` / `call` / `jcc rel32`; code that rarely runs goes to pages of its own.
+- libarm64jit and ikernel pin SP, x0, x8 and x19 (`X86SIM_A64_PIN` / `IDROID_JIT_PIN` = `31,0,8,19`), not NZCV.
+- `kCodegenVersion` is 0x54: every phone translates its caches again once.
+- dynarmic keeps a signal stack the thread already has (`exception_handler_posix.cpp`). darling-xnu's `sigexc.c` keeps
+  its state right below Darling's own, and since the sync of 2026-12-17 `abort()` or `raise()` on the main thread of a
+  guest process wrote below dynarmic's instead and died with SIGSEGV before the program's handler ran.
+
 ### metal2vulkan fetch order 2026-12-14
 
 x86sim/metal2vulkan's `x86sim-fetch-order` (on `x86sim` after #5's merge and its two follow-ups: the linear
