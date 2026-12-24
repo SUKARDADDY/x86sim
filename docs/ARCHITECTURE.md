@@ -96,6 +96,13 @@ Inside libarm64jit (`linux/arm64jit`):
 - `atlas.cpp`: the compact image info ("atlas") a Mac's host dyld keeps for every process, written for
   `task_info(TASK_DYLD_INFO)` and dyld_sim's own struct, so Dyld.framework and CoreSymbolication find the process's
   images (`X86SIM_A64_ATLAS=0` publishes none; `X86SIM_A64_ATLAS_LOG=1` logs each one written).
+- `startpages.cpp`: the pages that every process fills the same way before guest code runs (data of mldr, glibc, Darling's
+  dylibs, libarm64jit and dyld_sim, which `dyldsim.cpp` rebases for it) and the read-only guest pages that libarm64jit
+  and dyld_sim change (the cache's patched code and `__DATA_CONST`) are kept once per phone, in
+  `/run/user/<uid>/x86sim-start-<UDID>-*.pages`, and mapped privately in the place of each process's own
+  (`X86SIM_A64_SHARE_START=0`: not). A boot starts without these files; stop and delete remove them.
+- `helper.cpp`: the library's one background thread, which runs its timed work (idle trims, profile saves) and the
+  debugging tools' requests.
 - `gdbstub.cpp`, `prof.cpp`: the GDB remote stub LLDB attaches to and the CPU sampler, both off until asked for
   ([DEBUGGING.md](DEBUGGING.md)).
 - `jitcache.cpp`: the persistent translation cache in `X86SIM_A64_JITCACHE_DIR` (default `$X86SIM_SCRATCH/jitcache`;

@@ -491,6 +491,7 @@ pub fn stop_cli() -> Result<i32> {
 /// `x86sim ctl boot [JOB...]`: boots A64_DEVICE (extra JOBs: mksimdevice's job specs). Exit 3 at a host limit, 1 when
 /// the device can't boot.
 pub fn start(extra: &[String]) -> Result<i32> {
+    crate::tune_malloc();
     proc::enable_stop_signal().context("enabling SIGTERM for the boot and its services")?;
     let root = crate::aot::repo_root();
     let dev = device_of_env(&root);
@@ -702,6 +703,7 @@ impl Boot {
                 if let Some(n) = crate::services::prefetch::warm_early(&early.to_string_lossy()) {
                     info!(component = "prefetch", "read {} MB", n >> 20);
                 }
+                crate::give_back_memory();
             });
         }
         let hot = if prefetch { hot.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join(" ") } else { String::new() };
@@ -752,6 +754,7 @@ impl Boot {
         }
         copy_launchd_log(&lsim_log, &st.join("launchd.log"));
         summary(&st, &prefix);
+        crate::give_back_memory();
         if !self.keep {
             container::stop(&darling, &dev, &st, &prefix);
             mtlvk::stop_all(&st, Some(&prefix));
@@ -1364,6 +1367,7 @@ impl Boot {
             if let Some(err) = e.err().or(h.err()) {
                 warn!("{err}");
             }
+            crate::give_back_memory();
         })
     }
 }

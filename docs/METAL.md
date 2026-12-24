@@ -200,6 +200,10 @@ lavapipe: no GPU at all, slow) or one GPU. Set it with `x86sim gpu [PHONE] set
 auto|cpu|NAME|ID`, MCP `sim_gpu`, or the device page's GPU section in the hub; `x86sim gpu [PHONE] list` shows the host's GPUs
 and the one a running device renders on.
 
+- **One driver** (`gpus::only_its_driver`): listing the devices loads every installed Vulkan driver (Mesa's with LLVM,
+  beside NVIDIA's: ~6 to 20 MB of private memory), so once a GPU of NVIDIA's driver, RADV, ANV or NVK is chosen, mtlvk runs
+  again in the same process with that driver alone (`VK_LOADER_DRIVERS_SELECT`). `MTLVK_DRIVER_ONLY=0`, or loader
+  variables of your own (`VK_DRIVER_FILES`, `VK_LOADER_DRIVERS_SELECT`), keep it from that.
 - **Naming a GPU** (`linux/mtlvk/src/gpus.rs`): `mtlvk --list-gpus` prints every Vulkan device as JSON (index, name,
   type discrete / integrated / virtual / cpu, driver, whether it is usable, each item of metal2vulkan-runtime's floor
   it lacks, and its id); `mtlvk --floor` (and `x86sim gpu floor`) prints the same devices in words, one missing item a

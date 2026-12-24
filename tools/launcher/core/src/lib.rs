@@ -25,6 +25,28 @@ pub fn now_s() -> u64 {
     now() as u64
 }
 
+/// For a process that lives as long as its phone (the boot), before its first thread: large blocks always in mappings of
+/// their own, which go when they are freed. glibc raises that limit to each one freed (up to 32 MB), and the next ones
+/// then stay in the heap of the thread that had them (a screen frame of the boot's watch: 12.6 MB).
+pub(crate) fn tune_malloc() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: plain libc calls
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 256 << 10);
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
+
+/// Memory that was freed, back to the system: glibc keeps what a heap once held in small pieces (the boot process kept
+/// ~15 MB of its prefetch records).
+pub(crate) fn give_back_memory() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: no preconditions; takes the heaps' own locks
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// rename(2) with renameat2's flags (RENAME_NOREPLACE, RENAME_EXCHANGE)
 pub(crate) fn rename2(from: &std::path::Path, to: &std::path::Path, flags: libc::c_uint) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;

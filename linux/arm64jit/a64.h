@@ -239,6 +239,7 @@ void boundary_init();
 bool in_cache_text(u64 a, u64 n);  // host.cpp: [a, a + n) is in one of the dyld cache's code mappings
 inline bool cache_word_is(u64 a, u32 w) { return in_cache_text(a, 4) && *(const u32 *)a == w; }  // (code there: mapped)
 void dyld_sim_patches(u64 slide);  // dyldsim.cpp: native shortcuts in dyld_sim (after mapping, before it runs)
+void dyld_sim_rebase(u64 mh);     // dyldsim.cpp: its own pointers, before it runs
 void dyld_scan_step(GuestThread &t, bool loop_b);
 void dyld_find_step(GuestThread &t);
 void astc_step(GuestThread &t);
@@ -439,6 +440,15 @@ void register_stub_symbols(const std::string &file, std::vector<std::pair<u64, s
 std::string where(u64 guest_addr);  // file+offset (non-cache) or "cache"
 [[noreturn]] void die(const char *fmt, ...);
 void logf(const char *fmt, ...);
+void share_start_pages(const std::string &exe);  // startpages.cpp
+void share_const_pages();
+constexpr u64 kInsertedSlot = 0x100000;
+u64 inserted_library_address(const char *path);
+void helper_start();                             // helper.cpp: the library's one background thread
+void helper_go();
+void helper_job(double ms, std::function<double()> job);
+void helper_request(void (*fn)());
+void helper_low(const std::function<void()> &fn);
 extern bool g_trace;
 std::string guest_format(const char *fmt, const u64 *slot);  // printf with Apple arm64 vararg slots
 

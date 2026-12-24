@@ -1123,7 +1123,8 @@ pub fn make(dev: &Path, jobs: &[String], env: &Env) -> Result<String> {
 /// The UDID of a phone's socket in the run dir: Web Inspector's `x86sim-rwi-<udid>.sock`, simax's
 /// `x86sim-ax-<udid>-<pid>.sock` and its `.fg` (one per process that ran)
 pub(crate) fn socket_udid(name: &str) -> Option<&str> {
-    let u = match name.strip_prefix("x86sim-ax-") {
+    // (a phone's start-up pages, linux/arm64jit/startpages.cpp, go with its sockets: RAM while it is off)
+    let u = match name.strip_prefix("x86sim-ax-").or_else(|| name.strip_prefix("x86sim-start-")) {
         Some(r) => r.get(..37)?.strip_suffix('-')?,
         None => name.strip_prefix("x86sim-rwi-")?.strip_suffix(".sock")?,
     };
