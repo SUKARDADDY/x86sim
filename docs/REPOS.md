@@ -465,7 +465,7 @@ are shared (libarm64jit, ikernel). Points to know:
 - `HaltExecution` lowers the call stack limit, so the one compare a call makes sees a halt too.
 - Links are one `jmp` / `call` / `jcc rel32`; code that rarely runs goes to pages of its own.
 - libarm64jit and ikernel pin SP, x0, x8 and x19 (`X86SIM_A64_PIN` / `IDROID_JIT_PIN` = `31,0,8,19`), not NZCV.
-- `kCodegenVersion` is 0x53: every phone translates its caches again once.
+- `kCodegenVersion` is 0x54: every phone translates its caches again once.
 - dynarmic keeps a signal stack the thread already has (`exception_handler_posix.cpp`). darling-xnu's `sigexc.c` keeps
   its state right below Darling's own, and since the sync of 2026-12-17 `abort()` or `raise()` on the main thread of a
   guest process wrote below dynarmic's instead and died with SIGSEGV before the program's handler ran.

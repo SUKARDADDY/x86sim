@@ -97,9 +97,9 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //        ISHLD / ISHST emit nothing and DMB ISH is lock or, 64-bit ADD / SUB / CMP take imm32 operands, CSEL / CSET on
 //        the live host flags, CBZ / TBZ branch on the flag alone, 32-bit zero-extensions skipped when already zero
 //        (0x49 is #264's raw svc)
-//   0x53 Perf 23: guest calls and returns are host calls and returns; compares whose flags nothing reads leave them in the
+//   0x54 Perf 23: guest calls and returns are host calls and returns; compares whose flags nothing reads leave them in the
 //        host's flags; links are one jmp / jcc rel32; code that rarely runs has pages of its own; SP and x19 pinned, not
-//        NZCV (0x4f - 0x52: unreleased experiments, not reused)
+//        NZCV (0x4f - 0x53: unreleased experiments, not reused)
 //   0x48 #216: SQRSHL / UQRSHL (scalar, vector) and scalar SQRSHRN / SQRSHRUN / UQRSHRN translated (they were
 //        unimplemented-instruction exits)
 //   0x47 Typing 1: indirect branches (br / blr, objc_msgSend's IMP) probe the fast dispatch table inline (own jump per
@@ -137,7 +137,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x00000053ull;
+constexpr u64 kCodegenVersion = 0x00000054ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).
