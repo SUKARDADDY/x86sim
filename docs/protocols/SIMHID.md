@@ -135,8 +135,10 @@ ID | 0x40000000; others by that ID), buttons 0x33 (Apple TV: the Siri Remotes' 2
 0x35, mouse 0x36, keyboard 0x64, game controller 11..14, Dial 200, proximity 60, PalomaPose / SelectionStream /
 Manipulator 300 / 301 / 302. An Indigo event for a target SimulatorHID does not know aborts backboardd.
 
-SimulatorKit's facts the glue keeps: a touch message within 16 ms of the last one is dropped unless it changes the
-contact (down / up); a touch keeps the edge it began on on every message (`IndigoHIDEdge` 1..4 top left bottom right:
+SimulatorKit's facts the glue keeps: a touch message never comes within 16 ms of the last one unless it changes the
+contact (down / up). SimulatorKit drops such a move; the glue sends it 1/60 s after the last message, or a newer one in
+its place, since a browser's moves come with jitter and at any screen's rate and each one dropped is a frame in which a
+dragged list stands still. A touch keeps the edge it began on on every message (`IndigoHIDEdge` 1..4 top left bottom right:
 the home indicator, Control / Notification Center); the keyboard type is the host keyboard's (3 on the reference Mac,
 which leaves GraphicsServices' attached state alone; 0xcc..0xce would set it). The host creates the touchscreens once
 SimulatorHID registers: the main display's built in (iPhone, iPad, Apple Watch, Vision Pro; none on an Apple TV, as
