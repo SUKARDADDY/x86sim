@@ -294,6 +294,10 @@ bool guest_sig_handled(GuestThread &t, int dsig);  // a handler that may run now
 // Records a synchronous signal for the handler (pc: the faulting instruction) and halts the Jit: delivered when Run()
 // returns. False if the guest has no handler that may run now.
 bool guest_sync_signal(GuestThread &t, int dsig, int dcode, u64 addr, u64 pc, u64 far, uint32_t esr);
+// The 16 host GPRs of a Linux ucontext by x86 register number (rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8 ... r15), as
+// Jit::LoadPinnedFromHost / StorePinnedToHost take them, and back.
+void host_gprs(const void *host_ctx, u64 h[16]);
+void set_host_gprs(void *host_ctx, const u64 h[16]);
 // A fault in guest code (JIT block: pinned registers loaded from host_ctx) or in a thunk's native code: runs the
 // guest's handler now, from the Linux SIGSEGV/SIGBUS handler, on the interrupted stack.
 // 0: no handler that may run; 1: it returned with the context unchanged (retry the access); 2: it changed the context

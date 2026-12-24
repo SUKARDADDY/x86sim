@@ -982,13 +982,14 @@ GuestThread::GuestThread() {
     c.link_import_stubs = !(getenv("X86SIM_A64_STUBLINK") && atoi(getenv("X86SIM_A64_STUBLINK")) == 0);
     // Perf 9: forward block links skip the halt check (X86SIM_A64_HALT_ALL=1: every link checks; code-shaping, debug only)
     c.halt_check_all_links = getenv("X86SIM_A64_HALT_ALL") && atoi(getenv("X86SIM_A64_HALT_ALL")) == 1;
-    // Perf 14: guest registers kept in r12/r13/r14/rbp across blocks (X86SIM_A64_PIN="32,0,8": NZCV, x0, x8; up to 4;
-    // "-1": none; code-shaping, so the image builder must use the same)
+    // Perf 14: guest registers kept in host registers across blocks: entry i in dynarmic's kPinnedHosts[i] (r12, r13,
+    // r14, rbp, r8 - r11, rdi, rsi). X86SIM_A64_PIN="32,0,8": NZCV, x0, x8 only; "-1": none; code-shaping, so the image
+    // builder must use the same. X31 is SP.
     {
         const char *pin = getenv("X86SIM_A64_PIN");
-        if (!pin) pin = "32,0,8";  // NZCV (32), then the most loaded/stored guest registers in a cold Settings launch
-        int i = 0;
-        for (const char *q = pin; *q && i < 4;) {
+        if (!pin) pin = "32,0,8,9,31,30,19,1,20,10";  // NZCV (32), then the guest registers whose loads and stores cost most
+        size_t i = 0;
+        for (const char *q = pin; *q && i < c.pinned_regs.size();) {
             c.pinned_regs[i++] = (int8_t)atoi(q);
             while (*q && *q != ',') q++;
             if (*q == ',') q++;

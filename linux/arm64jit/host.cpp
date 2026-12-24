@@ -972,8 +972,8 @@ static void on_fault(int sig, siginfo_t *si, void *uc) {
             const int gcode = gsig == 11 ? 2 /* SEGV_ACCERR, as XNU reports it */ : sig == SIGBUS ? 2 /* BUS_ADRERR */ : 1;
             const bool write = ctx->uc_mcontext.gregs[REG_ERR] & 2;
             const uint32_t esr = 0x24u << 26 | 1u << 25 | (write ? 1u << 6 : 0) | (gsig == 11 ? 0x07 : 0x0F);
-            u64 h[4] = {(u64)ctx->uc_mcontext.gregs[REG_R12], (u64)ctx->uc_mcontext.gregs[REG_R13],
-                        (u64)ctx->uc_mcontext.gregs[REG_R14], (u64)ctx->uc_mcontext.gregs[REG_RBP]};
+            u64 h[16];
+            host_gprs(ctx, h);
             if (blk) {
                 t->jit->LoadPinnedFromHost(h);
                 gpc = guest_fault_pc(*t, *blk, a, write);
@@ -985,8 +985,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc) {
             if (res == 2) {
                 if (blk) {  // leave the block; Run() resumes from the handler's state
                     t->jit->StorePinnedToHost(h);
-                    ctx->uc_mcontext.gregs[REG_R12] = (greg_t)h[0]; ctx->uc_mcontext.gregs[REG_R13] = (greg_t)h[1];
-                    ctx->uc_mcontext.gregs[REG_R14] = (greg_t)h[2]; ctx->uc_mcontext.gregs[REG_RBP] = (greg_t)h[3];
+                    set_host_gprs(ctx, h);
                     ctx->uc_mcontext.gregs[REG_RIP] = (greg_t)t->jit->ForceReturnAddress();
                 } else if (interp) {  // abandon the interpreted instruction; the interpreter returns to the dispatcher
                     pthread_sigmask(SIG_SETMASK, &ctx->uc_sigmask, nullptr);
