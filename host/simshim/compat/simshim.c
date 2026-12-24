@@ -1274,6 +1274,53 @@ __attribute__((constructor)) static void shim_mtllim_setup(void)
 		}
 }
 
+#if TARGET_OS_IOS
+// MTLSimDriver writes a command buffer into blocks of 64 KB and sends each whole to metalhostd, however little it holds.
+// libxpc puts data over 16 KB in a memory entry of its own: a port and several darlingserver calls on both sides, and in
+// metalhostd a mapping, a 64 KB copy and an unmap, for each of the ~58 blocks of a frame while a list scrolls. A block
+// begins with the length of what it holds (these 4 bytes too), and the reader (MetalSerializer, decodeSegments:) cuts it
+// to that before it reads on. So a block that holds little enough to travel in the message is sent as just that.
+#define SHIM_SEG_BLOCK 0x10000
+#define SHIM_SEG_INLINE 0x4000   // the most libxpc sends in the message (_xpc_data_serialize)
+static __thread bool shim_seg_submitting;
+static void (*shim_seg_submit_orig)(id, SEL, const id*, unsigned long);
+static void shim_seg_submit(id self, SEL sel, const id* cbs, unsigned long n)
+{
+	shim_seg_submitting = true;
+	shim_seg_submit_orig(self, sel, cbs, n);
+	shim_seg_submitting = false;
+}
+static xpc_object_t shim_xpc_data_create_with_dispatch_data(dispatch_data_t d)
+{
+	__block xpc_object_t held = NULL;
+	if (shim_seg_submitting && dispatch_data_get_size(d) == SHIM_SEG_BLOCK)
+		dispatch_data_apply(d, ^bool(dispatch_data_t region, size_t offset, const void* p, size_t n) {
+			(void) region; (void) offset;
+			const uint32_t length = *(const uint32_t*) p;
+			if (n == SHIM_SEG_BLOCK && length >= 8 && length <= SHIM_SEG_INLINE)
+				held = xpc_data_create(p, length);
+			return false;
+		});
+	return held ? held : SHIM_REAL(xpc_data_create_with_dispatch_data)(d);
+}
+DYLD_INTERPOSE(shim_xpc_data_create_with_dispatch_data, xpc_data_create_with_dispatch_data)
+static bool shim_seg_done;
+static void shim_seg_added(const struct mach_header* mh, intptr_t slide)
+{
+	(void) mh; (void) slide;
+	Class q = __atomic_load_n(&shim_seg_done, __ATOMIC_ACQUIRE) ? Nil : objc_getClass("MTLSimCommandQueue");
+	Method m = q ? class_getInstanceMethod(q, sel_registerName("submitCommandBuffers:count:")) : NULL;
+	if (!m || __atomic_exchange_n(&shim_seg_done, true, __ATOMIC_ACQ_REL))
+		return;
+	shim_seg_submit_orig = (void*) method_getImplementation(m);  // the original first, as for shim_mtllib_init
+	method_setImplementation(m, (IMP) shim_seg_submit);
+}
+__attribute__((constructor)) static void shim_seg_setup(void)
+{
+	_dyld_register_func_for_add_image(shim_seg_added);
+}
+#endif
+
 // dyld calls the add-image callbacks of a dlopen before the image's classes are registered: Metal loads its
 // simulator driver (MTLSimDriver, MTLSimDevice) with dlopen when the first device is made, so a process that loaded
 // nothing after it never got the pipeline hook (and one that dlopens Metal itself, the library hook). After the real
@@ -1295,6 +1342,10 @@ static void* shim_metal_dlopen(const char* path, int mode)
 		shim_mtlerr_added(NULL, 0);
 	if (h && shim_mtllim_on && !__atomic_load_n(&shim_mtllim_done, __ATOMIC_ACQUIRE))
 		shim_mtllim_added(NULL, 0);
+#if TARGET_OS_IOS
+	if (h && !__atomic_load_n(&shim_seg_done, __ATOMIC_ACQUIRE))
+		shim_seg_added(NULL, 0);
+#endif
 	if (h && !__atomic_load_n(&shim_fp_home_done, __ATOMIC_ACQUIRE))
 		shim_fp_home_added(NULL, 0);
 	if (h) {

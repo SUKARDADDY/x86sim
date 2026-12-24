@@ -140,6 +140,10 @@ makeAliasiableResource, computeInfo, argumentEncoderSetValues, deleteObjectWithS
   `...BlitDecoder`, `...EventDecoder`) reads the segment header (`decodeWithHeader:`, render pass descriptor via
   `newDescriptorFromVersion1:`) and then a sequence of fixed-size commands (`readCommand:withIterator:expectedSize:into:`,
   variable ones via `readVariableCommand:...maxExpectedSize:`). Iterator: `MTLByteIterator` (`advance:`, `readBytes:into:`, `bytesLeft`).
+- The client writes the segments into blocks of 64 KB (`MTLSimCommandStoragePool`), one or more per encoder, and sends each block
+  whole. Its first u32 is the length of what it holds, those 4 bytes included; `decodeSegments:` cuts the block to it
+  (`truncateTo:`) before it reads on. A list that scrolls fills ~1 KB of each. On iOS, libsimshim sends only that part where it
+  fits into the message (`shim_seg_submit`; over 16 KB, libxpc makes a memory entry for each).
 - Command kinds (decoder selectors) **[C]**:
   - Render: setRenderPipelineState, set{Vertex,Fragment}{Buffers,BufferOffset,Textures,SamplerState(s)(LODClamp)}, setDepthStencilState,
     setBlendColor, setCullMode, setFrontFacingWinding, setDepthBias, setDepthClipMode, setScissorRect(s), viewport, setStencilRef,

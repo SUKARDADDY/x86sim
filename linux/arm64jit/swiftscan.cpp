@@ -333,7 +333,8 @@ u64 index_next(u64 pos, const Want &w) {
 }  // namespace
 
 std::optional<u32> swifttype_read_code(u64 a) {
-    if (enabled() && a == kBase + kStepOff) return 0xd4000001u | (kSwiftTypeSvc << 5);  // svc #kSwiftTypeSvc
+    // as swiftconf_read_code: the search waits for the step's own word (ldrsw x8, [x27])
+    if (guest_code_word(a) == kLoop[kStepOff / 4] && enabled() && a == kBase + kStepOff) return 0xd4000001u | (kSwiftTypeSvc << 5);  // svc #kSwiftTypeSvc
     return std::nullopt;
 }
 
