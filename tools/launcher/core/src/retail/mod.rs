@@ -247,7 +247,7 @@ pub fn is_retail(dir: &Path) -> bool {
 }
 
 /// A program of the retail build (build/retail.sh): `$X86SIM_<NAME>`, else the checkout's build/retail/target, else
-/// beside the x86sim binary (an AppImage's bin/)
+/// the installed one
 pub fn bin(name: &str) -> PathBuf {
     if let Some(p) = std::env::var_os(format!("X86SIM_{}", name.to_uppercase())) {
         return PathBuf::from(p);
@@ -256,7 +256,14 @@ pub fn bin(name: &str) -> PathBuf {
     if built.is_file() {
         return built;
     }
-    crate::aot::bin().parent().map(|d| d.join(name)).filter(|p| p.is_file()).unwrap_or(built)
+    installed(&crate::aot::bin(), name).unwrap_or(built)
+}
+
+/// A program beside `x86sim`, or in the bin/ of the AppImage payload it belongs to
+/// (`<payload>/tools/launcher/target/release/x86sim`: build/release/appimage.sh)
+fn installed(x86sim: &Path, name: &str) -> Option<PathBuf> {
+    let payload = x86sim.ancestors().nth(5).map(|root| root.join("bin"));
+    [x86sim.parent().map(Path::to_path_buf), payload].into_iter().flatten().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
 /// Where a firmware's saved translations go (ikernel --jit-cache): the scratch, as a runtime's JIT cache
@@ -579,6 +586,20 @@ pub fn delete(fw: &Firmware) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_of_an_appimage_payload() {
+        let t = crate::dev::tempdir(&crate::aot::scratch(), "retail-bin-test").unwrap();
+        let x = t.0.join("app/tools/launcher/target/release/x86sim");
+        std::fs::create_dir_all(x.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(t.0.join("app/bin")).unwrap();
+        assert_eq!(super::installed(&x, "fwprep"), None);
+        std::fs::write(t.0.join("app/bin/fwprep"), "").unwrap();
+        assert_eq!(super::installed(&x, "fwprep"), Some(t.0.join("app/bin/fwprep")));
+        // a build in place: beside the binary
+        std::fs::write(x.with_file_name("fwprep"), "").unwrap();
+        assert_eq!(super::installed(&x, "fwprep"), Some(x.with_file_name("fwprep")));
+    }
 
     #[test]
     fn firmware_ids_fit_overlay_options() {
