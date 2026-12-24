@@ -140,13 +140,14 @@ int g_vm_page_shift = 14;
 int g_cpu_caps = 0;
 double g_kernel_version_number = 12377.0;
 const char g_kernel_version_string[] = "@(#)VERSION:Darwin Kernel Version 26.0.0: x86Sim arm64 under dynarmic";
-const std::map<std::string, const void *> &guest_data() {
-    static const std::map<std::string, const void *> m = {
+const NameTable<const void *> &guest_data() {
+    static std::pair<const char *, const void *> m_entries[] = {
         {"_vm_page_size", &g_vm_page_size}, {"_vm_page_mask", &g_vm_page_mask}, {"_vm_page_shift", &g_vm_page_shift},
         {"_vm_kernel_page_size", &g_vm_page_size}, {"_vm_kernel_page_mask", &g_vm_page_mask},
         {"_vm_kernel_page_shift", &g_vm_page_shift}, {"__cpu_capabilities", &g_cpu_caps},
         {"____kernelVersionNumber", &g_kernel_version_number}, {"____kernelVersionString", g_kernel_version_string},
     };
+    static const NameTable m(m_entries);
     return m;
 }
 
@@ -166,9 +167,7 @@ u64 g_stub_code_hash = 0xcbf29ce484222325ull;  // FNV-1a over each stub's instal
 // stub for the cache image ("Library not loaded: /usr/lib/libSystem.B.dylib" in every process).
 std::string stub_real_copy(const std::string &install, const std::vector<uint8_t> &f) {
     // in the JIT cache dir (every phone and builder has one; Linux paths are seen by Darling under /Volumes/SystemRoot):
-    // /run/user is not the host's inside a phone's container. One file per library, written once: the bytes differ by
-    // process (data exports point at this process's Darling variables), but only the path is used (open() of the
-    // install name still returns this process's memfd), so naming it by content made one copy per process.
+    // /run/user is not the host's inside a phone's container. One file per library, written once: only its path is used.
     const char *jc = getenv("X86SIM_A64_JITCACHE_DIR");
     if (!jc || jc[0] != '/') return "";
     const std::string dir = std::string(jc) + "/stubs", file = dir + "/" + install.substr(install.rfind('/') + 1);
@@ -329,6 +328,7 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
     std::vector<Entry> entries;
     struct Data { std::string name; const void *src; bool ours; };
     std::vector<Data> data;
+    std::vector<StubSymbol> symbols;  // crash reports name the export of a stub pc (where())
     int nfunc = 0, ndata = 0, nmissing = 0;
     for (const auto &name : exports) {
         if (auto it = guest_data().find(name); it != guest_data().end()) {
@@ -338,7 +338,9 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
         if (is_guest_code_export(name)) {
             const void *nat = dsym(name.c_str() + 1);  // slow path of guest-code fast paths
             const Handler slow = name.find("longjmp") != name.npos ? h_longjmp : name.find("setjmp") != name.npos ? h_setjmp : h_generic;
-            uint32_t buf[kGuestFnWords]; size_t n = emit_guest_code(name, buf, nat ? add_thunk(name, slow, nat) : 0);
+            const Name kept = keep_name(name);
+            symbols.push_back({(u32)at, kept});
+            uint32_t buf[kGuestFnWords]; size_t n = emit_guest_code(name, buf, nat ? add_thunk(kept, slow, nat) : 0);
             code.insert(code.end(), buf, buf + n);
             entries.push_back({name, 0, at}); nfunc++; continue;
         }
@@ -356,7 +358,9 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
         if (!h) h = native ? h_generic : h_missing;
         if (!native && (h == h_generic || h == h_generic_bool || h == h_variadic)) h = h_missing;
         if (h == h_missing) nmissing++;
-        u32 idx = add_thunk(name, h, native, nfixed);
+        const Name kept = keep_name(name);
+        symbols.push_back({(u32)at, kept});
+        u32 idx = add_thunk(kept, h, native, nfixed);
         code.push_back(0); code.push_back(0);
         emit_stub(&code[code.size() - 2], idx);
         entries.push_back({name, 0, at}); nfunc++;
@@ -365,11 +369,7 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
     // overrides cache clients' binds). A Darling variable's size is the gap to the next exported data symbol (<= 4K);
     // values are snapshotted now (constants such as mach_task_self_, NDR_record; vm_page_size is our own 16K).
     u64 text_size = (kCodeStart + code.size() * 4 + kPage - 1) & ~(kPage - 1);
-    {  // crash reports name the export of a stub pc (where())
-        std::vector<std::pair<u64, std::string>> fn;
-        for (auto &e : entries) fn.push_back({e.value, e.name});
-        register_stub_symbols(install.substr(install.rfind('/') + 1), std::move(fn));
-    }
+    register_stub_symbols(install.substr(install.rfind('/') + 1), std::move(symbols));
     std::vector<const uint8_t *> starts;
     for (auto &d : data) starts.push_back((const uint8_t *)d.src);
     std::sort(starts.begin(), starts.end());
@@ -378,6 +378,7 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
         size_t size = 4096;
         auto nx = std::upper_bound(starts.begin(), starts.end(), (const uint8_t *)d.src);
         if (nx != starts.end() && (size_t)(*nx - (const uint8_t *)d.src) < size) size = *nx - (const uint8_t *)d.src;
+        if (d.name == "_port_obj_table_size") size = 4;  // after it lies Darling's cached pid, not exported
         if (d.ours) size = d.name == "____kernelVersionString" ? strlen((const char *)d.src) + 1 : 8;
         while (dseg.size() % 16) dseg.push_back(0);
         entries.push_back({d.name, 0, text_size + dseg.size()});
@@ -436,8 +437,11 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
     for (size_t k = 0; k < install.size() + text_size; k++)
         g_stub_code_hash = (g_stub_code_hash ^ (k < install.size() ? (uint8_t)install[k] : f[k - install.size()])) * 0x100000001b3ull;
     StubLib lib; lib.install_name = install; lib.size = f.size();
-    lib.fd = memfd_create(install.c_str() + install.rfind('/') + 1, MFD_CLOEXEC);
-    if (lib.fd < 0 || pwrite(lib.fd, f.data(), f.size(), 0) != (ssize_t)f.size()) die("cannot write the stub dylib for %s", install.c_str());
+    // RAM 24: from a file that all processes with the same bytes share. It was a memfd: 130 KB of shared memory for the
+    // three in every process, though without ASLR only launchd_sim's differ
+    const char *const base = install.c_str() + install.rfind('/') + 1;
+    lib.fd = content_file(base, {{f.data(), f.size()}});
+    if (lib.fd < 0 && ((lib.fd = memfd_create(base, MFD_CLOEXEC)) < 0 || pwrite(lib.fd, f.data(), f.size(), 0) != (ssize_t)f.size())) die("cannot write the stub dylib for %s", install.c_str());
     lib.path = stub_real_copy(install, f);
     if (g_trace || getenv("X86SIM_A64_STATS"))
         logf("%s: %d functions (%d not in Darling), %d data", install.c_str(), nfunc, nmissing, ndata);

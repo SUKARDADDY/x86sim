@@ -988,8 +988,9 @@ pub fn make(dev: &Path, jobs: &[String], env: &Env) -> Result<String> {
     // libarm64jit's log per process, inside the container; the device's translator settings (`x86sim translator`)
     sim.put("X86SIM_A64_LOG", "/private/var/tmp/x86sim-a64".into());
     sim.put("X86SIM_A64_DEVICE_CONF", dev.join("translator.conf").display().to_string());
-    // two glibc malloc arenas for libarm64jit's process (one per thread kept tens of MB of freed JIT metadata)
-    sim.put("GLIBC_TUNABLES", ["glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=1048576"].into_iter().chain(env.val("A64_GLIBC_TUNABLES_EXTRA")).collect::<Vec<_>>().join(":"));
+    // two glibc malloc arenas for libarm64jit's process (one per thread kept tens of MB of freed JIT metadata), and the
+    // stacks of at most two ended threads (of 80 by default: ~5 per process, each with a few pages it had touched)
+    sim.put("GLIBC_TUNABLES", ["glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=1048576:glibc.pthread.stack_cache_size=1048576"].into_iter().chain(env.val("A64_GLIBC_TUNABLES_EXTRA")).collect::<Vec<_>>().join(":"));
     sim.put("SIMFB_RING", ring.clone());
     // libarm64jit's debug stub and profiler requests: the host's run dir, where the tools look
     sim.put("X86SIM_A64_DEBUG_DIR", env.val("X86SIM_A64_DEBUG_DIR").map(String::from).unwrap_or_else(|| crate::rundir::run_dir().display().to_string()));

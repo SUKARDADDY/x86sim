@@ -4,10 +4,13 @@
 // It initializes normally with Darling's libSystem, then dlopens this ELF library through Darling's elfcalls and calls
 // a64_host_main(). Guest and host share one identity-mapped address space: guest pointer == host pointer.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <mutex>
 #include <shared_mutex>
@@ -154,15 +157,42 @@ struct GuestThread final : Dynarmic::A64::UserCallbacks {
     u64 GetCNTPCT() override;
 };
 
+// A constant map from names, as std::map has it: the table itself, sorted where it is (a map of strings had ~100 bytes of
+// heap for each name in every process)
+template <typename V> class NameTable {
+    using Entry = std::pair<const char *, V>;
+    Entry *first, *last;
+public:
+    template <size_t N> explicit NameTable(Entry (&e)[N]) : first(e), last(e + N) {
+        std::sort(first, last, [](const Entry &a, const Entry &b) { return strcmp(a.first, b.first) < 0; });
+    }
+    const Entry *end() const { return last; }
+    const Entry *find(const std::string &n) const {
+        const Entry *const e = std::lower_bound(first, last, n, [](const Entry &a, const std::string &b) { return b.compare(a.first) > 0; });
+        return e != last && n == e->first ? e : last;
+    }
+    size_t count(const std::string &n) const { return find(n) != last; }
+};
+
 // ---- the svc boundary -------------------------------------------------------------------------------------------
 // Guest code reaches native code through 8-byte stubs "svc #i; ret". Thunk i has a handler and a native target.
+// A name that is kept for good (keep_name): 4 bytes where a std::string takes 32 and a block of its own
+extern char *g_names;
+struct Name {
+    u32 at = 0;
+    const char *c_str() const { return g_names + at; }
+    operator std::string() const { return c_str(); }
+    bool operator==(const char *o) const { return !strcmp(c_str(), o); }
+    size_t find(const char *o) const { const char *p = strstr(c_str(), o); return p ? (size_t)(p - c_str()) : std::string::npos; }
+};
+Name keep_name(std::string_view n);
 struct Thunk {
-    std::string name;
     Handler fn;
     const void *native = nullptr;  // target of the generic handlers
+    Name name;
     int nfixed = 0;                // variadic: number of fixed arguments
 };
-extern std::vector<Thunk> g_thunks;
+extern Thunk *g_thunks;
 constexpr u32 kExitSvc = 0xffff;
 // "svc #0xfffe": a Linux syscall for our own arm64 shims (host/simfb's futex wake): x8 = x86_64 syscall number,
 // x0-x5 arguments, result (or -errno) in x0. The runtime's code never uses svc immediates this high.
@@ -232,7 +262,8 @@ void astc_prepare(const std::string &cache_path);
 std::optional<u32> astc_read_code(u64 a);
 extern u64 g_exit_stub;  // "svc #0xffff": LR of every native->guest call
 
-u32 add_thunk(const std::string &name, Handler fn, const void *native = nullptr, int nfixed = 0);
+u32 add_thunk(Name name, Handler fn, const void *native = nullptr, int nfixed = 0);
+inline u32 add_thunk(const std::string &name, Handler fn, const void *native = nullptr, int nfixed = 0) { return add_thunk(keep_name(name), fn, native, nfixed); }
 u64 stub_code(u32 index);              // guest address of thunk i's "svc #i; ret" in the shared stub page
 void emit_stub(uint32_t *at, u32 index);  // writes "svc #index; ret" at a guest address
 void boundary_init();
@@ -389,10 +420,15 @@ void objc_cache_gc_guard(GuestThread &t);
 void sim_service_patches(GuestThread &t);
 extern std::atomic<bool> g_stub_guard_armed;
 void jitcache_save_on_exit();
+void heap_trim();  // host.cpp: free memory back to the kernel
 // RAM 6: held shared by every guest call that can make memory writable or map over it (mprotect, vm_protect, mmap,
 // vm_map, vm_remap, vm_allocate); exclusive while the file trim drops clean pages of the dyld cache's writable-max
 // (read-only now) mappings, so no write can land between its pagemap check and the MADV_DONTNEED.
 extern std::shared_mutex g_cache_prot_mu;
+// pageshare.cpp: a read-only fd of a file in the JIT cache directory that holds exactly these bytes, shared by all processes
+// that ask for them (-1: none, this process keeps its own copy)
+int content_file(const std::string &name, const std::vector<std::span<const uint8_t>> &parts);
+void share_thunk_tables();  // boundary.cpp
 extern std::mutex g_text_patch_mu;  // RAM 4: held while libarm64jit patches guest __TEXT (host.cpp file trim)
 // a plain std::thread (the cache saver, memlog, the debug stub): logf writes the log file by its Linux path, with
 // plain Linux calls (Darling's abort on a thread it does not know)
@@ -410,7 +446,13 @@ std::string unique_tmp_path(const std::string &base);  // collision-free across 
 void jitcache_prepare(const std::string &cache_path, const std::string &exe);  // read UUID; call before first Jit
 // Speed 14: fixed placement of non-cache Mach-Os (dylibs, bundles, app executables) in the free top of the cache
 // window, from <jitcache dir>/placement.txt, so their translations can be persisted by address like the cache's.
-struct Placement { u64 addr, slot, fsize, mtime; std::string key; };
+struct Placement {
+    u64 key;               // the hash of its path (jitcache.cpp)
+    u32 page, slot;        // address (in 16 KB pages) and size of its slot
+    u64 fsize;
+    u32 mtime, line;       // line: its place in the file
+    u64 addr() const { return (u64)page << 14; }
+};
 const Placement *placement_find(const char *path);  // entry whose key ends `path` (nullptr: none)
 bool placement_claim(const Placement *p, int fd);   // file matches (size, mtime) and the slot is unused here
 void jitcache_set_shared(const std::shared_ptr<Dynarmic::A64::Jit::SharedCode> &sp);
@@ -436,7 +478,8 @@ void set_guest_key_destructor(u64 key, u64 guest_dtor);  // pthread keys (handle
 
 // misc
 void guest_backtrace(GuestThread &t);  // frame-pointer chain to the log (jit.cpp)
-void register_stub_symbols(const std::string &file, std::vector<std::pair<u64, std::string>> fn);  // stub dylib exports
+struct StubSymbol { u32 off; Name name; };
+void register_stub_symbols(const std::string &file, std::vector<StubSymbol> fn);  // stub dylib exports
 std::string where(u64 guest_addr);  // file+offset (non-cache) or "cache"
 [[noreturn]] void die(const char *fmt, ...);
 void logf(const char *fmt, ...);

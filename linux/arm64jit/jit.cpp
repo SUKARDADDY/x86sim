@@ -1518,24 +1518,26 @@ void GuestThread::InterpreterFallback(u64 pc, size_t n) {
 
 // "file+offset" of a guest address outside the shared cache (from /proc/self/maps), for crash reports.
 static std::mutex g_stub_syms_mu;
-static std::map<std::string, std::vector<std::pair<u64, std::string>>> g_stub_syms;  // file name -> sorted (offset, export)
-void register_stub_symbols(const std::string &file, std::vector<std::pair<u64, std::string>> fn) {
-    std::sort(fn.begin(), fn.end());
+static std::vector<std::pair<std::string, std::vector<StubSymbol>>> g_stub_syms;  // file name -> sorted by offset
+void register_stub_symbols(const std::string &file, std::vector<StubSymbol> fn) {
+    std::sort(fn.begin(), fn.end(), [](const StubSymbol &a, const StubSymbol &b) { return a.off < b.off; });
+    fn.shrink_to_fit();
     std::lock_guard<std::mutex> l(g_stub_syms_mu);
-    g_stub_syms[file] = std::move(fn);
+    g_stub_syms.emplace_back(file, std::move(fn));
 }
-static std::string stub_symbol(const char *path, u64 off) {  // "/memfd:libsystem_kernel.dylib (deleted)"
-    if (strncmp(path, "/memfd:", 7) != 0) return "";
-    std::string file(path + 7);
-    if (auto sp = file.find(" (deleted)"); sp != std::string::npos) file.resize(sp);
+static std::string stub_symbol(const char *path, u64 off) {  // "/memfd:libsystem_kernel.dylib (deleted)", ".../patched/libsystem_kernel.dylib-<hash>"
+    const char *const shared = strstr(path, "/patched/libsystem_"), *const name = shared ? shared + 9 : strncmp(path, "/memfd:", 7) ? nullptr : path + 7;
+    const char *const end = name ? strstr(name, ".dylib") : nullptr;
+    if (!end) return "";
+    const std::string file(name, end + 6);
     std::lock_guard<std::mutex> l(g_stub_syms_mu);
-    auto it = g_stub_syms.find(file);
+    auto it = std::find_if(g_stub_syms.begin(), g_stub_syms.end(), [&](const auto &e) { return e.first == file; });
     if (it == g_stub_syms.end()) return "";
     auto &v = it->second;
-    auto u = std::upper_bound(v.begin(), v.end(), std::make_pair(off, std::string("\xff")));
+    auto u = std::upper_bound(v.begin(), v.end(), off, [](u64 o, const StubSymbol &e) { return o < e.off; });
     if (u == v.begin()) return "";
     --u;
-    char b[300]; snprintf(b, sizeof b, " (%s+%#lx)", u->second.c_str(), (unsigned long)(off - u->first));
+    char b[300]; snprintf(b, sizeof b, " (%s+%#lx)", u->name.c_str(), (unsigned long)(off - u->off));
     return b;
 }
 // "cache" for the dyld cache (its file's mappings, its private anonymous pieces, or nothing mapped in its window),

@@ -138,6 +138,13 @@ once a process is quiet, its clean file-backed pages (AOT image, the image's ind
 minute after its file RSS grew. Pages of the AOT image stay shared between processes: image code is never linked to
 code a process translated itself (such a link made the image page private).
 
+A quiet process also gives back what glibc's heaps hold free (`X86SIM_A64_HEAPTRIM=0`: not), its fast dispatch table and
+the pieces of memory that were kept for dyld_sim's next request. There are ~90 processes, so what each of them has at its
+start counts most. Tables that follow from the source alone (the A64 decoder's, the opcodes') are made by the compiler, the
+handlers' names are sorted where they are, the thunks with their names come from a file that the processes share
+(`patched/` in the cache dir), and paths and names that are only looked up (the dyld cache's images, the placement table,
+missing files) are kept as hashes. The training history (`.live`) is read again for each save.
+
 ### Pre-translation (tools/launcher x86sim aot)
 
 `tools/launcher/core/src/aot.rs` builds the AOT image in chunks: one per dyld-cache dylib, placed runtime Mach-O or

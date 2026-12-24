@@ -21,8 +21,10 @@ static_assert(sizeof(Entry) == 16 && sizeof(Record) == 24);
 using Profile = std::vector<Entry>;
 using Descriptors = std::vector<std::uint64_t>;
 
-inline Profile read(FILE *f, std::uint64_t count, bool v2, std::uint32_t keep) {
+// age: the first read of a session: every entry is one session older (merge resets the blocks it uses)
+inline Profile read(FILE *f, std::uint64_t count, bool v2, std::uint32_t keep, bool age = true) {
     Profile entries;
+    entries.reserve(std::min<std::uint64_t>(count, 1u << 22));
     std::array<Record, 256> buf;
     while (count) {
         const size_t want = std::min<std::uint64_t>(count, buf.size());
@@ -30,8 +32,10 @@ inline Profile read(FILE *f, std::uint64_t count, bool v2, std::uint32_t keep) {
         for (size_t i = 0; i < got; ++i) {
             auto e = buf[i].entry;
             if (!v2) e = {e.desc, 1, 0};
-            if (e.age >= keep) continue;
-            ++e.age;  // once per session, reset by merge for the blocks it uses
+            if (age) {
+                if (e.age >= keep) continue;
+                ++e.age;
+            }
             entries.push_back(e);
         }
         if (got != want) break;

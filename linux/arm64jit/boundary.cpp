@@ -19,15 +19,18 @@
 #include <sys/stat.h>
 #include <unordered_map>
 #include <sys/mman.h>
+#include <unistd.h>
 
 namespace a64 {
 
-std::vector<Thunk> g_thunks;
+Thunk *g_thunks;
+char *g_names;
+static constexpr u32 kNameBytes = 4u << 20;
 u64 g_exit_stub;
 static uint32_t *g_stub_page;  // svc #i; ret for every thunk i (helpers that are not dylib exports use these)
 static constexpr size_t kMaxThunks = 0xff00;
 // Published length of g_thunks. add_thunk appends under g_thunks_mu then release-stores this; CallSVC
-// acquire-loads before indexing. Capacity is reserved to kMaxThunks so data() never moves — without that,
+// acquire-loads before indexing. Reserved address space for kMaxThunks, so it never moves — without that,
 // a concurrent push_back reallocate raced CallSVC's `call *fn` (SIGSEGV at GuestThread::CallSVC+0x7ae,
 // same rip offset in every PosterBoard/SpringBoard/WidgetRenderer crash under the shared cache).
 static std::mutex g_thunks_mu;
@@ -39,26 +42,61 @@ void emit_stub(uint32_t *at, u32 index) {
 }
 
 void boundary_init() {
-    g_thunks.reserve(kMaxThunks);
+    g_thunks = (Thunk *)mmap(nullptr, kMaxThunks * sizeof(Thunk), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (g_thunks == MAP_FAILED) die("cannot map the thunk table");
+    g_names = (char *)mmap(nullptr, kNameBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (g_names == MAP_FAILED) die("cannot map the thunk names");
     g_stub_page = (uint32_t *)mmap(nullptr, (kMaxThunks + 1) * 8, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (g_stub_page == MAP_FAILED) die("cannot map the stub page");
     g_exit_stub = (u64)&g_stub_page[kMaxThunks * 2];
     emit_stub(&g_stub_page[kMaxThunks * 2], kExitSvc);
 }
 
-u32 add_thunk(const std::string &name, Handler fn, const void *native, int nfixed) {
+// The names of thunks and stubs (~2,300 in every process, 35 KB) lie behind each other and are never freed. The first is "".
+static std::mutex g_names_mu;
+static u32 g_names_used = 1;
+Name keep_name(std::string_view n) {
+    std::lock_guard<std::mutex> lock(g_names_mu);
+    if (n.size() >= kNameBytes - g_names_used) die("too many thunk names");
+    const Name name{g_names_used};
+    memcpy(g_names + g_names_used, n.data(), n.size());
+    g_names_used += (u32)n.size() + 1;
+    return name;
+}
+
+u32 add_thunk(Name name, Handler fn, const void *native, int nfixed) {
     std::lock_guard<std::mutex> lock(g_thunks_mu);
-    u32 i = (u32)g_thunks.size();
+    u32 i = g_n_thunks.load(std::memory_order_relaxed);
     if (i == kXnuSvc) {  // svc #0x80 is the guest's own XNU syscall (a64.h kXnuSvc), not a thunk of ours
-        g_thunks.push_back({"<xnu syscall>", h_xnu_syscall, nullptr, 0});
+        g_thunks[i] = {h_xnu_syscall, nullptr, keep_name("<xnu syscall>"), 0};
         emit_stub(&g_stub_page[2 * i], i);
         i++;
     }
     if (i >= kMaxThunks) die("too many thunks");
-    g_thunks.push_back({name, fn, native, nfixed});
+    g_thunks[i] = {fn, native, name, nfixed};
     emit_stub(&g_stub_page[2 * i], i);
     g_n_thunks.store(i + 1, std::memory_order_release);
     return i;
+}
+// The thunks of the libsystem stubs and of libarm64jit itself, their names and their code (~110 KB) are the same in every
+// process without address space randomization, and never change: the pages that are full now come from a file that the
+// processes share. Nobody writes them meanwhile (both locks) or later; a thread that reads one while its mapping is replaced
+// finds the same bytes in the new one.
+void share_thunk_tables() {
+    std::lock_guard<std::mutex> thunks(g_thunks_mu), names(g_names_mu);
+    const size_t n = g_n_thunks.load(std::memory_order_relaxed);
+    const std::pair<void *, size_t> parts[] = {
+        {g_thunks, n * sizeof(Thunk) & ~4095ull}, {g_names, g_names_used & ~4095ull}, {g_stub_page, n * 8 & ~4095ull}};
+    std::vector<std::span<const uint8_t>> bytes;
+    for (const auto &[p, size] : parts) bytes.push_back({(const uint8_t *)p, size});
+    const int fd = content_file("thunks", bytes);
+    if (fd < 0) return;
+    off_t off = 0;
+    for (const auto &[p, size] : parts) {
+        if (size && mmap(p, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, off) == MAP_FAILED) die("cannot map the shared thunk tables");
+        off += (off_t)size;
+    }
+    close(fd);
 }
 u64 stub_code(u32 index) { return (u64)&g_stub_page[2 * index]; }
 uint32_t thunk_count() { return g_n_thunks.load(std::memory_order_acquire); }

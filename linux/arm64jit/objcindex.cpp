@@ -12,7 +12,7 @@
 // list when none has: the guest's own search goes on from there, so what it returns is its own. An index belongs to
 // the exact contents of the array (compared at every lookup): a list, once attached, keeps its names. The caller holds
 // libobjc's runtime lock.
-// X86SIM_A64_OBJC_INDEX=0 turns it off, =2 (debug) also walks the lists and logs an answer that differs.
+// X86SIM_A64_OBJC_INDEX=0 turns it off, =2 (debug) also walks the lists and logs an answer that comes too late.
 #include "a64.h"
 #include <atomic>
 #include <cstdlib>
@@ -34,7 +34,7 @@ constexpr Word kLoop[] = {
     {0x710000bf, ~0u}, {0x7a460060, ~0u},
 };
 constexpr int kSite = 2;
-constexpr u32 kMinLists = 4;
+constexpr u32 kMinLists = 4, kMaxLists = 1023;
 const int g_mode = getenv("X86SIM_A64_OBJC_INDEX") ? atoi(getenv("X86SIM_A64_OBJC_INDEX")) : 1;
 std::atomic<u64> g_site{0};
 u64 g_sel_lo = 0, g_sel_hi = 0, g_sel_base = 0;  // the cache's selectors; its lists give a name as an offset from the base
@@ -66,21 +66,23 @@ template <typename F> bool each_name(u64 list, F f) {
 // The lists are numbered from the end of the array: libobjc puts new ones in front (attachLists), into a new array.
 struct Index {
     std::vector<u64> lists;  // the array it was made for
-    std::vector<u64> slots;  // 0: free, else a selector's low half and the number of its first list + 1. Two selectors
-                             // with the same low half share the earlier list: the guest's search goes on from there
+    // 0: free, else 22 bits of a selector's hash and the number of its first list + 1. Two selectors with the same bits
+    // share the earlier list: the guest's search goes on from there
+    std::vector<u32> slots;
     size_t used = 0;
-    u64 &slot(u64 sel) {
-        size_t h = ((u32)sel * 0x9E3779B97F4A7C15ull >> 32) & (slots.size() - 1);
-        while (slots[h] && slots[h] >> 32 != (u32)sel) h = (h + 1) & (slots.size() - 1);
+    static u32 tag(u64 sel) { return (u32)(sel * 0x9E3779B97F4A7C15ull >> 32) & ~kMaxLists; }
+    u32 &slot(u32 tag) {
+        size_t h = (tag >> 10) & (slots.size() - 1);
+        while (slots[h] && (slots[h] & ~kMaxLists) != tag) h = (h + 1) & (slots.size() - 1);
         return slots[h];
     }
     void grow(size_t names) {
         size_t cap = slots.empty() ? 64 : slots.size();
         while (cap < (used + names) * 3 / 2) cap *= 2;
         if (cap == slots.size()) return;
-        std::vector<u64> old(cap, 0);
+        std::vector<u32> old(cap, 0);
         old.swap(slots);
-        for (const u64 e : old) if (e) slot(e >> 32) = e;
+        for (const u32 e : old) if (e) slot(e & ~kMaxLists) = e;
     }
     // for the n lists at `at`, of which it has the last ones already or nothing usable
     void update(const u64 *at, size_t n) {
@@ -92,16 +94,16 @@ struct Index {
             const u64 list = at[n - 1 - k];
             grow(*(const u32 *)(list + 4));
             each_name(list, [&](u64 sel) {
-                u64 &e = slot(sel);
+                u32 &e = slot(tag(sel));
                 used += !e;
-                e = sel << 32 | (k + 1);  // it comes before those already in
+                e = tag(sel) | (u32)(k + 1);  // it comes before those already in
                 return false;
             });
         }
     }
     u32 find(u64 sel) {  // the last list if none has it
-        const u64 e = slot(sel);
-        return e ? (u32)(lists.size() - (u32)e) : (u32)lists.size() - 1;
+        const u32 e = slot(tag(sel)) & kMaxLists;
+        return e ? (u32)lists.size() - e : (u32)lists.size() - 1;
     }
 };
 std::mutex g_mu;
@@ -125,7 +127,7 @@ void objc_lists_step(GuestThread &t, u64 site) {
     const u64 at = t.x(0), sel = t.x(1);
     const u32 n = (u32)t.x(9);
     u32 first = 0;
-    if (n >= kMinLists && sel) {
+    if (n >= kMinLists && n <= kMaxLists && sel) {
         std::lock_guard<std::mutex> l(g_mu);
         if (g_sel_lo == 0) {  // set by libobjc before it searches anything
             const u64 f = site - 4 * kSite;
@@ -139,7 +141,7 @@ void objc_lists_step(GuestThread &t, u64 site) {
         if (g_mode == 2) {
             u32 w = 0;
             while (w < n && !each_name(lists[w], [&](u64 s) { return s == sel; })) w++;
-            if (w == n ? first != n - 1 : first > w) logf("objc index: list %u, walk %u of %u for %s", first, w, n, (const char *)sel);
+            if (first > w) logf("objc index: list %u, walk %u of %u for %s", first, w, n, (const char *)sel);
         }
     }
     t.set_x(10, first);

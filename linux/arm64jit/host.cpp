@@ -125,8 +125,8 @@ static Mapped map_macho(const std::string &path, bool want_unixthread) {
     // ~1.6 s of prepare code per process was translated live in every process, never persisted).
     const bool is_dyld = path.size() >= 17 && path.compare(path.size() - 17, 17, "/usr/lib/dyld_sim") == 0;
     if (const Placement *pl = want_unixthread && !is_dyld ? nullptr : placement_find(path.c_str()); pl && size <= pl->slot && placement_claim(pl, fd)) {
-        base = mmap((void *)pl->addr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-        if (getenv("X86SIM_A64_STATS")) logf("placement: exe %s at %#lx", pl->key.c_str(), (unsigned long)pl->addr);
+        base = mmap((void *)pl->addr(), size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+        if (getenv("X86SIM_A64_STATS")) logf("placement: exe %s at %#lx", path.c_str(), (unsigned long)pl->addr());
     }
     const bool placed = base != MAP_FAILED;
     if (base == MAP_FAILED)
@@ -213,7 +213,14 @@ static thread_local int tl_open_fd = -1;
 static std::string g_sim_root;
 static std::string g_runtime_root;
 const std::string &sim_root() { return g_runtime_root; }
-static std::unordered_set<std::string> g_cached_paths;
+// FNV-1a (64-bit) of the paths of the cache's images, sorted. ~1,800 paths: as a set of strings they were 280 KB in every
+// process; another path with the same hash as one of them (1 in 10^16) would be hidden too.
+static std::vector<u64> g_cached_paths;
+static u64 path_hash(const char *p) {
+    u64 h = 0xcbf29ce484222325ull;
+    for (; *p; p++) h = (h ^ (uint8_t)*p) * 0x100000001b3ull;
+    return h;
+}
 // Returns true for the older simulator caches that record their dylibs' inode and mtime.
 static bool load_cached_paths(const std::string &cache, const std::string &root) {
     int fd = d_open(cache.c_str(), O_RDONLY);
@@ -247,7 +254,8 @@ static bool load_cached_paths(const std::string &cache, const std::string &root)
                 if (len && pread(fd, paths.data(), len, lo) > 0) {
                     g_cached_paths.reserve(ic);
                     for (uint32_t i = 0; i < ic; i++)
-                        if (const char *p = &paths[path_off(i) - lo]; *p) g_cached_paths.emplace(p);
+                        if (const char *p = &paths[path_off(i) - lo]; *p) g_cached_paths.push_back(path_hash(p));
+                    std::sort(g_cached_paths.begin(), g_cached_paths.end());
                 }
             }
         }
@@ -261,7 +269,7 @@ static bool dyld_hides(const char *path) {
     if (g_sim_root.empty() || strncmp(path, g_sim_root.c_str(), g_sim_root.size()) != 0) return false;
     const char *rel = path + g_sim_root.size();
     while (rel[0] == '/' && rel[1] == '/') rel++;
-    return *rel == '/' && g_cached_paths.count(rel);
+    return *rel == '/' && std::binary_search(g_cached_paths.begin(), g_cached_paths.end(), path_hash(rel));
 }
 static void set_guest_errno(int e) {
     static auto *derr = (int *(*)())dsym("__error");
@@ -371,13 +379,13 @@ static u64 place_reservation(u64 size, int prot) {
     const Placement *pl = tl_open_place;
     tl_open_place = nullptr;
     if (!pl || !size || size > pl->slot || !placement_claim(pl, tl_open_fd)) {
-        if (pl && getenv("X86SIM_A64_STATS")) logf("placement: %s not placed (reserve %#lx, slot %#lx)", pl->key.c_str(), (unsigned long)size, (unsigned long)pl->slot);
+        if (pl && getenv("X86SIM_A64_STATS")) logf("placement: %#lx not used (reserve %#lx, slot %#lx)", (unsigned long)pl->addr(), (unsigned long)size, (unsigned long)pl->slot);
         return 0;
     }
-    void *p = mmap((void *)pl->addr, size, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    void *p = mmap((void *)pl->addr(), size, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
     if (p == MAP_FAILED) return 0;
-    if (getenv("X86SIM_A64_STATS")) logf("placement: %s at %#lx", pl->key.c_str(), (unsigned long)pl->addr);
-    return pl->addr;
+    if (getenv("X86SIM_A64_STATS")) logf("placement: %d at %#lx", tl_open_fd, (unsigned long)pl->addr());
+    return pl->addr();
 }
 // dyld_sim's own memory. dyld4's MemoryManager keeps the regions of its loaders read-only and makes all of them writable
 // around every change: 8,400 vm_protect calls in a cold Settings launch (17 ms of its main thread in the kernel, and each
@@ -440,6 +448,11 @@ static u64 dyld_vm_spare(u64 size) {  // g_dyld_vm_mu held; 0: none
             return lo;
         }
     return 0;
+}
+// Kept ones cost their size in zeros (500 KB in every process) and are for a launch: an idle process gives their pages back.
+static void dyld_vm_idle() {
+    std::lock_guard<std::mutex> l(g_dyld_vm_mu);  // nobody has them while they are in the list
+    for (const VmRange &r : g_dyld_spare) madvise((void *)r.lo, r.hi - r.lo, MADV_DONTNEED);
 }
 static void h_helper_vm_deallocate(GuestThread &t, u32 i) {  // (task, addr, size)
     const bool kept = g_dyld_keep && dyld_vm_keep(t.x(1), t.x(2));
@@ -1769,6 +1782,16 @@ static void fastdispatch_trim() {
     static const bool on = !(getenv("X86SIM_A64_FDTRIM") && atoi(getenv("X86SIM_A64_FDTRIM")) == 0);
     if (on) with_shared_code_lock(fastdispatch_trim_locked, nullptr);
 }
+// What a process freed since its start (the tables of its setup and of loading its libraries, grown by doubling) stays in
+// glibc's arenas: 54 MB on a phone at home. An idle process that worked since the last time gives the whole pages in there
+// back (~0.2 ms), and one that saved its profile (jitcache.cpp). Under the shared emitter lock, which a fork takes first
+// (jit_fork_lock): no child gets an arena locked by this thread. X86SIM_A64_HEAPTRIM=0: off.
+void heap_trim() {
+    static const bool on = !(getenv("X86SIM_A64_HEAPTRIM") && atoi(getenv("X86SIM_A64_HEAPTRIM")) == 0);
+    if (!on) return;
+    dyld_vm_idle();
+    with_shared_code_lock([](void *) { malloc_trim(0); }, nullptr);
+}
 static void start_file_trim() {
     if (const char *c = getenv("X86SIM_A64_COWDIFF"); c && atoi(c) > 0) helper_job(atoi(c) * 1e3, [] { cow_diff_once(); return -1.0; });
     const char *e = getenv("X86SIM_A64_FILETRIM");
@@ -1789,11 +1812,14 @@ static void start_file_trim() {
         auto pct = [](double c, double w) { return c * 100.0 / (w > 1 ? w : 1); };
         const char *se = getenv("X86SIM_A64_FILETRIM_SETTLE");
         const long settle_kb = (se && *se ? atol(se) : 64) << 10;
-        helper_job(tick * 1e3, [=, base = 0l, prev = 0l, c0 = cpu(), w0 = now(), fc0 = cpu(), fw0 = now(), last_trim = 0.0]() mutable {
+        helper_job(tick * 1e3, [=, base = 0l, prev = 0l, c0 = cpu(), w0 = now(), fc0 = cpu(), fw0 = now(), last_trim = 0.0, trimmed_at = -1e9]() mutable {
             const double c1 = cpu(), w1 = now(), busy = pct(c1 - c0, w1 - w0);
             c0 = c1; w0 = w1;
             if (w1 - fw0 >= secs * 1e3 - 100) {
-                if (pct(c1 - fc0, w1 - fw0) < 3.0) fastdispatch_trim();
+                if (pct(c1 - fc0, w1 - fw0) < 3.0) {
+                    fastdispatch_trim();
+                    if (c1 - trimmed_at >= 20) heap_trim(), trimmed_at = c1;  // (ms of CPU time)
+                }
                 fc0 = c1; fw0 = w1;
             }
             // RAM 11: a foreground app that keeps a few % of CPU (Health ~5%: an animation, a timer) never went quiet,
@@ -2128,6 +2154,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     u64 main_fn = t.call(dyld.entry, args, 9).rax;
     if (hidden_insert) *hidden_insert = 'D';
     g_stub_guard_armed = true;  // stub dylibs are mapped now: refuse later unmaps of them (handlers.cpp)
+    share_thunk_tables();
     logf("stubs %.1f ms, setup %.1f ms, dyld_sim prepare done at %.1f ms; thunk calls %lu", t_stubs, t_setup, ms_since(g_t0),
              (unsigned long)t.svc_count);
     if (!main_fn) die("_dyld_sim_prepare returned no main");
@@ -2148,7 +2175,7 @@ static const char *const kRuntimeOnly[] = {
     "CODECACHE_MB", "CODECACHE_OVERFLOW_MB", "INTERP", "STATS", "GBT", "PROFILE", "PERFMAP", "THP", "AOT_HUGE", "AOT",
     "JITCACHE", "JITCACHE_AUTOSAVE", "AOT_AUTOSAVE", "TRACE", "DEBUG", "MEMLOG", "RSS", "FAULTLOG", "MADVLOG",
     "UNMAPLOG", "CHECKLOG", "ICLOG", "MSG_STATS", "SVC_TIME", "THUNK_HIST", "GUEST_CORE", "SLIM_PARK", "VMANAME",
-    "FILETRIM", "FILETRIM_LOG", "GHEAP_SCAVENGE", "GHEAP_RELEASE", "ABORT_MSG", "ABORT_STRINGS", "ABORT_TSD",
+    "FILETRIM", "FILETRIM_LOG", "HEAPTRIM", "GHEAP_SCAVENGE", "GHEAP_RELEASE", "ABORT_MSG", "ABORT_STRINGS", "ABORT_TSD",
     "COUNT", "SYSCALL_LOG", "PATH_CACHE", "CSOPS_CACHE", "STAT_CACHE", "DIRECT_OPEN", "THREAD_VOUCHER",
     "ENTITLEMENTS_ONCE", "FEATURE_FILES_ONCE", "OBJC_INDEX", "DYLD_PROTECT", "PROXY_INSERT", "SHARE_START",
 };

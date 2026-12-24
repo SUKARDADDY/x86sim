@@ -32,9 +32,8 @@ struct Fn {
     size_t (*good_size)(size_t);
 } n;
 
-std::vector<std::string> g_names;
-std::vector<u64> g_addrs;
-std::map<std::string, u64> g_exp;  // name -> guest address
+std::map<std::string, u64> g_exp;  // name -> guest address, until native_malloc_install is done with it
+u64 g_num_zones;                   // the guest's _malloc_num_zones
 u64 g_text_lo, g_text_hi;          // libsystem_malloc's __TEXT
 bool is_text(u64 a) { return a >= g_text_lo && a < g_text_hi; }
 
@@ -180,7 +179,7 @@ GuestZone *make_zone(const char *name) {
 void register_zone(u64 z) {
     std::lock_guard l(g_mu);
     if (g_nzones < 63) g_zone_array[g_nzones++] = z;
-    if (u64 a = g_exp["_malloc_num_zones"]) *(u32 *)a = g_nzones;
+    if (g_num_zones) *(u32 *)g_num_zones = g_nzones;
 }
 
 void h_default_zone(GuestThread &t, u32) { arm_fast(t); t.set_x(0, (u64)g_default); }
@@ -231,8 +230,8 @@ void ht_zone_valloc(GuestThread &t, u32 i) { hz_valloc(t, i); }
 // malloc_zone_malloc_with_options_np(zone, align, size, options)
 void hz_malloc_opt_np(GuestThread &t, u32 i) { hz_malloc_opt(t, i); }
 
-const std::map<std::string, Handler> &handlers() {
-    static const std::map<std::string, Handler> m = {
+const NameTable<Handler> &handlers() {
+    static std::pair<const char *, Handler> m_entries[] = {
         {"_malloc", h_malloc}, {"_calloc", h_calloc}, {"_realloc", h_realloc}, {"_reallocf", h_reallocf},
         {"_reallocarray$DARWIN_EXTSN", h_reallocarray}, {"_reallocarrayf$DARWIN_EXTSN", h_reallocarrayf},
         {"_free", h_free}, {"_vfree", h_free}, {"_valloc", h_valloc}, {"_aligned_alloc", h_aligned_alloc},
@@ -271,6 +270,7 @@ const std::map<std::string, Handler> &handlers() {
         {"_malloc_get_wrapped_zone", h_zero}, {"_mag_set_thread_index", h_noop}, {"_malloc_jumpstart", h_zero},
         {"_malloc_freezedry", h_zero},
     };
+    static const NameTable m(m_entries);
     return m;
 }
 
@@ -281,8 +281,10 @@ static bool g_native_malloc = false;
 void native_malloc_prepare(const std::string &cache) {
     const char *e = getenv("X86SIM_A64_GUEST_MALLOC");  // =1: keep the guest's own xzone malloc
     if (e && *e == '1') return;
-    g_names = cache_exports(cache, "/usr/lib/system/libsystem_malloc.dylib", &g_addrs, &g_text_lo, &g_text_hi);
-    for (size_t k = 0; k < g_names.size(); k++) if (g_addrs[k] != ~0ull) g_exp[g_names[k]] = g_addrs[k];
+    std::vector<u64> addrs;
+    const auto names = cache_exports(cache, "/usr/lib/system/libsystem_malloc.dylib", &addrs, &g_text_lo, &g_text_hi);
+    for (size_t k = 0; k < names.size(); k++) if (addrs[k] != ~0ull) g_exp[names[k]] = addrs[k];
+    if (const auto it = g_exp.find("_malloc_num_zones"); it != g_exp.end()) g_num_zones = it->second;
     auto *dfree = (void (*)(void *))dsym("free");
     auto *dsize = (size_t (*)(const void *))dsym("malloc_size");
     if (!dfree || !dsize) die("native malloc: Darling's free/malloc_size not found");
@@ -455,6 +457,7 @@ void native_malloc_install() {
         targets[target] = fn;
         patch(target, name + " (target)", fn);
     }
+    g_exp.clear();
     if (getenv("X86SIM_A64_STATS")) logf("native malloc: %d libsystem_malloc exports patched (%d without a handler, %d with a guest fast path)", patched, unknown, fast);
 }
 
