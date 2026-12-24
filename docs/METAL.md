@@ -584,7 +584,9 @@ it since 2026-11-23 (`linux/mtlvk/Cargo.toml` takes the crate from `external/met
   `x86sim limits` (`usage.gpu_helpers`), which refuses a boot while a class has less than 5% free.
 - **Memory**: blocks. A guest memfd mapping is one `import_host_memory` block; mtlvk's own buffers (mirrors, copies,
   staging) are Shared blocks. The VRAM proxy of a large IOSurface render target is filled from the surface's buffer
-  once and copied back straight into it (`copy_from_texture_to_buffer`) after each command buffer that wrote it.
+  once and copied back straight into it (`copy_from_texture_to_buffer`) after each command buffer that wrote it. On Dozen
+  the copy back is the runtime's own kernel (`copy_texels_to_buffer`): Intel's Direct3D 12 driver takes 1.8 ms of GPU
+  time for an iPhone's screen by the copy command and 0.4 ms by the kernel (Core Ultra 7 155U, about 1.6 GHz).
 - **Old runtime knobs gone**: `MTLVK_RAYTRACING` (the runtime enables no ray tracing), `METAL2VULKAN_QUEUES` (one
   VkQueue), `MTLVK_MEMO_MB` (the runtime keeps 1,024 compiled contents), `MTLVK_TRIM_IDLE` (no spare command or
   descriptor pools to trim; NVIDIA's command memory stayed at 21 MB through a boot and nine apps).
