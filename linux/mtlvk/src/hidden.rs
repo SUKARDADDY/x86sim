@@ -106,8 +106,10 @@ pub fn rectangle(shape: &OpaqueShape, matrix: &[u8], vertices: &[u8], triangles:
     let rows = |top: f64, bottom: f64| ((top - 0.5).ceil().clamp(0.0, h) as u32, ((bottom - 0.5).floor() + 1.0).clamp(0.0, h) as u32);
     let [sx, sy, sw, sh] = w.scissor;
     let width = u64::from(w.size[0]);
-    let wide = x0 + EDGE <= 0.5 && x1 - EDGE >= width as f64 - 0.5 && sx == 0 && sw >= width;
-    let (top, bottom) = rows(y0 + EDGE, y1 - EDGE);
+    // (nothing is drawn past the viewport)
+    let [vx, vy, vw, vh] = w.viewport;
+    let wide = x0.max(vx) + EDGE <= 0.5 && x1.min(vx + vw) - EDGE >= width as f64 - 0.5 && sx == 0 && sw >= width;
+    let (top, bottom) = rows(y0.max(vy) + EDGE, y1.min(vy + vh) - EDGE);
     let row = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
     let covers = (top.max(row(sy)), bottom.min(row(sy.saturating_add(sh))));
     Some(Paint { touches: Some(rows(y0 - EDGE, y1 + EDGE)), covers: (wide && covers.0 < covers.1).then_some(covers), reads: false })
@@ -193,6 +195,10 @@ mod tests {
         assert_eq!(scissored([4, 0, 1202, 2622]).unwrap().covers, None);
         let small = Window { viewport: [0.0, 0.0, 603.0, 1311.0], ..Window::whole(SIZE) };
         assert_eq!(rectangle(&SHAPE, &matrix(), &quad(0.0, 0.0, 1206.0, 2622.0), QUAD, &small).unwrap().covers, None);
+        // reaching past a viewport that is not the whole target
+        let past = |viewport| rectangle(&SHAPE, &matrix(), &quad(-9000.0, -9000.0, 9000.0, 9000.0), QUAD, &Window { viewport, ..Window::whole(SIZE) }).unwrap().covers;
+        assert_eq!(past([0.0, 0.0, 603.0, 2622.0]), None);
+        assert_eq!(past([0.0, 300.0, 1206.0, 700.0]), Some((300, 1000)));
     }
 
     #[test]
