@@ -363,8 +363,8 @@ touch. While more than half of the host's memory is available and the phone uses
 (`X86SIM_MEM_MAX`; all phones of theirs, `X86SIM_TOTAL_MEM_MAX`), background apps and idle daemons stay
 `X86SIM_JETSAM_IDLE_HOT` (10 min) instead of 30-90 s, so going back to an app resumes it; once memory gets short, the
 short grace times apply at the next sweep. An app going to the background also raises the simulator's memory warning.
-Daemons every app launch talks to get a longer grace, as
-do all daemons while an app is in front; something relaunched right after a kill doubles its
+Daemons every app launch talks to get a longer grace, as do all daemons while an app is in front; something relaunched
+right after a kill doubles its
 grace each time. While an `x86sim test` run holds a device (a shared lock on its `tmp/x86sim-xctest`), the test and
 install services (testmanagerd, installd, ...) are not reclaimed, also between its test processes, and other daemons
 have the longer grace, as with an app in front. On iPad, chronod's
