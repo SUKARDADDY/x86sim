@@ -63,6 +63,27 @@ static void answer(NSString* rid, NSDictionary* r) {
 
 static NSString* devPath(NSString* p) { return [p hasPrefix:@"/"] ? p : [home_ stringByAppendingPathComponent:p]; }
 
+// x86Sim: an install and an uninstall answer once LaunchServices has saved what they changed. lsd saves on a timer, a
+// second or two later; a phone stopped before that came up with the old database, where the app was still what it had
+// been: the next install of an uninstalled app was then made as an update of it, and installd failed on the bundle that
+// is not there ("Failed to install parallel placeholder for staged update"). The save took 25-80 ms; it waits 2 s at
+// most. (A phone killed in that second: the boot drops lsd's database, core boot drop_unsaved_apps_db.)
+static void saveApps(void) {
+	id w = MSG(id, id, SEL)(NSClassFromString(@"LSApplicationWorkspace"), sel_getUid("defaultWorkspace"));
+	SEL save = sel_getUid("forceDatabaseSaveForTestingWithError:");
+	if (![w respondsToSelector:save]) return;
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	__block NSString* why = @"no answer in 2 s";
+	uint64_t t0 = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+	dispatch_async(dispatch_get_global_queue(0, 0), ^{
+		NSError* err = nil;
+		why = MSG(BOOL, id, SEL, NSError**)(w, save, &err) ? nil : err.description ?: @"?";
+		dispatch_semaphore_signal(done);
+	});
+	dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+	fprintf(logf_, "LaunchServices saved after %llu ms%s%s\n", (clock_gettime_nsec_np(CLOCK_MONOTONIC) - t0) / 1000000, why ? ": " : "", why.UTF8String ?: ""); fflush(logf_);
+}
+
 // x86Sim: CoreSimulator's side of Apple's CoreSimulatorBridge (host_support MIG): simctl's app commands, location
 #include "bridge.m"
 // x86Sim: the same commands with x86Sim's own code, for a phone without Apple's Bridge (X86SIM_BRIDGE=own: ownParts)
