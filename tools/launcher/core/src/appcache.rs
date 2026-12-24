@@ -9,9 +9,9 @@
 //!   app uninstalled before its turn is skipped. `X86SIM_APP_AOT=sync` runs the transaction in the install as before,
 //!   `0` never.
 //! - app uninstall and erase queue nothing. Each transaction writes a whole new image (the placement table is part of
-//!   the image's key: about 2.2 GB of image, then 1.3 GB of relocated copy and 0.6 GB of index from the first process
-//!   that maps it, docs/ARCHITECTURE.md), and an uninstalled app's rows need no transaction of their own: a placed file
-//!   that no phone has any more is never mapped, so the image stays right for every process, and the next install's
+//!   the image's key: about 2.2 GB of image, 1.3 GB of its relocated copy and 0.6 GB of index, docs/ARCHITECTURE.md),
+//!   and an uninstalled app's rows need no transaction of their own: a placed file that no phone has any more is never
+//!   mapped, so the image stays right for every process, and the next install's
 //!   transaction drops those rows with its own (`place_apps` prunes stale rows first). `x86sim aot app prune` drops
 //!   them at once. Each transaction
 //!   (`x86sim aot app install|prune`) runs under the cache dir's lock. crate::placement edits a *staged* copy of the placement table (stale app rows pruned, the new app
@@ -538,7 +538,7 @@ pub fn collect_with(p: &Paths, cfg: &Config, thorough: bool, now: &HashSet<Strin
     let placed: HashSet<&str> = placements.iter().map(|pl| pl.key.as_str()).collect();
 
     // aot/: leftovers of interrupted runs (nothing else uses them while the lock is held)
-    for d in ["stage", "work", "evicted"] {
+    for d in ["stage", "work", "evicted", "relocate"] {
         rm(&p.aot.join(d), &mut c);
     }
     // and the temporary file of a hot.bin writer that died before its rename (hot::cache_ranks, ~150 MB)

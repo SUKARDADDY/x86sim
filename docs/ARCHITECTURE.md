@@ -180,12 +180,16 @@ apps and builds their chunks in one transaction under the cache dir's lock, so a
 image. For each `.app` name the drainer picks the newest copy still installed when it runs. The other copies run live.
 Each transaction writes a whole new image (a new placement is a new key), so before the queue (#294) installs on
 every phone of a version ran one at a time behind it. What one costs, measured on iOS 27.2 (2026-12-18, a 180 KB
-test app, its chunk built in about 5 s): a 2.9 GB image (2.2 GB allocated; the old one is deleted), then the first
-process that starts under the new key on any phone writes its relocated copy (`.map`, 1.8 GB, 1.3 GB allocated) and
-index (`.map.idx`, 0.6 GB) under the layout's lock, in that phone's scope and its I/O cap; about 4.1 GB in all,
-whatever the app's size, and the new `.map` (1.7 GB) lands in the page cache. Every process that starts under the new
-key meanwhile waits for that lock: the copy took 8 s once and 71 s another time (a daemon built it in a phone held to
-`X86SIM_IO_MAX` 40M, the default until #728, docs/LIMITS.md), and an app launched then took 101 s. Processes already running keep the old
+test app, its chunk built in about 5 s): a 2.9 GB image (2.2 GB allocated; the old one is deleted), then the image's
+relocated copy (`.map`, 1.8 GB, 1.3 GB allocated) and index (`.map.idx`, 0.6 GB); about 4.1 GB in all, whatever the
+app's size, and the new `.map` (1.7 GB) lands in the page cache. The copy is made before the image gets its name
+(core `aot.rs`, `relocate`): one niced process in the builders' prefix loads the image through a hard link in
+`aot/relocate/`, and its files move beside the image. Until then new processes go on with the old image and its copy.
+The copy fits because every process of a runtime has the same layout: no address randomization, and the layout's hash
+takes the image's inode, which the link keeps. Where that process fails, or a library loads at other addresses later,
+the first process that starts writes the copy under the layout's lock and the others wait for it: that took 8 s once and
+71 s another time (a daemon built it in a phone held to `X86SIM_IO_MAX` 40M, the default until #728, docs/LIMITS.md),
+and an app launched then took 101 s. Processes already running keep the old
 `.map` mapped (deleted) until they exit: right after an install, 59 of a phone's processes were on the old one (236 MB
 PSS) and 4 on the new. Installing the same app again rewrites it too: installd gives it a new container, and the
 container's UUID is in its placement row. Uninstalls and erases (`x86sim uninstall|erase`, a pool's `apps` reset) queue

@@ -1752,7 +1752,6 @@ fn build_once(p: &Paths, cfg: &Config, opts: &BuildOpts, first: Option<Plan>, on
         ent_paths.insert(c.src.name.clone(), ep);
     }
 
-    let repo = repo_root();
     // AOT cache 1: every runtime's builders run in the one test prefix, and each build ends with `darling shutdown` of
     // it: two builds at once (two runtimes, or before the cache dir lock, two phones' app installs) killed each other's
     // builders ("only 0 of 1 chunks finished"). One build at a time per prefix.
@@ -1797,32 +1796,12 @@ fn build_once(p: &Paths, cfg: &Config, opts: &BuildOpts, first: Option<Plan>, on
         }
         std::fs::write(&jp, s)?;
         let log = std::fs::File::create(work.join(format!("w{i}.log")))?;
-        // capped and low priority: nice 19, idle IO class; one builder per core
-        let mut cmd = Command::new("nice");
-        cmd.args(["-n", "19", "ionice", "-c", "3"])
-            .arg(repo.join("tests/arm64/run.sh"))
-            .arg(repo.join(builder_exe(&cfg.runtime_root)))
-            .current_dir(&repo)
-            .env("A64_DPREFIX", &cfg.test_prefix)
-            // Speed 23: the builder maps this runtime's cache (run.sh defaults to 27.0: another runtime's image
-            // was 27.0 code under the other cache's UUID, and its processes jumped to garbage)
-            .env("A64_RUNTIME", &cfg.runtime_root)
-            .env("TIMEOUT", "86400")
-            .env("X86SIM_A64_AOT_BUILD", "1")
+        // one builder per core
+        let mut cmd = guest_process(cfg, &p.builder_jc(), 86400, log)?;
+        cmd.env("X86SIM_A64_AOT_BUILD", "1")
             .env("X86SIM_A64_AOT_DEVICE_DATA", cfg.device.as_ref().map(|d| d.join("data")).unwrap_or_default())
             .env("X86SIM_A64_AOT_JOB", &jp)
-            .env("X86SIM_A64_JITCACHE_DIR", p.builder_jc())
-            .env("X86SIM_A64_CODECACHE_MB", SLAB_MB.to_string())
-            .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log);
-        unsafe {
-            use std::os::unix::process::CommandExt;
-            cmd.pre_exec(|| {
-                libc::setpgid(0, 0);
-                Ok(())
-            });
-        }
+            .env("X86SIM_A64_CODECACHE_MB", SLAB_MB.to_string());
         let mut child = cmd.spawn().context("starting a builder")?;
         if children.is_empty() {
             // the first one starts the container. A second builder started while the first one's darlingserver had
@@ -2018,7 +1997,7 @@ fn build_once(p: &Paths, cfg: &Config, opts: &BuildOpts, first: Option<Plan>, on
     prog.state = "assembling".into();
     publish(&mut prog, on_progress);
     let prev_chunks = man.image.as_ref().map(|i| i.chunks);
-    let img = assemble(p, &plan, &mut man, &mut prog.pool_clash)?;
+    let img = assemble(p, &plan, &mut man, &mut prog.pool_clash, &opts.cancel)?;
     write_json(&p.manifest(), &man)?;
     if !p.is_staged() {
         drop_other_images(p, &img.file);
@@ -2042,6 +2021,98 @@ fn build_once(p: &Paths, cfg: &Config, opts: &BuildOpts, first: Option<Plan>, on
     }
     publish(&mut prog, on_progress);
     Ok(prog)
+}
+
+/// A process of the builder program in the test prefix, with `jc` as its cache dir: nice 19, idle IO class, a process group
+/// of its own, stopped after `secs`.
+fn guest_process(cfg: &Config, jc: &Path, secs: u32, log: std::fs::File) -> Result<Command> {
+    use std::os::unix::process::CommandExt;
+    let repo = repo_root();
+    let mut cmd = Command::new("nice");
+    cmd.args(["-n", "19", "ionice", "-c", "3"])
+        .arg(repo.join("tests/arm64/run.sh"))
+        .arg(repo.join(builder_exe(&cfg.runtime_root)))
+        .current_dir(&repo)
+        .env("A64_DPREFIX", &cfg.test_prefix)
+        // Speed 23: the builder maps this runtime's cache (run.sh defaults to 27.0: another runtime's image
+        // was 27.0 code under the other cache's UUID, and its processes jumped to garbage)
+        .env("A64_RUNTIME", &cfg.runtime_root)
+        .env("TIMEOUT", secs.to_string())
+        .env("X86SIM_A64_JITCACHE_DIR", jc)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setpgid(0, 0);
+            Ok(())
+        });
+    }
+    Ok(cmd)
+}
+
+/// The relocated copy of `image` that a phone's processes map (`<name>.<layout>.map` and its index, 2.4 GB, written by
+/// the first process that finds none while every other one waits for it): made before any process looks for the image.
+/// One process outside the phones loads the image, under its final `name`, from a folder of its own. It runs without
+/// address randomization as theirs do, so it has their layout; the layout's hash also takes the image's inode, so the
+/// folder holds a hard link. Returns the files, moved beside the image.
+fn relocate(p: &Paths, cfg: &Config, image: &Path, name: &str, cancel: &AtomicBool) -> Result<HashSet<String>> {
+    use std::os::unix::process::CommandExt;
+    // another runtime's build may hold the prefix for an hour; the new image does not wait for that
+    let t0 = std::time::Instant::now();
+    let lock = loop {
+        if let Some(lock) = Lock::try_acquire(&prefix_lock_path(cfg))? {
+            break lock;
+        }
+        if t0.elapsed().as_secs() >= 60 || cancel.load(Ordering::Relaxed) {
+            bail!("another build holds the builders' test prefix");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    };
+    let _prefix = PrefixHold(lock, cfg);
+    // a container that a killed build left has another layout, and its processes may still write to the folder
+    shutdown_test_prefix(cfg);
+    let dir = p.aot.join("relocate");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let made = (|| {
+        if p.placement().exists() {
+            std::fs::copy(p.placement(), dir.join("placement.txt"))?;
+        }
+        std::fs::hard_link(image, dir.join(name))?;
+        let mut cmd = guest_process(cfg, &dir, 300, std::fs::File::create(dir.join("log"))?)?;
+        // SAFETY: one system call. Darling's container, which this process starts, and what runs in it inherit it
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::personality(libc::ADDR_NO_RANDOMIZE as libc::c_ulong);
+                Ok(())
+            });
+        }
+        let mut child = [(cmd.spawn()?, PathBuf::new(), 0)];
+        while child[0].0.try_wait()?.is_none() {
+            if cancel.load(Ordering::Relaxed) {
+                stop_builders(&mut child);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        publish_copy(&dir, name, &p.jc)?.with_context(|| std::fs::read_to_string(dir.join("log")).ok().and_then(|l| l.lines().last().map(String::from)).unwrap_or_default())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    made
+}
+
+/// Moves the files derived from the image `name` from `dir` to `jc`; None, and nothing moved, unless they are complete:
+/// the index is the last one written.
+fn publish_copy(dir: &Path, name: &str, jc: &Path) -> Result<Option<HashSet<String>>> {
+    let mut files: HashSet<String> = std::fs::read_dir(dir)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    files.retain(|n| n.starts_with(name) && n != name && !n.contains(".tmp.") && !n.ends_with(".lock"));
+    if !files.iter().any(|n| n.ends_with(".map.idx")) {
+        return Ok(None);
+    }
+    for n in &files {
+        std::fs::rename(dir.join(n), jc.join(n))?;
+    }
+    Ok(Some(files))
 }
 
 /// SIGTERM to each builder's process group (they run in their own), then reaped
@@ -2251,7 +2322,7 @@ impl ChunkFile {
 
 /// Assembles the image from every built chunk of the plan. `dropped` gets the chunks left out because their constant
 /// pool clashed with another chunk's (their records are marked "conflict": stale, rebuilt by the next build).
-pub fn assemble(p: &Paths, plan: &Plan, man: &mut Manifest, dropped: &mut Vec<String>) -> Result<Image> {
+pub fn assemble(p: &Paths, plan: &Plan, man: &mut Manifest, dropped: &mut Vec<String>, cancel: &AtomicBool) -> Result<Image> {
     // X86SIM_AOT_DEBUG=1: the plan's chunks this image leaves out, and why
     if std::env::var_os("X86SIM_AOT_DEBUG").is_some() {
         for c in plan.chunks.iter().filter(|c| c.want > 0) {
@@ -2372,11 +2443,15 @@ pub fn assemble(p: &Paths, plan: &Plan, man: &mut Manifest, dropped: &mut Vec<St
     w.write_all(&pool)?;
     w.flush()?;
     drop(w);
+    let copy = relocate(p, &plan.cfg, &tmp, &plan.image_name, cancel).unwrap_or_else(|e| {
+        eprintln!("x86sim-aot: no relocated copy of the new image, the first process that uses it writes one: {e:#}");
+        HashSet::new()
+    });
     std::fs::rename(&tmp, &out)?;
     let size = std::fs::metadata(&out)?.len();
     // the replaced image's derived files (.map/.idx/.prelude of any layout); images of other keys go once the
     // placement that names this image is the current one (drop_other_images)
-    remove_image_files(&p.jc, |n| n.starts_with(&plan.image_name) && n != plan.image_name)?;
+    remove_image_files(&p.jc, |n| n.starts_with(&plan.image_name) && n != plan.image_name && !copy.contains(n))?;
     let img = Image { file: plan.image_name.clone(), size, code_size, chunks: files.len(), blocks: n[0], built_at: crate::now_s() };
     man.image = Some(img.clone());
     Ok(img)
@@ -2581,6 +2656,26 @@ mod tests {
         assert!(!map.exists() && !idx.exists() && !lock.exists());
         assert!(tmp.exists() && dir.join(keep).exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_complete_relocated_copy_is_published() {
+        let jc = crate::dev::testutil::tmp("publish-copy");
+        let dir = jc.join("relocate");
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = "0112233445566778899aabbccddeeff0-1111111111111111.aot";
+        let (map, idx, prelude) = (format!("{name}.0000000000000001.map"), format!("{name}.0000000000000001.map.idx"), format!("{name}.prelude.01"));
+        // the writer was killed: the map has its final name, the index does not
+        for f in [name, &map, &format!("{map}.lock"), &format!("{idx}.tmp.7"), &prelude, "placement.txt", "log"] {
+            std::fs::write(dir.join(f), "data").unwrap();
+        }
+        assert!(publish_copy(&dir, name, &jc).unwrap().is_none());
+        assert!(dir.join(&map).exists() && !jc.join(&map).exists());
+        std::fs::write(dir.join(&idx), "index").unwrap();
+        assert_eq!(publish_copy(&dir, name, &jc).unwrap(), Some(HashSet::from([map, idx, prelude])));
+        // the image itself, the lock, the table and the log stay behind
+        assert_eq!(std::fs::read_dir(&jc).unwrap().count(), 4);
+        std::fs::remove_dir_all(jc).unwrap();
     }
 
     #[test]
