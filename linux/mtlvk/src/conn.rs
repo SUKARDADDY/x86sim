@@ -526,25 +526,15 @@ impl Mirror {
         };
         // SAFETY: the GPU buffer's `len` bytes; the host pages are written only through raw stores below.
         let gpu = unsafe { std::slice::from_raw_parts(c.as_ptr() as *const u8, self.len) };
-        // x86Sim: a full-screen surface (the 1206x2622 iPhone screen: 12.7 MB) took ~3.4 ms on one core, at every
-        // frame, before the frame's completion could go out; the work is memory bound (read the GPU's copy and the
-        // snapshot, store what changed), so a large mirror is split across threads, at chunk boundaries.
-        let parts = if self.len >= MIRROR_PAR_MIN { *MIRROR_THREADS } else { 1 };
-        if parts <= 1 {
-            to_host_range(gpu, &mut sent, self.ptr);
-            return;
-        }
-        let per = self.len.div_ceil(parts).next_multiple_of(MIRROR_CHUNK);
-        std::thread::scope(|sc| {
-            for (k, (g, s)) in gpu.chunks(per).zip(sent.chunks_mut(per)).enumerate() {
-                let host = self.ptr + k * per;
-                sc.spawn(move || to_host_range(g, s, host));
-            }
-        });
+        // x86Sim: on this thread alone. An iPhone's screen comes through here at every frame, 12.7 MB, and the work is
+        // bound by memory: it takes 1.9 ms of processor time, where four threads going word by word took 4.7 and were
+        // 0.1 ms sooner done.
+        to_host_range(gpu, &mut sent, self.ptr);
     }
 }
 
-/// x86Sim: mirrors of at least this many bytes are copied back on several threads (`MTLVK_MIRROR_THREADS`, default 4)
+/// x86Sim: mirrors of at least this many bytes are looked through on several threads before a command buffer
+/// (`MTLVK_MIRROR_THREADS`, default 4)
 const MIRROR_PAR_MIN: usize = 2 << 20;
 static MIRROR_THREADS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
     std::env::var("MTLVK_MIRROR_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4).clamp(1, 16)
@@ -588,6 +578,36 @@ fn to_gpu_range(host: usize, sent: &mut [u8], gpu: usize) {
 /// `Mirror::to_host` for one range: `gpu` the GPU's copy, `sent` the snapshot of the same bytes, `host` their address
 /// in the host mapping. Only the chunks that changed, and within them only the changed 4-byte words, are stored.
 fn to_host_range(gpu: &[u8], sent: &mut [u8], host: usize) {
+    let whole = if is_x86_feature_detected!("avx2") { gpu.len() & !(MIRROR_CHUNK - 1) } else { 0 };
+    // SAFETY: the CPU has AVX2, or `whole` is 0; the three ranges are at least `whole` bytes long.
+    unsafe { to_host_avx2(&gpu[..whole], &mut sent[..whole], host) };
+    to_host_words(&gpu[whole..], &mut sent[whole..], host + whole);
+}
+
+/// `to_host_range` for whole chunks: a masked store writes the words that changed and leaves the others' memory alone.
+#[target_feature(enable = "avx2")]
+unsafe fn to_host_avx2(gpu: &[u8], sent: &mut [u8], host: usize) {
+    use std::arch::x86_64::*;
+    let (gpu, sent, host, len) = (gpu.as_ptr(), sent.as_mut_ptr(), host as *mut u8, gpu.len());
+    let ones = _mm256_set1_epi32(-1);
+    for at in (0..len).step_by(MIRROR_CHUNK) {
+        // SAFETY: `at..at + MIRROR_CHUNK` lies inside all three ranges; unaligned loads and stores.
+        unsafe {
+            let halves = [at, at + 32].map(|p| {
+                let g = _mm256_loadu_si256(gpu.add(p).cast());
+                (p, g, _mm256_cmpeq_epi32(g, _mm256_loadu_si256(sent.add(p).cast())))
+            });
+            if _mm256_movemask_epi8(_mm256_and_si256(halves[0].2, halves[1].2)) != -1 {
+                for (p, g, same) in halves {
+                    _mm256_maskstore_epi32(host.add(p).cast(), _mm256_xor_si256(same, ones), g);
+                    _mm256_storeu_si256(sent.add(p).cast(), g);
+                }
+            }
+        }
+    }
+}
+
+fn to_host_words(gpu: &[u8], sent: &mut [u8], host: usize) {
     let host = host as *mut u8;
     let mut at = 0;
     while at < gpu.len() {
@@ -4474,6 +4494,41 @@ fn selftest_reach(device: &Device, metallib: &[u8]) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both forms of the copy back store the words the GPU changed, and none that only the guest's CPU did.
+    #[test]
+    fn copy_back_leaves_the_cpus_words() {
+        let mut x = 88172645463325252u64;
+        let mut rnd = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n.max(1) as u64) as usize
+        };
+        for _ in 0..5000 {
+            let (len, off) = (rnd(400), rnd(9));
+            let was: Vec<u8> = (0..off + len).map(|_| rnd(256) as u8).collect();
+            let (mut gpu, mut host) = (was.clone(), was.clone());
+            for _ in 0..rnd(12).min(len) {
+                gpu[off + rnd(len)] = rnd(256) as u8;
+                host[off + rnd(len)] = rnd(256) as u8;
+            }
+            let mut want = host.clone();
+            for w in (0..len).step_by(4) {
+                let w = off + w..off + (w + 4).min(len);
+                if w.len() == 4 && gpu[w.clone()] != was[w.clone()] {
+                    want[w.clone()].copy_from_slice(&gpu[w]);
+                } else if w.len() < 4 {
+                    w.filter(|&i| gpu[i] != was[i]).for_each(|i| want[i] = gpu[i]);
+                }
+            }
+            for f in [to_host_range, to_host_words] {
+                let (mut h, mut s) = (host.clone(), was.clone());
+                f(&gpu[off..], &mut s[off..], h.as_mut_ptr() as usize + off);
+                assert!(h == want && s[off..] == gpu[off..]);
+            }
+        }
+    }
 
     /// VKMTL_CPS_NEW's stage input block as metalhostd writes it (vk_put_stage_input): the check
     /// p27-pipeline-layout-descriptors' two floats per thread in x, plus a dynamic-stride layout and an indexed step.

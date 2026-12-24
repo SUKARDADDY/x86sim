@@ -295,6 +295,9 @@ static void portNoSenders(uint32_t sid) {
 		if (s->refs <= 0) { surfFree(s); return; }
 	}
 }
+// all state lives on this one serial queue, for every peer. Not the main queue: the main thread has to sit in a run loop
+// here (see main), and a turn of it costs three more calls to darlingserver for each request
+static dispatch_queue_t gQueue;
 static void armNoSenders(Surf* s) {
 	if (s->senders) return;
 	mach_port_t prev = MACH_PORT_NULL;
@@ -305,7 +308,7 @@ static void armNoSenders(Surf* s) {
 	s->senders = true;
 	if (!s->nsSrc) {
 		uint32_t sid = s->id;
-		s->nsSrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, s->port, 0, dispatch_get_main_queue());
+		s->nsSrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, s->port, 0, gQueue);
 		dispatch_source_set_event_handler(s->nsSrc, ^{ portNoSenders(sid); });
 		dispatch_resume(s->nsSrc);
 	}
@@ -336,7 +339,7 @@ static void pendingInit(void) {
 static void lockReplyWhenIdle(xpc_connection_t peer, xpc_object_t reply, uint32_t sid, uint64_t deadline, int polls) {
 	uint32_t n = gPending ? atomic_load(&gPending[sid % IOSURF_PENDING_N]) : 0;
 	if (n && mach_absolute_time() < deadline) {
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_USEC), dispatch_get_main_queue(), ^{
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_USEC), gQueue, ^{
 			lockReplyWhenIdle(peer, reply, sid, deadline, polls + 1);
 		});
 		return;
@@ -546,14 +549,13 @@ int main(int argc, char** argv) {
 	pendingInit();
 	gByID = [NSMutableDictionary new];
 	gByPort = [NSMutableDictionary new];
-	// all state lives on the main queue: one serial queue for every peer
-	dispatch_queue_t q = dispatch_get_main_queue();
-	xpc_connection_t l = x86_xpc_connection_create_mach_service("com.apple.IOSurface.Remote", q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+	gQueue = dispatch_queue_create("iosurfaced", NULL);
+	xpc_connection_t l = x86_xpc_connection_create_mach_service("com.apple.IOSurface.Remote", gQueue, XPC_CONNECTION_MACH_SERVICE_LISTENER);
 	if (!l) { fprintf(stderr, "iosurfaced: cannot listen\n"); return 1; }
 	xpc_connection_set_event_handler(l, ^(xpc_object_t peer) {
 		if (xpc_get_type(peer) != XPC_TYPE_CONNECTION) return;
 		Refs* refs = [Refs new];
-		xpc_connection_set_target_queue(peer, q);
+		xpc_connection_set_target_queue(peer, gQueue);
 		xpc_connection_set_event_handler(peer, ^(xpc_object_t m) {
 			if (xpc_get_type(m) == XPC_TYPE_DICTIONARY) { @autoreleasepool { handle(peer, refs, m); } return; }
 			if (m == XPC_ERROR_CONNECTION_INVALID) {
@@ -572,9 +574,8 @@ int main(int argc, char** argv) {
 	});
 	xpc_connection_resume(l);
 	fprintf(stderr, "iosurfaced: serving com.apple.IOSurface.Remote\n");
-	// x86Sim: CFRunLoopRun keeps the main thread draining the main queue. dispatch_main's
-	// pthread_exit parks the A64 JIT main thread so XPC peer handlers never run (backboardd
-	// hangs after "simfb: swapchain" waiting for Initialize). Same fix as metalhostd.
+	// x86Sim: not dispatch_main, whose pthread_exit parks the A64 JIT main thread so XPC peer handlers never run
+	// (backboardd hangs after "simfb: swapchain" waiting for Initialize). Same as metalhostd.
 	fprintf(stderr, "iosurfaced: CFRunLoopRun\n");
 	CFRunLoopRun();
 	return 0;
