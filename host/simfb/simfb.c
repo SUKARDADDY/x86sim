@@ -783,9 +783,9 @@ static bool gpu_done_upto(uint64_t target) {
 // the replaced buffer's seed), and the GPU finishes frames unevenly. So a present is published hold_ns after it returned,
 // or once its GPU work is done if that is later; a newer ready present replaces one still waiting (counted as
 // superseded). hold_ns follows what nearly every frame needs: 1 ms more after one that was too late, a little less after
-// one in time. Presents return at the refresh, so frames are shown at it too. A refresh clock of its own for showing
-// them, as there was, made a finished frame wait 1 to 12 ms by how the two clocks happened to lie. SIMFB_HZ (default 60)
-// sets the rate, 0 publishes immediately.
+// one in time, never more than a refresh. Presents return at the refresh, so frames are shown at it too. A refresh clock
+// of its own for showing them, as there was, made a finished frame wait 1 to 12 ms by how the two clocks happened to
+// lie. SIMFB_HZ (default 60) sets the rate, 0 publishes immediately.
 static void vsync_fire(struct disp* D) {   // on dump_q
 	pthread_mutex_lock(&gpu_lock);
 	IOSurfaceRef s = D->vs_s; SFBSwapchainRef sc = D->vs_sc; uint64_t t0ns = D->vs_t0ns; bool synced = D->vs_synced;
@@ -809,6 +809,10 @@ static void present_fire_locked(struct disp* D, size_t i) {   // gpu_lock held: 
 	if (D->vs_s) { CFRelease(D->vs_s); CFRelease(D->vs_sc); D->st_superseded++; }
 	D->vs_s = s; D->vs_sc = sc; D->vs_t0ns = t0ns; D->vs_synced = synced;
 	D->hold_ns += wait < 0 ? 1000000 : -50000 - wait / 32;
+	// at most one refresh: a frame held longer is replaced by the next before it is shown. Without the limit a slow
+	// stretch (a GPU that finished each frame 40 ms late, for 3 s) left the hold at 53 ms, and in the second after it a
+	// third of the frames were dropped and the others waited 9 ms; with it 1 of 60 and 5 ms.
+	if (D->hold_ns > (int64_t)refresh_ns()) D->hold_ns = (int64_t)refresh_ns();
 	if (!D->vs_armed) {
 		D->vs_armed = true;
 		if (wait <= 0) dispatch_async(dump_q, ^{ vsync_fire(D); });
