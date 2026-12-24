@@ -1302,7 +1302,7 @@ mod tests {
                 s: Sweep {
                     now: 1000.0, procs: vec![(1, 101, exe.into(), 1.0, 0.0)],
                     susp: Some(vec![]), jetsam: Some(vec![]), front: None, fresh: None,
-                    start_of: HashMap::new(), status, verbose: false,
+                    start_of: HashMap::new(), roomy: false, status, verbose: false,
                 },
                 killed: vec![],
             };
@@ -1361,7 +1361,7 @@ mod tests {
                     (3, 103, "/Applications/Other.app/Spotlight".into(), 1.0, 0.0),
                 ],
                 susp: Some(vec![(1, 5.0), (2, 5.0), (3, 5.0)]), jetsam: Some(vec![]),
-                front: None, fresh: None, start_of: HashMap::new(), status: false, verbose: false,
+                front: None, fresh: None, start_of: HashMap::new(), roomy: false, status: false, verbose: false,
             },
             killed: vec![],
         };
@@ -1399,7 +1399,7 @@ mod tests {
                 now,
                 procs: daemons.iter().zip(1..).map(|(n, pid)| (pid, 100 + pid, format!("/usr/libexec/{n}"), 1.0, 0.0)).collect(),
                 jetsam: Some((1..=daemons.len() as i64).map(|pid| (pid, 5.0, vec![0, 3])).collect()),
-                susp: Some(vec![]), front: None, fresh: None, start_of: HashMap::new(), status: false, verbose: false,
+                susp: Some(vec![]), front: None, fresh: None, start_of: HashMap::new(), roomy: false, status: false, verbose: false,
             };
             j.sweep(&mut Simulated { cfg: cfg.clone(), s, killed: vec![] }, false, false)
         };
@@ -1412,5 +1412,23 @@ mod tests {
         assert!(sweep(&mut j, 1613.0, false).is_empty());
         assert_eq!(sweep(&mut j, 1645.0, false), [101, 102, 103, 104]);
         std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn idle_daemons_stay_while_the_host_has_memory_to_spare() {
+        let cfg = Config { knobs: KNOBS.into_iter().collect(), daemons: true, ..Default::default() };
+        let mut j = Jetsam::new(cfg.clone(), 0.0);
+        let mut sweep = |now: f64, roomy: bool| {
+            let s = Sweep {
+                now, procs: vec![(1, 101, "/usr/libexec/assetsd".into(), 1.0, 0.0)], jetsam: Some(vec![(1, 5.0, vec![0, 3])]),
+                susp: Some(vec![]), front: None, fresh: None, start_of: HashMap::new(), roomy, status: false, verbose: false,
+            };
+            j.sweep(&mut Simulated { cfg: cfg.clone(), s, killed: vec![] }, false, false)
+        };
+        assert!(sweep(1000.0, true).is_empty());
+        assert!(sweep(1010.0, true).is_empty());
+        assert!(sweep(1050.0, true).is_empty());
+        // memory got short: due at once by IDLE's grace
+        assert_eq!(sweep(1052.0, false), [101]);
     }
 }
