@@ -462,6 +462,13 @@ Fewer and cheaper calls to darlingserver (x86sim/darlingserver#16, x86sim/darlin
 - A thread skips setting the voucher it has. What takes a send right away counts it (`dtape_sq_name_ended()`).
 - A thread's socket is connected to darlingserver at its first send. Later sends carry no address.
 
+### What darlingserver maps, for the translator 2026-12-24
+
+libsystem_kernel calls `__darling_server_mapped` (x86sim/darling-xnu#31), which libarm64jit sets, with every block darlingserver
+maps into the process. The guest frees such a block in 16K pages, Darling maps it in 4K pages, and Linux joins two that
+touch, so only this says where the free has to end (#885: the next block went with it). A libarm64jit with an older
+libsystem_kernel frees too much again. The test: `tests/arm64/oolfree`.
+
 ### Translator: guest calls are host calls 2026-12-23
 
 dynarmic's `x86sim` (x86sim/dynarmic#21) translates a guest `bl` / `blr` / `ret` to a host call / return when translations

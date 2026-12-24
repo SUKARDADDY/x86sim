@@ -2,7 +2,6 @@
 // installs a handler, says so and makes the call, which nothing else ends; its parent signals it at once ("before": mostly between translated
 // code and the wait) or 30 ms later ("inside"), with and without SA_RESTART. Expected everywhere: the handler runs. What the call does then is
 // printed for "inside": E returned EINTR, r returned something else, b still waits (restarted); the last column is what XNU does.
-// Known difference: Darling's kevent goes on waiting after the handler.
 // Then, under a timer signal every 500 us with SA_RESTART: posix_spawn of a missing program always says so, and read gets every byte; and a
 // handler that jumps out of a waiting read and mach_msg.
 // Usage: sigblock.sim [rounds [call...]] (default 40 rounds, all calls). Exit status: the number of lines that differ.

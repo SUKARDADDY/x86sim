@@ -35,6 +35,8 @@ $SIM -Wall -O1 -o "$O/sigjmp.sim" "$S/sigjmp.c"
 $SIM -Wall -O1 -o "$O/sigpause.sim" "$S/sigpause.c"
 # a signal just before and inside every other blocking call
 $SIM -Wall -O1 -o "$O/sigblock.sim" "$S/sigblock.c"
+# GitHub issue #885: freeing out-of-line data in 16K pages takes no neighbour with it
+$SIM -Wall -O1 -o "$O/oolfree.sim" "$S/oolfree.c"
 # GitHub issue #730: file system compressed files (decmpfs) read back their data: libsimshim's stand-in here, APFS on
 # the Mac (decmpfs.mac, for comparison)
 $SIM -O1 -o "$O/decmpfs.sim" "$S/decmpfs.c" -lcompression

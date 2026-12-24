@@ -282,6 +282,7 @@ const void *guest_callable(u64 pc);
 u64 guest_of_callable(const void *native);  // inverse (0 if not a trampoline)
 extern "C" void a64_tramp_entry();           // callconv.S
 
+void install_handed_hook();  // handlers.cpp: what darlingserver maps into the process
 void h_sigaction(GuestThread &t, u32 i);  // signals.cpp
 void h_platform_sigaction(GuestThread &t, u32 i);
 void h_sigaltstack(GuestThread &t, u32 i);
