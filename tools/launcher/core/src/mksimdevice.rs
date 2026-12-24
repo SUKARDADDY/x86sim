@@ -1003,7 +1003,7 @@ pub fn make(dev: &Path, jobs: &[String], env: &Env) -> Result<String> {
     for (k, v) in &env.0 {
         if (k.starts_with("X86SIM_A64_") && k != "X86SIM_A64_EXE" && k != "X86SIM_A64_LOG")
             || SIMSHIM_METAL_KEYS.contains(&k.as_str())
-            || ["SIMFB_HZ", "SIMFB_MAX_INFLIGHT", "SIMFB_BEGIN_WAIT_MS", "DARLING_RPC_SPIN", "X86SIM_SCRATCH", "X86SIM_OSLOG", "X86SIM_OSLOG_DIR"].contains(&k.as_str())
+            || ["SIMFB_HZ", "SIMFB_MAX_INFLIGHT", "SIMFB_BEGIN_WAIT_MS", "DARLING_RPC_SPIN", "DARLING_LAZY_PORT_SETS", "X86SIM_SCRATCH", "X86SIM_OSLOG", "X86SIM_OSLOG_DIR"].contains(&k.as_str())
         {
             sim.put(k, v.clone());
         }
