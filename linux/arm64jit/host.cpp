@@ -562,13 +562,21 @@ static void h_helper_abort(GuestThread &t, u32 i) {
     else abort();
 }
 
+// vm_protect(task, address, size, set_maximum, protection). dyld makes the 128 KB pools of its own heap read-only between
+// uses: ~290 calls in each process start, each with a TLB flush (~5 ms in all). They stay writable instead: the calls that
+// make them writable again then change nothing.
+static void h_helper_vm_protect(GuestThread &t, u32 i) {
+    if (t.x(1) >= 0x100000000000ull && t.x(2) == 0x20000 && !(u32)t.x(3) && (u32)t.x(4) == 1 /* VM_PROT_READ */) { t.set_x(0, 0); return; }
+    h_generic(t, i);
+}
+
 static u64 build_syscall_helpers() {
     struct H { const char *native; Handler h; };
     static const H table[] = {
         {"open", h_helper_open}, {"close", nullptr}, {"pread", nullptr}, {"write", nullptr}, {"mmap", h_helper_mmap},
         {"munmap", nullptr}, {"madvise", nullptr}, {"stat", h_helper_stat}, {"fcntl", h_helper_fcntl}, {"ioctl", h_variadic},
         {"issetugid", nullptr}, {"getcwd", nullptr}, {"realpath$DARWIN_EXTSN", nullptr}, {"vm_allocate", h_helper_vm_allocate},
-        {"vm_deallocate", nullptr}, {"vm_protect", nullptr}, {"vlog", h_helper_vlog}, {"vwarn", h_helper_vlog},
+        {"vm_deallocate", nullptr}, {"vm_protect", h_helper_vm_protect}, {"vlog", h_helper_vlog}, {"vwarn", h_helper_vlog},
         {"pthread_mutex_lock", nullptr}, {"pthread_mutex_unlock", nullptr}, {"mach_thread_self", nullptr},
         {"mach_port_deallocate", nullptr}, {"task_self_trap", nullptr}, {"mach_timebase_info", nullptr},
         {"OSAtomicCompareAndSwapPtrBarrier", h_generic_bool}, {"OSMemoryBarrier", nullptr},
