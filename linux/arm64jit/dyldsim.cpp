@@ -13,6 +13,7 @@
 #include "macho.h"
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -23,7 +24,7 @@
 
 // Bump with every change to what dyld_sim_patches() writes or dyld_scan_read_code() answers: the launcher keys the AOT
 // image's dyld_sim chunk by it (tools/launcher key.rs, discover.rs), so an update translates that chunk again.
-extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 2;
+extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 3;
 
 namespace a64 {
 
@@ -91,7 +92,23 @@ constexpr uint32_t kTrieFindSig[] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa9
 constexpr uint32_t kStrlenSig[] = {0xaa0003e8u, 0xf2400809u, 0x540001c0u, 0x39400008u, 0x340004a8u, 0xcb090008u, 0x91002108u};
 constexpr uint32_t kStrnlenSig[] = {0xb4000141u, 0xaa0003e8u, 0xd2800000u, 0x38606909u, 0x340000a9u, 0x91000400u, 0xeb00003fu};
 constexpr uint32_t kMemcmpSig[] = {0xb40000e2u, 0x38401408u, 0x38401429u, 0x6b090108u, 0x54000081u, 0xf1000442u, 0x54ffff61u};
-constexpr u64 kTextPad = 0x5b000, kTriePad = 0x5b100, kStringPad = 0x5b400;  // __unwind_info ends at 0x5914c, __TEXT at 0x5c000
+constexpr u64 kTextPad = 0x5b000, kTriePad = 0x5b100, kStringPad = 0x5b400, kLoopPad = 0x5b600;  // __TEXT ends at 0x5c000
+// A loop over all loaded libraries that runs for every library a process loads (~62 million rounds in a boot, 3.3 -> 2.3 ns), and the
+// section lookup for every bound symbol (a walk through two levels of blocks that measures each section's name: ~215 -> 24 ns). The
+// loop now stops only at a loader the code in it does something for; what it does there is dyld's (sources: dyldsim.s).
+// X86SIM_A64_DYLD_WALKS=0 keeps dyld's.
+static const uint32_t kPatchLoop[] = {
+    0x528f2c89u, 0x72ad8689u, 0x00000000u, 0xb9400008u, 0xb940280au, 0x4a090108u, 0x120a014au, 0x2a0a0108u, 0x35000088u, 0x00000000u,
+    0x54ffff01u, 0x00000000u, 0x00000000u,
+};
+static const uint32_t kCodeSection[] = {
+    0xa9400c02u, 0xf100807fu, 0x54000703u, 0xb9400044u, 0x529f59e5u, 0x72bfdda5u, 0x6b05009fu, 0x54000661u, 0xb9401044u, 0x8b030043u,
+    0x91008042u, 0x340005a4u, 0x91002045u, 0xeb0300bfu, 0x54000582u, 0x29401845u, 0x720004dfu, 0x7a4808c0u, 0x54000503u, 0x8b060047u,
+    0xeb0300ffu, 0x540004a8u, 0x710004bfu, 0x54000460u, 0x710064bfu, 0x54000381u, 0xf10120dfu, 0x540003e3u, 0xb9404049u, 0x52800a08u,
+    0x9ba87d29u, 0x91012129u, 0xeb06013fu, 0x54000321u, 0xb9402c48u, 0xb9403449u, 0x2a090108u, 0x350002a8u, 0x91012042u, 0xeb07005fu,
+    0x540001a2u, 0xa9422448u, 0x8b080129u, 0xeb08003fu, 0xfa492022u, 0x91014042u, 0x54ffff22u, 0xb85f0048u, 0x52808009u, 0x72b00009u,
+    0x6a09011fu, 0x1a9f07e0u, 0xd65f03c0u, 0xaa0703e2u, 0x51000484u, 0x17ffffd4u, 0x52800000u, 0xd65f03c0u, 0xd101c3ffu, 0x00000000u,
+};
 
 // Speed 28: the loaded-image scans themselves. JustInTimeLoader::loadDependents (one per dependent path) and
 // Loader::getLoader (one per path variant) walk the whole loaded-loader vector calling Loader::matchesPath on each:
@@ -316,6 +333,14 @@ constexpr LoopWord kLoopC[] = {
     {0x910022d6u, ~0u}, {0xf1002318u, ~0u}, {0x54000001u, 0xff00001fu}, {0x14000000u, 0xfc000000u},
 };
 u64 g_loop_c = 0;
+// applyFixupsCheckCachePatching's first loop: generation check, "ldr x0, [cursor], #8", three arguments, bl applyCachePatchesTo, "subs left"
+constexpr LoopWord kPatchLoopSig[] = {
+    {0xb9404288u, ~0u}, {0x6b00011fu, 0xffe0ffffu}, {0x54000121u, ~0u}, {0xf8408400u, 0xfffffc1fu}, {0xaa1403e1u, ~0u}, {0xaa1503e2u, ~0u},
+    {0xaa0003e3u, 0xffe0ffffu}, {0x94000000u, 0xfc000000u}, {0xf1002000u, 0xfffffc00u}, {0x54fffee1u, ~0u},
+};
+// addressInCodeSection's block, which follows it
+constexpr uint32_t kCodeSectionBlockSig[] = {0xf9401c28u, 0xf9401409u, 0xeb09011fu, 0x540001e8u, 0xf940202au, 0x8b080148u, 0xeb08013fu, 0x54000162u,
+                                             0xb9402c28u, 0x52808009u, 0x72b00009u, 0x6a09011fu};
 u64 find_loop_masked(u64 slide, const LoopWord *w, size_t n) {
     for (u64 a = kSearchLo; a + 4 * n < kSearchHi; a += 4) {
         const auto *q = (const uint32_t *)(slide + a);
@@ -602,19 +627,38 @@ static void patch_overridden(u64 slide) {
     logf("dyld_sim some_image_overridden: count load not found; not patched");
 }
 
-// Puts `code` at `pad` (zero padding at the end of __TEXT) and a branch to it at the function that starts with `sig`
-template <size_t N, size_t M> static void replace_function(u64 slide, const char *what, const uint32_t (&sig)[M], const uint32_t (&code)[N], u64 pad) {
+uint32_t branch(const uint32_t *from, const uint32_t *to) { return 0x14000000u | ((uint32_t)(to - from) & 0x3ffffffu); }
+
+// Puts `code` at `pad` (zero padding at the end of __TEXT). nullptr, and a log line: the code it is for was not found, or the padding is in use
+template <size_t N> static uint32_t *place(u64 slide, const char *what, u64 found, const uint32_t (&code)[N], u64 pad) {
     auto *to = (uint32_t *)(slide + pad);
-    for (size_t i = 0; i < N; i++)
-        if (to[i]) return logf("dyld_sim %s: __TEXT padding in use; not replaced", what);
-    for (u64 a = kSearchLo; a + sizeof sig < kSearchHi; a += 4) {
-        auto *q = (uint32_t *)(slide + a);
-        if (memcmp(q, sig, sizeof sig)) continue;
-        memcpy(to, code, sizeof code);
-        q[0] = 0x14000000u | (uint32_t)((pad - a) >> 2);  // b
-        return;
+    if (!found) return logf("dyld_sim %s: not found; not replaced", what), nullptr;
+    if (std::any_of(to, to + N, [](uint32_t w) { return w != 0; })) return logf("dyld_sim %s: __TEXT padding in use; not replaced", what), nullptr;
+    return (uint32_t *)memcpy(to, code, sizeof code);
+}
+
+// The function that starts with `sig` becomes `code`
+template <size_t N, size_t M> static void replace_function(u64 slide, const char *what, const uint32_t (&sig)[M], const uint32_t (&code)[N], u64 pad) {
+    auto *q = (uint32_t *)find_loop(slide, sig, M);
+    if (uint32_t *to = place(slide, what, (u64)q, code, pad)) q[0] = branch(q, to);
+}
+
+static void replace_walks(u64 slide) {
+    u64 pad = kLoopPad;
+    auto *q = (uint32_t *)find_loop_masked(slide, kPatchLoopSig, std::size(kPatchLoopSig));
+    if (uint32_t *to = place(slide, "cache patch loop", (u64)q, kPatchLoop, pad)) {
+        to[2] = q[3], to[9] = q[8];
+        to[11] = branch(&to[11], &q[10]), to[12] = branch(&to[12], &q[4]);
+        q[3] = branch(&q[3], to);
     }
-    logf("dyld_sim %s: not found; not replaced", what);
+    pad += sizeof kPatchLoop;
+    q = (uint32_t *)find_loop(slide, kCodeSectionBlockSig, std::size(kCodeSectionBlockSig));
+    if (q && *(q -= 34) != 0xd101c3ffu) q = nullptr;  // sub sp, sp, #0x70
+    if (uint32_t *to = place(slide, "code section lookup", (u64)q, kCodeSection, pad)) {
+        uint32_t &last = to[std::size(kCodeSection) - 1];
+        last = branch(&last, &q[1]);
+        q[0] = branch(q, to);
+    }
 }
 
 void dyld_sim_patches(u64 slide) {
@@ -634,6 +678,7 @@ void dyld_sim_patches(u64 slide) {
         replace_function(slide, "strnlen", kStrnlenSig, kStrnlen, kStringPad + sizeof kStrlen);
         replace_function(slide, "memcmp", kMemcmpSig, kMemcmp, kStringPad + sizeof kStrlen + sizeof kStrnlen);
     }
+    if (const char *e = getenv("X86SIM_A64_DYLD_WALKS"); !e || atoi(e) != 0) replace_walks(slide);
     if (const char *e = getenv("X86SIM_A64_DYLD_NATIVE"); e && atoi(e) == 0) return;
     // bl Loader::image; add x0, sp, #8; bl Header::installName  ->  bl kInstallName; nop; nop
     uint32_t *p = nullptr;

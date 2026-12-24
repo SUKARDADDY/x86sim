@@ -92,6 +92,7 @@ Inside libarm64jit (`linux/arm64jit`):
 - `objc.cpp`: an inline x86 `objc_msgSend` cache probe emitted when `_objc_msgSend` is translated.
 - `dyldsim.cpp`: native shortcuts applied to `dyld_sim` before it runs (`X86SIM_A64_DYLD_NATIVE=0` turns them off).
   `X86SIM_A64_DYLD_ROUTINES=0` keeps only Apple's trie and string routines (ours: `dyldsim.s`, `guest_strings.h`);
+  `X86SIM_A64_DYLD_WALKS=0` its loop over all loaded libraries that looks for cache patches and its code section lookup;
   `X86SIM_A64_DYLD_SCAN_VERIFY=1` also walks the loaded libraries that the scan index skips and logs a match among them.
 - `atlas.cpp`: the compact image info ("atlas") a Mac's host dyld keeps for every process, written for
   `task_info(TASK_DYLD_INFO)` and dyld_sim's own struct, so Dyld.framework and CoreSymbolication find the process's
