@@ -26,7 +26,7 @@ inputs() { case $1 in
 	# include_str!/include_bytes! of files outside the crate: features.rs, desktop.rs
 	launcher) echo $SELF tools/launcher cli/libexec/arm64/features-def.json build/release/x86sim.desktop build/release/x86sim.png \
 		build/release/build.sh ;;
-	retail) echo $SELF external/idroid external/dynarmic build/retail.sh build/release/build.sh build/release/deps-ubuntu.sh ;;
+	retail) echo $SELF external/idroid external/dynarmic external/metal2vulkan build/retail.sh build/release/build.sh build/release/deps-ubuntu.sh ;;
 	lavapipe) echo $SELF build/lavapipe.sh build/release/build.sh build/release/deps-ubuntu.sh ;;
 	vrooom) echo $SELF build/vrooom.sh build/release/build.sh ;;
 	dscbuilder) echo $SELF linux/dsc-builder build/dsc-builder.sh build/release/build.sh build/release/deps-ubuntu.sh ;;
