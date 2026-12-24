@@ -171,6 +171,19 @@ void h_sigmask(GuestThread &t, u32 i) {
     t.set_x(0, (u32)guest_sigmask(t, (int)t.x(0), (const uint32_t *)t.x(1), (uint32_t *)t.x(2), g_thunks[i].native));
 }
 
+// sigsuspend (and pause) sleep until a handler has run. The native handler only records a signal; one that came after
+// this thread left translated code and before it slept was recorded, and the thread slept on with nothing left to wake
+// it (a fork child waiting for its parent's signal). So the look at what is recorded and the sleep are one step: the
+// signals are blocked, and the system call opens the guest's mask as it goes to sleep.
+void h_sigsuspend(GuestThread &t, u32 i) {
+    const unsigned long guest_signals = 0x7ffffffful & ~((1ul << (SIGSEGV - 1)) | (1ul << (SIGBUS - 1)));
+    unsigned long old;
+    syscall(SYS_rt_sigprocmask, SIG_BLOCK, &guest_signals, &old, sizeof old);
+    if (t.sig_pending.load()) { *g_darwin->error() = EINTR; t.set_x(0, (u64)-1); }
+    else h_generic(t, i);
+    syscall(SYS_rt_sigprocmask, SIG_SETMASK, &old, nullptr, sizeof old);
+}
+
 // The setjmp family's part that is not guest code (emit_guest_code: the jmp_buf's layout).
 static const void *native_sigmask() { static const void *f = dsym("pthread_sigmask"); return f; }
 void h_setjmp(GuestThread &t, u32) {
