@@ -1683,6 +1683,14 @@ __attribute__((constructor)) static void fatal_terminate_handler() {
     });
 }
 thread_local bool g_non_darling_thread = false;
+bool patch_report() {
+    static const bool on = getenv("X86SIM_A64_PATCHES") && atoi(getenv("X86SIM_A64_PATCHES")) == 1;
+    return on;
+}
+bool patch_found(const char *what, bool found) {
+    if (!found || patch_report()) logf("patch %s: %s", what, found ? "found" : "not found in this runtime; not used");
+    return found;
+}
 void logf(const char *fmt, ...) {
     char buf[1024];
     va_list ap; va_start(ap, fmt);

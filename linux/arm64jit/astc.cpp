@@ -137,10 +137,13 @@ void astc_prepare(const std::string &cache_path) {
     if (!g_get_texel_format || !g_get_block_format || !g_get_texel_alpha || !g_get_block_alpha) g_entry = 0;
 }
 
+bool astc_found() {
+    static const bool ok = patch_found("libate ASTC decode", g_entry && GuestThread::rd<u32>(g_entry) == kEntryWord);
+    return ok;
+}
+
 std::optional<u32> astc_read_code(u64 a) {
-    if (a != g_entry || !a) return std::nullopt;
-    static const bool ok = GuestThread::rd<u32>(g_entry) == kEntryWord;
-    if (!ok) return std::nullopt;
+    if (a != g_entry || !a || !astc_found()) return std::nullopt;
     return 0xd4000001u | (kAstcSvc << 5);
 }
 
