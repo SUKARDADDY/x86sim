@@ -1,4 +1,4 @@
-// x86Sim: libarm64jit replaces four functions of dyld_sim with its own arm64 routines (linux/arm64jit/dyldsim.s):
+// x86Sim: libarm64jit replaces four functions of dyld_sim with its own arm64 routines (linux/arm64jit/dyldsim.s, guest_strings.h):
 // mach_o::GenericTrie::find (export tries, the dyld cache's path trie), strlen, strnlen and memcmp. This compares each
 // one, called in the loaded dyld_sim, with Apple's, called in a private mapping of the same file. find: the same answer
 // for every name of the loaded images' export tries, near misses of them, and tries with random bytes changed. The

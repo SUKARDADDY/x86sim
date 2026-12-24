@@ -1,5 +1,5 @@
-// arm64 routines libarm64jit places in dyld_sim's __TEXT padding (dyldsim.cpp's kTrieFind, kStrlen, kStrnlen, kMemcmp hold
-// the words). To change one: clang --target=aarch64-linux-gnu -c dyldsim.s && llvm-objdump -d dyldsim.o, and copy them.
+// The arm64 routine libarm64jit places in dyld_sim's __TEXT padding (dyldsim.cpp's kTrieFind holds the words). To change it:
+// clang --target=aarch64-linux-gnu -c dyldsim.s && llvm-objdump -d dyldsim.o, and copy them.
 
 // GenericTrie::find(CString name, bool skipUnderscore): x0 {trie, size}, x1 name, x2 length, w3 bit 0, x8 result
 // {ptr, size, bool found}. x4 trie, x5 size, x17 size - 1, x10 index, x14/x15 name left on this edge, w0 edge matched
@@ -162,89 +162,4 @@ found:
 fail:
     strb wzr, [x8]
     strb wzr, [x8, #0x10]
-    ret
-
-// strlen: x0 string. Aligned words only, so no read crosses into a page the string does not touch
-strlen:
-    and  x8, x0, #~7
-    lsl  x11, x0, #3
-    mov  x10, #-1
-    mov  x12, #0x0101010101010101
-    ldr  x9, [x8]
-    lsl  x10, x10, x11
-    orn  x9, x9, x10
-1:  sub  x10, x9, x12
-    bic  x10, x10, x9
-    ands x10, x10, #0x8080808080808080
-    b.ne 2f
-    ldr  x9, [x8, #8]!
-    b    1b
-2:  rbit x10, x10
-    clz  x10, x10
-    add  x8, x8, x10, lsr #3
-    sub  x0, x8, x0
-    ret
-
-// strnlen: x0 string, x1 limit
-strnlen:
-    cbz  x1, 4f
-    adds x13, x0, x1
-    csinv x13, x13, xzr, cc
-    and  x8, x0, #~7
-    lsl  x11, x0, #3
-    mov  x10, #-1
-    mov  x12, #0x0101010101010101
-    ldr  x9, [x8]
-    lsl  x10, x10, x11
-    orn  x9, x9, x10
-1:  sub  x10, x9, x12
-    bic  x10, x10, x9
-    ands x10, x10, #0x8080808080808080
-    b.ne 2f
-    add  x8, x8, #8
-    cmp  x8, x13
-    b.hs 3f
-    ldr  x9, [x8]
-    b    1b
-2:  rbit x10, x10
-    clz  x10, x10
-    add  x8, x8, x10, lsr #3
-    sub  x0, x8, x0
-    cmp  x0, x1
-    csel x0, x0, x1, lo
-    ret
-3:  mov  x0, x1
-    ret
-4:  mov  x0, #0
-    ret
-
-// memcmp: x0, x1, x2 length; the difference of the first bytes that differ, as Apple's
-memcmp:
-1:  cmp  x2, #8
-    b.lo 3f
-    ldr  x8, [x0], #8
-    ldr  x9, [x1], #8
-    cmp  x8, x9
-    b.ne 2f
-    sub  x2, x2, #8
-    b    1b
-2:  eor  x10, x8, x9
-    rbit x10, x10
-    clz  x10, x10
-    and  x10, x10, #0x38
-    lsr  x8, x8, x10
-    lsr  x9, x9, x10
-    and  w8, w8, #0xff
-    and  w9, w9, #0xff
-    sub  w0, w8, w9
-    ret
-3:  cbz  x2, 4f
-    ldrb w8, [x0], #1
-    ldrb w9, [x1], #1
-    sub  x2, x2, #1
-    cmp  w8, w9
-    b.eq 3b
-    sub  w0, w8, w9
-    ret
-4:  mov  w0, #0
     ret
