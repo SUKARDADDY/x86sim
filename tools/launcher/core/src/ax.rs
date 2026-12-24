@@ -1455,10 +1455,18 @@ pub fn role_is(role: &str, want: &str) -> bool {
 }
 
 /// Text as label matching compares it: composed (NFC: Foundation-backed labels such as the Files app's file names come
-/// decomposed, "e" + U+0301, while typed text is "\u{e9}"), every kind of space a plain one, case kept
+/// decomposed, "e" + U+0301, while typed text is "\u{e9}"), every kind of space a plain one, curly quotes straight (iOS
+/// writes "Don\u{2019}t Allow", a keyboard types "Don't Allow"), case kept
 pub(crate) fn canon(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
-    s.nfc().map(|c| if c.is_whitespace() { ' ' } else { c }).collect()
+    s.nfc()
+        .map(|c| match c {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201c}' | '\u{201d}' => '"',
+            c if c.is_whitespace() => ' ',
+            c => c,
+        })
+        .collect()
 }
 
 /// canon, case-blind
@@ -3546,6 +3554,9 @@ mod tests {
         // non-Latin: Hangul syllables come decomposed into jamo; Japanese voiced kana
         assert_eq!(find_all_q(&snap("\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}"), &parse_target("\u{d55c}\u{ae00}"), 0).len(), 1);
         assert_eq!(find_all_q(&snap("\u{30ab}\u{3099}\u{30a4}\u{30c9}"), &parse_target("\u{30ac}\u{30a4}\u{30c9}"), 0).len(), 1);
+        // iOS's curly quotes and a keyboard's
+        assert_eq!(find_all_q(&snap("Don\u{2019}t Allow"), &parse_target("Don't Allow"), 0).len(), 1);
+        assert_eq!(find_all_q(&snap("\u{201c}Photos\u{201d} Would Like to Send You Notifications"), &parse_target("\"Photos\" Would"), 2).len(), 1);
         // accents still matter: "Cafe" is not "Caf\u{e9}" exactly
         assert!(find_all_q(&snap(nfd), &parse_target("Cafe M\u{fc}ller.txt"), 0).is_empty());
     }
