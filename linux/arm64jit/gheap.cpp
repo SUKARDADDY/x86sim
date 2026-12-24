@@ -38,8 +38,6 @@
 
 namespace a64 {
 
-u64 reserve_aligned(u64 size, u64 mask);
-
 namespace {
 
 constexpr u64 kLo = 0x300000000ull, kHi = 0xFC0000000ull, kChunk = 1ull << 20;
@@ -148,8 +146,8 @@ FreeBlock *refill(int c, uint32_t want, uint32_t *got) {
     u64 sz = g_class_size[c];
     while (n < want) {
         if (g.carve + sz > g.carve_end) {
-            u64 a = reserve_aligned(kChunk, kChunk - 1);
-            if (!a || mprotect((void *)a, kChunk, PROT_READ | PROT_WRITE)) {
+            u64 a = reserve_aligned(kChunk, kChunk - 1, PROT_READ | PROT_WRITE);
+            if (!a) {
                 logf("gheap: no chunk for class %d (reserve %#lx, errno %d)", c, (unsigned long)a, errno);
                 break;
             }
@@ -260,8 +258,8 @@ void *small_alloc(int c) {
 }
 void *large_alloc(size_t size, size_t align) {
     u64 len = (size + 0x3fff) & ~0x3fffull;
-    u64 a = reserve_aligned(len, align > 0x4000 ? align - 1 : 0);
-    if (!a || mprotect((void *)a, len, PROT_READ | PROT_WRITE)) {
+    u64 a = reserve_aligned(len, align > 0x4000 ? align - 1 : 0, PROT_READ | PROT_WRITE);
+    if (!a) {
         logf("gheap: large allocation of %zu bytes (align %zu) failed (reserve %#lx, errno %d)", size, align, (unsigned long)a, errno);
         return nullptr;
     }

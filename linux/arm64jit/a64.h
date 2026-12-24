@@ -388,7 +388,7 @@ u64 jitcache_image_code_bytes();  // Speed 18: code size of the image this proce
 void jitcache_try_save(Dynarmic::A64::Jit::SharedCode &shared, const std::string &to = "");
 void jitcache_aot_build(GuestThread &t);  // X86SIM_A64_AOT_BUILD=1: union of training .bins -> .aot
 void jitcache_save_if_shared();  // no-op when SHARED=0 or no live shared code
-u64 reserve_aligned(u64 size, u64 mask);  // guest-VM range [12 GB, 63 GB), PROT_NONE
+u64 reserve_aligned(u64 size, u64 mask, int prot);  // guest-VM range [12 GB, 63 GB)
 // gheap.cpp
 void gheap_set_native(void (*nfree)(void *), size_t (*nsize)(const void *));
 void gheap_fork_lock();    // x86Sim: around fork() (gheap.cpp)
