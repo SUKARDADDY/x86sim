@@ -31,6 +31,8 @@ $SIM $PAUTH -o "$O/pauth.sim" "$S/pauth.c"
 $MAC $PAUTH -o "$O/pauth.mac" "$S/pauth.c"
 # GitHub issue #846: jumps out of signal handlers, and the signal mask of setjmp / sigsetjmp
 $SIM -Wall -O1 -o "$O/sigjmp.sim" "$S/sigjmp.c"
+# a signal just before pause()
+$SIM -Wall -O1 -o "$O/sigpause.sim" "$S/sigpause.c"
 # GitHub issue #730: file system compressed files (decmpfs) read back their data: libsimshim's stand-in here, APFS on
 # the Mac (decmpfs.mac, for comparison)
 $SIM -O1 -o "$O/decmpfs.sim" "$S/decmpfs.c" -lcompression

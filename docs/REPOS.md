@@ -452,6 +452,16 @@ Points to know:
   `libstdc++.a`, which is built for x86-64-v4 (`launchd_sim killed by signal 4`). Build it for another machine in
   Ubuntu 24.04, as CI does.
 
+### darlingserver and libsystem_kernel go together 2026-12-24
+
+Fewer and cheaper calls to darlingserver (x86sim/darlingserver#16, x86sim/darling-xnu#29 and #30). Points to know:
+- Never mix the two halves of a build: the client makes a call an older darlingserver doesn't know (`process_facts_attach`)
+  and waits for its answer forever, and the shared message queues have a new layout (`DSQ_VERSION` 4).
+- A process's executable path, user and group ID, 64-bit flag and Darling's signing flags are also in a table every process
+  reads without a call (`darlingserver/process-facts.h`). Code that changes one of them calls `Process::publishFacts()`.
+- A thread skips setting the voucher it has. What takes a send right away counts it (`dtape_sq_name_ended()`).
+- A thread's socket is connected to darlingserver at its first send. Later sends carry no address.
+
 ### Translator: guest calls are host calls 2026-12-23
 
 dynarmic's `x86sim` (x86sim/dynarmic#21) translates a guest `bl` / `blr` / `ret` to a host call / return when translations

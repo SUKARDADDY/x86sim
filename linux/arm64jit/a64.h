@@ -280,6 +280,7 @@ void h_sigaction(GuestThread &t, u32 i);  // signals.cpp
 void h_platform_sigaction(GuestThread &t, u32 i);
 void h_sigaltstack(GuestThread &t, u32 i);
 void h_sigmask(GuestThread &t, u32 i);
+void h_sigsuspend(GuestThread &t, u32 i);
 void h_setjmp(GuestThread &t, u32 i);   // the setjmp family's svc: the signal mask, and a jump out of a handler
 void h_longjmp(GuestThread &t, u32 i);
 void h_disable_threadsignal(GuestThread &t, u32 i);

@@ -7,6 +7,7 @@
 //!   runner lives, an app under LLDB, or an audio-mode app that streams. Going to the background touches the
 //!   memory-warning file (not on --status, nor for a UI service never seen in front);
 //! - UI services (Spotlight, DockFolderViewService) showing nothing, after UISVC s;
+//! - while the host has memory to spare (`World::roomy`), background apps and clean daemons only after IDLE_HOT s;
 //! - idle-exit daemons (tracked, clean, CPU-idle) after IDLE s, HOT ones after IDLE_HOT s while an app is in front or
 //!   the phone was touched lately; DEMAND daemons and .xpc services likewise; DIRTY_OK ones even dirty after DIRTY_IDLE s.
 //!
@@ -127,6 +128,10 @@ pub trait World {
     /// a Linux process's start (epoch s), 0 if gone
     fn start_of(&mut self, lpid: i64) -> f64;
     fn kill(&mut self, lpid: i64) -> bool;
+    /// the host has memory to spare: what an app launch would start again is kept longer (a retail device: not tried)
+    fn roomy(&mut self) -> bool {
+        false
+    }
 }
 
 /// X86SIM_JETSAM_<knob> and its default
@@ -340,6 +345,14 @@ pub fn front_state(path: &Path, newer_than: f64) -> Option<Front> {
     (now() - mt <= 3.0 * FRONT_EVERY && mt >= newer_than).then(|| parse_front(&String::from_utf8_lossy(&text)))
 }
 
+/// The memory in a cgroup that only a kill or swap frees, and its cap (None: it has none), MB
+fn used_of_cap(cg: &Path) -> Option<(f64, f64)> {
+    let max: f64 = crate::fsx::read(&cg.join("memory.max")).trim().parse().ok()?;
+    let stat = crate::fsx::read(&cg.join("memory.stat"));
+    let used: f64 = stat.lines().filter_map(|l| l.strip_prefix("anon ").or(l.strip_prefix("shmem "))?.parse::<f64>().ok()).sum();
+    Some((used / 1048576.0, max / 1048576.0))
+}
+
 fn proc_pids() -> Vec<String> {
     std::fs::read_dir("/proc").into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|p| p.parse::<u32>().is_ok()).collect()
 }
@@ -389,13 +402,15 @@ pub struct Live {
     full_t: f64,
     /// the container was not found past the first NS_KEEP s (logged once)
     ns_missing: bool,
+    /// `roomy`'s last answer and how many caps it saw (logged when either changes)
+    room: Option<(bool, usize)>,
 }
 
 impl Live {
     pub fn new(cfg: Config, start: f64) -> Live {
         let up: f64 = std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split_whitespace().next()?.parse().ok()).unwrap_or(0.0);
         let clk = crate::boot::proc::hz();
-        Live { cfg, boot: now() - up, clk, start, ns: None, ns_t: 0.0, cg: None, server: None, full_t: 0.0, ns_missing: false }
+        Live { cfg, boot: now() - up, clk, start, ns: None, ns_t: 0.0, cg: None, server: None, full_t: 0.0, ns_missing: false, room: None }
     }
 
     /// The pid namespace of this prefix's container (most of its darlingserver's children are in it: several phones'
@@ -564,6 +579,19 @@ impl World for Live {
     fn kill(&mut self, lpid: i64) -> bool {
         // SAFETY: kill(2) has no memory preconditions
         i32::try_from(lpid).is_ok_and(|p| p > 0 && unsafe { libc::kill(p, libc::SIGKILL) } == 0)
+    }
+
+    fn roomy(&mut self) -> bool {
+        let (free, total) = crate::limits::mem_free_of_total();
+        // the phone's cap (X86SIM_MEM_MAX: every phone has one) and all phones' together (X86SIM_TOTAL_MEM_MAX, their slice)
+        let caps: Vec<(f64, f64)> = self.cg.iter().flat_map(|d| d.ancestors().take(2)).filter_map(used_of_cap).collect();
+        let roomy = free > total / 2.0 && caps.iter().all(|(used, cap)| *used < cap / 2.0);
+        if self.room.replace((roomy, caps.len())) != Some((roomy, caps.len())) {
+            let caps: String = caps.iter().map(|(used, cap)| format!(", phone {used:.0} of its {cap:.0} MB cap")).collect();
+            let app = self.cfg.k("APP").max(if roomy { self.cfg.k("IDLE_HOT") } else { 0.0 });
+            info!("host {free:.0} of {total:.0} MB free{caps}: background apps stay {app:.0} s");
+        }
+        roomy
     }
 }
 
@@ -892,6 +920,7 @@ impl Jetsam {
         }
         let live: HashSet<Key> = procs.iter().map(|(d, p)| (*d, p.start.to_bits())).collect();
         self.seen.retain(|k, _| live.contains(k));
+        let roomy = w.roomy();
         let mut rows = vec![];
         for (dpid, p) in procs {
             let key = (dpid, p.start.to_bits());
@@ -956,7 +985,7 @@ impl Jetsam {
                 (_, true) => "LAST",
                 _ => "APP",
             };
-            let base = self.cfg.k(knob);
+            let base = self.cfg.k(knob).max(if roomy && !st.uisvc { self.cfg.k("IDLE_HOT") } else { 0.0 });
             let g = self.grace(&r.exe, base);
             // touched or typed while this app was in front: kept INPUT s
             let used = inp != 0.0 && now - inp < self.cfg.k("INPUT") && st.fg_seen >= inp - 2.0 * POLL;
@@ -1030,7 +1059,7 @@ impl Jetsam {
             }
             // clean since its last dirty flip and since it was seen idle
             let since = jm.0.max(*st.clean.get_or_insert(now));
-            let base = match (dirty & 4 != 0, fg_app || tests_active || (self.cfg.hot.contains(name) && warm)) {
+            let base = match (dirty & 4 != 0, fg_app || tests_active || roomy || (self.cfg.hot.contains(name) && warm)) {
                 (true, _) => self.cfg.k("DIRTY_IDLE").max(if fg_app { self.cfg.k("IDLE_HOT") } else { 0.0 }),
                 (false, true) => self.cfg.k("IDLE_HOT"),
                 (false, false) => self.cfg.k("IDLE"),
@@ -1121,6 +1150,8 @@ struct Sweep {
     #[serde(default)]
     start_of: HashMap<String, f64>,
     #[serde(default)]
+    roomy: bool,
+    #[serde(default)]
     status: bool,
     #[serde(default)]
     verbose: bool,
@@ -1166,6 +1197,10 @@ impl World for Simulated {
     fn kill(&mut self, lpid: i64) -> bool {
         self.killed.push(lpid);
         true
+    }
+
+    fn roomy(&mut self) -> bool {
+        self.s.roomy
     }
 }
 
@@ -1281,7 +1316,7 @@ mod tests {
                 s: Sweep {
                     now: 1000.0, procs: vec![(1, 101, exe.into(), 1.0, 0.0)],
                     susp: Some(vec![]), jetsam: Some(vec![]), front: None, fresh: None,
-                    start_of: HashMap::new(), status, verbose: false,
+                    start_of: HashMap::new(), roomy: false, status, verbose: false,
                 },
                 killed: vec![],
             };
@@ -1340,7 +1375,7 @@ mod tests {
                     (3, 103, "/Applications/Other.app/Spotlight".into(), 1.0, 0.0),
                 ],
                 susp: Some(vec![(1, 5.0), (2, 5.0), (3, 5.0)]), jetsam: Some(vec![]),
-                front: None, fresh: None, start_of: HashMap::new(), status: false, verbose: false,
+                front: None, fresh: None, start_of: HashMap::new(), roomy: false, status: false, verbose: false,
             },
             killed: vec![],
         };
@@ -1378,7 +1413,7 @@ mod tests {
                 now,
                 procs: daemons.iter().zip(1..).map(|(n, pid)| (pid, 100 + pid, format!("/usr/libexec/{n}"), 1.0, 0.0)).collect(),
                 jetsam: Some((1..=daemons.len() as i64).map(|pid| (pid, 5.0, vec![0, 3])).collect()),
-                susp: Some(vec![]), front: None, fresh: None, start_of: HashMap::new(), status: false, verbose: false,
+                susp: Some(vec![]), front: None, fresh: None, start_of: HashMap::new(), roomy: false, status: false, verbose: false,
             };
             j.sweep(&mut Simulated { cfg: cfg.clone(), s, killed: vec![] }, false, false)
         };
@@ -1391,5 +1426,38 @@ mod tests {
         assert!(sweep(&mut j, 1613.0, false).is_empty());
         assert_eq!(sweep(&mut j, 1645.0, false), [101, 102, 103, 104]);
         std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn idle_daemons_stay_while_the_host_has_memory_to_spare() {
+        let cfg = Config { knobs: KNOBS.into_iter().collect(), daemons: true, ..Default::default() };
+        let mut j = Jetsam::new(cfg.clone(), 0.0);
+        let mut sweep = |now: f64, roomy: bool| {
+            let s = Sweep {
+                now, procs: vec![(1, 101, "/usr/libexec/assetsd".into(), 1.0, 0.0)], jetsam: Some(vec![(1, 5.0, vec![0, 3])]),
+                susp: Some(vec![]), front: None, fresh: None, start_of: HashMap::new(), roomy, status: false, verbose: false,
+            };
+            j.sweep(&mut Simulated { cfg: cfg.clone(), s, killed: vec![] }, false, false)
+        };
+        assert!(sweep(1000.0, true).is_empty());
+        assert!(sweep(1010.0, true).is_empty());
+        assert!(sweep(1050.0, true).is_empty());
+        // memory got short: due at once by IDLE's grace
+        assert_eq!(sweep(1052.0, false), [101]);
+    }
+
+    #[test]
+    fn memory_used_of_a_cap() {
+        let d = std::env::temp_dir().join(format!("x86sim-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let used = |max: &str, anon: u64| {
+            std::fs::write(d.join("memory.max"), max).unwrap();
+            // the page cache does not count: the kernel drops it by itself
+            std::fs::write(d.join("memory.stat"), format!("anon {anon}\nfile 11000000000\nshmem 100000000\nanon_thp 9000000000\n")).unwrap();
+            used_of_cap(&d).map(|(used, cap)| (used as u64, cap as u64))
+        };
+        assert_eq!(used("12884901888\n", 1_900_000_000), Some((1907, 12288)));
+        assert_eq!(used("max\n", 1_900_000_000), None);
+        std::fs::remove_dir_all(d).unwrap();
     }
 }
