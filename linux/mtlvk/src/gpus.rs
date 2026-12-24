@@ -22,6 +22,8 @@ pub struct Gpu {
     pub uuid: String,
     /// above metal2vulkan-runtime's floor
     pub usable: bool,
+    /// Vulkan's driverID
+    pub driver_id: i32,
     /// Each item of the floor the device lacks, in the runtime's words (`floor::Missing`'s Display); empty when usable
     pub missing: Vec<String>,
 }
@@ -205,6 +207,55 @@ pub fn auto_on_cpu() {
     eprintln!("mtlvk: could not run again with lavapipe: {e}");
 }
 
+/// The manifests of a GPU's driver, as the loader's VK_LOADER_DRIVERS_SELECT takes them
+fn manifest(driver_id: i32) -> Option<&'static str> {
+    use ash::vk::DriverId as D;
+    Some(match D::from_raw(driver_id) {
+        D::NVIDIA_PROPRIETARY => "*nvidia*",
+        D::MESA_RADV => "*radeon*",
+        D::INTEL_OPEN_SOURCE_MESA => "*intel*",
+        D::MESA_NVK => "*nouveau*",
+        _ => return None,
+    })
+}
+
+/// The loader loads every installed driver to list the devices, and they stay for the life of the instance: Mesa's, with
+/// LLVM, beside NVIDIA's cost ~20 MB of private memory. So once the GPU is chosen, mtlvk runs again in the same process
+/// (as `auto_on_cpu`, before it serves anyone) with that GPU's driver alone; it starts faster than the first time.
+/// MTLVK_DRIVER_ONLY says for which device; a run that does not find it there takes that back, and "0" is never.
+/// `chosen` None: there is no device, or it could not be created. Returns when there is nothing to change, or the exec failed.
+pub fn only_its_driver(chosen: Option<&Gpu>, want: &str) {
+    const FOR: &str = "MTLVK_DRIVER_ONLY";
+    const SELECT: &str = "VK_LOADER_DRIVERS_SELECT";
+    const EGL: &str = "__EGL_VENDOR_LIBRARY_FILENAMES";
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    let Ok(exe) = std::env::current_exe() else { return };
+    let mut c = std::process::Command::new(exe);
+    c.args(std::env::args_os().skip(1));
+    if let Ok(id) = std::env::var(FOR) {
+        if id == "0" || chosen.is_some_and(|g| g.uuid == id) {
+            return;
+        }
+        c.env(FOR, "0").env_remove(SELECT).env_remove(EGL);
+        eprintln!("mtlvk: {id} is not there with its driver alone: all drivers again");
+    } else {
+        // MTLVK_DEVICE's number counts every driver's devices; a loader told what to load by the user stays as told
+        let Some((g, m)) = chosen.and_then(|g| Some((g, manifest(g.driver_id)?))) else { return };
+        if want.starts_with("index:") || [SELECT, "VK_LOADER_DRIVERS_DISABLE", "VK_DRIVER_FILES", "VK_ICD_FILENAMES"].iter().any(|k| set(k)) {
+            return;
+        }
+        c.env(FOR, &g.uuid).env(SELECT, m);
+        // NVIDIA's Vulkan driver opens EGL, whose loader takes Mesa's too
+        let nvidia = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json";
+        if m == "*nvidia*" && !set(EGL) && !set("__EGL_VENDOR_LIBRARY_DIRS") && std::path::Path::new(nvidia).exists() {
+            c.env(EGL, nvidia);
+        }
+    }
+    use std::os::unix::process::CommandExt;
+    let e = c.exec();
+    eprintln!("mtlvk: could not run again with one driver: {e}");
+}
+
 /// Every Vulkan device, in the loader's order
 pub fn describe(instance: &ash::Instance, physical: &[PhysicalDevice]) -> Vec<Gpu> {
     physical
@@ -239,6 +290,7 @@ pub fn describe(instance: &ash::Instance, physical: &[PhysicalDevice]) -> Vec<Gp
                 kind,
                 driver: if di.is_empty() || dn.contains(&di) { dn } else { format!("{dn} {di}") },
                 uuid: uuid_str(&id.device_uuid),
+                driver_id: driver.driver_id.as_raw(),
                 usable: missing.is_empty(),
                 missing,
             }
@@ -381,7 +433,7 @@ pub fn record(sock: &str, g: &Gpu) {
 mod tests {
     use super::*;
     fn g(index: usize, kind: &'static str, uuid: &str, v: u32, d: u32) -> Gpu {
-        Gpu { index, name: format!("g{index}"), vendor_id: v, device_id: d, kind, driver: String::new(), uuid: uuid.into(), usable: true, missing: Vec::new() }
+        Gpu { index, name: format!("g{index}"), vendor_id: v, device_id: d, kind, driver: String::new(), uuid: uuid.into(), driver_id: 0, usable: true, missing: Vec::new() }
     }
     #[test]
     fn names_what_a_device_lacks() {

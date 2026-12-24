@@ -464,12 +464,12 @@ std::atomic<u64> g_live_saved{0};
 constexpr u32 kLiveKeep = 8;
 static std::mutex g_live_mu;
 static live::Profile *g_live_set;  // session history, aged only at its first read
+static bool live_due(u64 n) { return live_on() && n >= g_live_saved.load() + 500; }
 static void save_live(Dynarmic::A64::Jit::SharedCode &sc, const char *why) {
-    if (!live_on()) return;
     const u64 n = Dynarmic::A64::Jit::GetSharedStats(sc).blocks;
-    if (n < g_live_saved.load() + 500) return;
+    if (!live_due(n)) return;
     std::lock_guard lk(g_live_mu);
-    if (n < g_live_saved.load() + 500) return;  // another saver finished while we waited
+    if (!live_due(n)) return;  // another saver finished while we waited
     std::string path = g_path.substr(0, g_path.size() - 4) + ".live";
     if (!g_live_set) {
         g_live_set = new live::Profile;
@@ -520,10 +520,13 @@ static bool autosave_on() {
 // with the boot's own page reads. During the session a save now waits for a quarter more blocks than the last one held
 // (at least kMinNewBlocks), so what a process writes stays within a few times its final file; the exit save keeps the
 // plain threshold, so nothing translated is lost.
+static bool save_due(u64 n, bool exiting) {
+    const u64 saved = g_saved_blocks.load();
+    return autosave_on() && n >= saved + (exiting ? kMinNewBlocks : std::max(kMinNewBlocks, saved / 4));  // (the image is loaded after the saver starts)
+}
 static void save_if_grown(Dynarmic::A64::Jit::SharedCode &sc, const char *why, bool exiting = false) {
-    if (!autosave_on()) return;  // the image is loaded after the saver thread starts
-    const u64 n = Dynarmic::A64::Jit::GetSharedStats(sc).blocks, saved = g_saved_blocks.load();
-    if (n < saved + (exiting ? kMinNewBlocks : std::max(kMinNewBlocks, saved / 4))) return;
+    const u64 n = Dynarmic::A64::Jit::GetSharedStats(sc).blocks;
+    if (!save_due(n, exiting)) return;
     timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     jitcache_try_save(sc);
@@ -549,37 +552,27 @@ void jitcache_set_shared(const std::shared_ptr<Dynarmic::A64::Jit::SharedCode> &
     g_shared = sp;
     g_saved_blocks = Dynarmic::A64::Jit::GetSharedStats(*sp).blocks;  // what the load brought in
     if (!g_uuid_ok || (!autosave_on() && !live_env())) return;
-    // The thread is not a Darling thread: with signals unblocked, a process-directed signal delivered to it made
-    // mldr abort (metalhostd SIGABRT on the saver's tid). Block everything here; the guest's threads take them.
-    sigset_t all, old;
-    sigfillset(&all);
-    pthread_sigmask(SIG_SETMASK, &all, &old);
-    std::thread([] {
-        g_non_darling_thread = true;
-        setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 19);
+    {
         // Busy processes (SpringBoard, backboardd, Preferences) never stop translating entirely: "quiet" is under
         // 500 new blocks per 10 s, and a save is forced every 120 s while the hot set keeps growing.
-        u64 last = 0;
-        int quiet = 0, since = 0;
-        for (;;) {
-            sleep(10);
+        helper_job(10e3, [last = (u64)0, quiet = 0, since = 0]() mutable {
             auto sp = g_shared.lock();
-            if (!sp) return;
+            if (!sp) return -1.0;
             const u64 n = Dynarmic::A64::Jit::GetSharedStats(*sp).blocks;
             quiet = n - last < 500 ? quiet + 1 : 0;
             last = n;
             since++;
-            if (quiet >= 2 || since >= 12) {
+            if ((quiet >= 2 || since >= 12) && (save_due(n, false) || live_due(n))) helper_low([&] {
                 // With an AOT image we normally save only the live profile. Its own
                 // counter advances even when full-cache autosaves are disabled.
                 const u64 before = g_saved_blocks.load(), live_before = g_live_saved.load();
                 save_if_grown(*sp, quiet >= 2 ? "idle" : "periodic");
                 save_live(*sp, quiet >= 2 ? "idle" : "periodic");
                 if (g_saved_blocks.load() != before || g_live_saved.load() != live_before) since = 0;
-            }
-        }
-    }).detach();
-    pthread_sigmask(SIG_SETMASK, &old, nullptr);
+            });
+            return 10e3;
+        });
+    }
 }
 
 void jitcache_save_on_exit() {

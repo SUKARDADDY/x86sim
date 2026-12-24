@@ -273,6 +273,7 @@ static void set_guest_errno(int e) {
 // address, A64StubLinkPass links the cache's libsystem import stubs straight to the stub (guarded), in the image too.
 // X86SIM_A64_STUB_FIXED=0: anywhere.
 static thread_local u64 tl_stub_addr;
+static thread_local u64 tl_insert_addr;  // startpages.cpp
 u64 stub_fixed_address(const char *install) {
     static const bool on = !(getenv("X86SIM_A64_STUB_FIXED") && atoi(getenv("X86SIM_A64_STUB_FIXED")) == 0);
     if (!on) return 0;
@@ -334,6 +335,7 @@ static void h_helper_open(GuestThread &t, u32) {
     }
     if (g_trace) logf("dyld_sim open %s -> %d", path, fd);
     tl_open_place = fd >= 0 ? placement_find(path) : nullptr;
+    tl_insert_addr = fd >= 0 ? inserted_library_address(path) : 0;
     // RAM 14: placement keys are real paths; a framework moved into the OS cryptex is opened through its symlink
     // (System/Library/PrivateFrameworks/MobileSafariUI.framework -> ../../../System/Cryptexes/OS/...), so the suffix
     // never matched and it loaded "anywhere", never trained or in the image. Retry with the opened file's real path.
@@ -357,6 +359,13 @@ static u64 place_reservation(u64 size, int prot) {
             if (p != MAP_FAILED) munmap(p, size);
         }
         if (getenv("X86SIM_A64_STATS")) logf("stub dylib not at %#lx (reserve %#lx)", (unsigned long)a, (unsigned long)size);
+        return 0;
+    }
+    if (u64 a = tl_insert_addr) {
+        tl_insert_addr = 0;
+        void *p = size && size <= kInsertedSlot ? mmap((void *)a, size, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0) : MAP_FAILED;
+        if (p == (void *)a) return a;
+        if (p != MAP_FAILED) munmap(p, size);
         return 0;
     }
     const Placement *pl = tl_open_place;
@@ -392,6 +401,7 @@ static void dyld_vm_changed(u64 lo, u64 size) {
     for (auto *v : {&g_dyld_heap, &g_dyld_writable, &g_dyld_plain}) std::erase_if(*v, [&](const VmRange &r) { return r.lo < lo + size && lo < r.hi; });
 }
 static void h_helper_vm_protect(GuestThread &t, u32 i) {
+    std::shared_lock g(g_cache_prot_mu);
     const u64 lo = t.x(1) & ~0xfffull, hi = (t.x(1) + t.x(2) + 0xfff) & ~0xfffull;
     const u32 prot = (u32)t.x(4);
     const bool eligible = g_dyld_keep && !(u32)t.x(3) && t.x(2) && (prot == 1 || prot == 3);
@@ -1369,7 +1379,7 @@ static void memlog_once(bool with_save) {
     }
 }
 // SIGUSR1 (kill -USR1 <linux pid> of a guest process) dumps the memlog lines, the objc stats and the jitcache save.
-// The handler only posts a semaphore; a native thread with every signal blocked does the work. The dump used to run
+// The handler only posts a semaphore; the helper thread (helper.cpp) does the work. The dump used to run
 // in the handler, on whichever guest thread the signal landed on, mostly one parked in a darlingserver call (a
 // daemon's main thread sleeps in semaphore_timedwait). Its logf()s are Darling open/write/close, and close walks
 // libkqueue's kqueues under their pthread mutexes: when one was contended, psynch_mutexwait went to darlingserver
@@ -1386,7 +1396,6 @@ static void memlog_once(bool with_save) {
 // every such SIGUSR1, so the process never ended and its parent never saw it exit). The translator's own requests
 // are the ones queued with kToolSigValue (x86sim profile / debug); only those get the memlog thread.
 bool guest_sig_action_set(int sig);  // signals.cpp
-static sem_t g_memlog_sem;
 static void (*g_darling_usr1)(int, siginfo_t *, void *) = nullptr;
 // x86sim profile / x86sim debug send their SIGUSR1 with sigqueue and this value: the request is the translator's even
 // when the guest has a SIGUSR1 action of its own (callservicesd, a dispatch signal source), which made such processes
@@ -1405,27 +1414,17 @@ static void on_usr1(int sig, siginfo_t *si, void *uc) {
         return;
     }
     const int e = errno;
-    sem_post(&g_memlog_sem);  // async-signal-safe
+    helper_request([] {
+        // x86sim debug / x86sim profile: a request to start the debugger stub, or to start / stop a profile
+        if (!(prof_check_request() | dbg_check_request())) memlog_once(true);
+    });
     errno = e;
 }
-// X86SIM_A64_MEMLOG=<seconds>: a native thread logs the ELF side's malloc use (glibc mallinfo2) and the anon RSS.
+// X86SIM_A64_MEMLOG=<seconds>: the helper thread logs the ELF side's malloc use (glibc mallinfo2) and the anon RSS.
 // A SIGUSR1 queued with kToolSigValue that isn't a debug / profile request dumps one memlog line (no env needed) for
 // live attribution of host anon blobs.
 static void start_memlog() {
-    sigset_t all, old;  // RAM 14: native threads block every signal (see gheap.cpp start_scavenger)
-    sigfillset(&all);
-    pthread_sigmask(SIG_SETMASK, &all, &old);
-    sem_init(&g_memlog_sem, 0, 0);
-    std::thread([] {
-        g_non_darling_thread = true;
-        for (;;) {
-            if (sem_wait(&g_memlog_sem) != 0) continue;  // EINTR
-            while (sem_trywait(&g_memlog_sem) == 0) {}    // signals sent while this one waited: one dump for all
-            // x86sim debug / x86sim profile: a request to start the debugger stub, or to start / stop a profile
-            if (prof_check_request() | dbg_check_request()) continue;
-            memlog_once(true);
-        }
-    }).detach();
+    helper_start();
     struct sigaction su{}, cur{};
     if (sigaction(SIGUSR1, nullptr, &cur) == 0 && (cur.sa_flags & SA_SIGINFO) && (void *)cur.sa_handler != SIG_DFL &&
         (void *)cur.sa_handler != SIG_IGN && cur.sa_sigaction != on_usr1) {
@@ -1436,17 +1435,7 @@ static void start_memlog() {
     su.sa_flags |= SA_SIGINFO;
     sigaction(SIGUSR1, &su, nullptr);
     const char *e = getenv("X86SIM_A64_MEMLOG");
-    if (e && atoi(e) > 0) {
-        int secs = atoi(e);
-        std::thread([secs] {
-            g_non_darling_thread = true;
-            for (;;) {
-                sleep(secs);
-                memlog_once(false);
-            }
-        }).detach();
-    }
-    pthread_sigmask(SIG_SETMASK, &old, nullptr);
+    if (e && atoi(e) > 0) helper_job(atoi(e) * 1e3, [ms = atoi(e) * 1e3] { memlog_once(false); return ms; });
 }
 // RAM 4: every read fault on a file mapping maps the whole fault-around window (fault_around_bytes = 64 KB, or the
 // whole large folio) of what is in the page cache; MADV_RANDOM no longer turns that off. A process ends up mapping
@@ -1540,6 +1529,10 @@ static bool priv_trim() {  // X86SIM_A64_FILETRIM_PRIV=0: leave non-cache read-o
     return on;
 }
 static void file_trim_once() {
+    // what it shares is there after a process's start; some processes come here every few seconds for good
+    static unsigned trims = 0;
+    if (trims < 4 || trims % 64 == 0) share_const_pages();
+    trims++;
     struct V { u64 a, b; int kind; };  // 0 cache (g_text_patch_mu), 1 shared, 2 AOT image (emitter lock)
     static const bool image = !(getenv("X86SIM_A64_FILETRIM_IMAGE") && atoi(getenv("X86SIM_A64_FILETRIM_IMAGE")) == 0);
     std::vector<V> v;
@@ -1739,22 +1732,11 @@ static void fastdispatch_trim() {
     if (on) with_shared_code_lock(fastdispatch_trim_locked, nullptr);
 }
 static void start_file_trim() {
-    if (const char *c = getenv("X86SIM_A64_COWDIFF"); c && atoi(c) > 0) {
-        sigset_t all, old;
-        sigfillset(&all);
-        pthread_sigmask(SIG_SETMASK, &all, &old);
-        std::thread([secs = atoi(c)] { g_non_darling_thread = true; sleep(secs); cow_diff_once(); }).detach();
-        pthread_sigmask(SIG_SETMASK, &old, nullptr);
-    }
+    if (const char *c = getenv("X86SIM_A64_COWDIFF"); c && atoi(c) > 0) helper_job(atoi(c) * 1e3, [] { cow_diff_once(); return -1.0; });
     const char *e = getenv("X86SIM_A64_FILETRIM");
     const int secs = e && *e ? atoi(e) : 15;
     if (secs <= 0) return;
-    sigset_t all, old;
-    sigfillset(&all);
-    pthread_sigmask(SIG_SETMASK, &all, &old);
-    std::thread([secs] {
-        g_non_darling_thread = true;
-        setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 19);
+    {
         auto cpu = [] { timespec t; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; };
         // RAM 9: file pages come back in bursts: a launched daemon maps ~100+ MB of fault-around in its first seconds,
         // and SpringBoard's status bar clock maps ~110 MB of the AOT image every minute (~2700 faults, 0.1 s of CPU).
@@ -1767,12 +1749,9 @@ static void start_file_trim() {
         if (tick <= 0 || tick > secs) tick = secs;
         auto now = [] { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; };
         auto pct = [](double c, double w) { return c * 100.0 / (w > 1 ? w : 1); };
-        long base = 0, prev = 0;
         const char *se = getenv("X86SIM_A64_FILETRIM_SETTLE");
         const long settle_kb = (se && *se ? atol(se) : 64) << 10;
-        double c0 = cpu(), w0 = now(), fc0 = c0, fw0 = w0, last_trim = 0;
-        for (;;) {
-            sleep(tick);
+        helper_job(tick * 1e3, [=, base = 0l, prev = 0l, c0 = cpu(), w0 = now(), fc0 = cpu(), fw0 = now(), last_trim = 0.0]() mutable {
             const double c1 = cpu(), w1 = now(), busy = pct(c1 - c0, w1 - w0);
             c0 = c1; w0 = w1;
             if (w1 - fw0 >= secs * 1e3 - 100) {
@@ -1793,20 +1772,20 @@ static void start_file_trim() {
             // still runs fault back in from the page cache: minor faults).
             const bool busy_settled = settle_kb > 0 && busy >= 25.0 && grew < 1024 && r - base >= 2 * settle_kb &&
                                       w1 - last_trim >= 60e3;
-            if (busy >= 3.0 && !settled && !busy_settled) continue;
-            if (r < 0 || r - base < 2048) continue;
+            if (busy >= 3.0 && !settled && !busy_settled) return tick * 1e3;
+            if (r < 0 || r - base < 2048) return tick * 1e3;
             timespec t0, t1;
             clock_gettime(CLOCK_MONOTONIC, &t0);
-            file_trim_once();
+            helper_low(file_trim_once);
             clock_gettime(CLOCK_MONOTONIC, &t1);
             base = prev = rss_file_kb();
             c0 = cpu(); w0 = last_trim = now();
             if (getenv("X86SIM_A64_FILETRIM_LOG"))
                 logf("filetrim: RssFile %ld -> %ld MB in %.1f ms (cpu %.1f%%%s)", r >> 10, base >> 10,
                      (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6, busy, busy >= 3.0 ? ", settled" : "");
-        }
-    }).detach();
-    pthread_sigmask(SIG_SETMASK, &old, nullptr);
+            return tick * 1e3;
+        });
+    }
 }
 static void install_fault_report() {
     start_memlog();
@@ -1993,6 +1972,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
         if (pre("X86SIM_A64_DYLD_")) s = s.substr(sizeof("X86SIM_A64_") - 1);
         else if (from_genv) s = s.substr(sizeof("X86SIM_A64_GENV_") - 1);
         else if (pre("X86SIM_A64_EXE=") || pre("X86SIM_A64_JIT=")) continue;
+        else if (s == "MallocMaxMagazines=1" || s == "MallocMaxMediumMagazines=1" || s == "MallocDebugReport=crash") continue;  // mldr's, for Darling's malloc
         if (!from_genv && std::any_of(genv_names.begin(), genv_names.end(), [&s](const std::string &n) { return s.compare(0, n.size(), n) == 0; }))
             continue;
         if (!s.compare(0, 15, "DYLD_ROOT_PATH=")) root = s.substr(15);
@@ -2057,6 +2037,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     Mapped dyld = map_macho(root + "/usr/lib/dyld_sim", true);
     g_dyld_path = root + "/usr/lib/dyld_sim";
     dyld_sim_patches(dyld.slide);
+    dyld_sim_rebase(dyld.mh);
     if (!dyld.entry) die("dyld_sim has no entry point");
     u64 helpers = build_syscall_helpers();
 
@@ -2100,6 +2081,8 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     dbg_init_from_env();  // x86sim debug: X86SIM_A64_DEBUG=1|wait (gdbstub.cpp)
     gsample_start(&t);
     install_fault_report();
+    share_start_pages(exe);  // what is set up now stays so in every process
+    helper_go();
     double t_setup = ms_since(g_t0);
     svc_bench(t);
     u64 glue = 0;
@@ -2130,7 +2113,7 @@ static const char *const kRuntimeOnly[] = {
     "UNMAPLOG", "CHECKLOG", "ICLOG", "MSG_STATS", "SVC_TIME", "THUNK_HIST", "GUEST_CORE", "SLIM_PARK", "VMANAME",
     "FILETRIM", "FILETRIM_LOG", "GHEAP_SCAVENGE", "GHEAP_RELEASE", "ABORT_MSG", "ABORT_STRINGS", "ABORT_TSD",
     "COUNT", "SYSCALL_LOG", "PATH_CACHE", "CSOPS_CACHE", "STAT_CACHE", "DIRECT_OPEN", "THREAD_VOUCHER",
-    "ENTITLEMENTS_ONCE", "FEATURE_FILES_ONCE", "OBJC_INDEX", "DYLD_PROTECT", "PROXY_INSERT",
+    "ENTITLEMENTS_ONCE", "FEATURE_FILES_ONCE", "OBJC_INDEX", "DYLD_PROTECT", "PROXY_INSERT", "SHARE_START",
 };
 u32 a64::device_conf_key_bits() { return g_conf_key_bits; }
 static void penv_file(const char *path, const char *b, bool device) {

@@ -58,6 +58,7 @@ pub fn open_device() -> Result<(Device, gpus::Gpu), String> {
     // auto with no usable device (no driver at all, none that enumerates, or none above the floor): the CPU device
     // (gpus::auto_on_cpu, which returns only when it cannot)
     let none = |e: String| {
+        gpus::only_its_driver(None, &want);
         if want == "auto" {
             gpus::auto_on_cpu();
         }
@@ -77,6 +78,7 @@ pub fn open_device() -> Result<(Device, gpus::Gpu), String> {
     if let Some(n) = note {
         eprintln!("mtlvk: {n}");
     }
+    gpus::only_its_driver(Some(&all[picks[0]]), &want);
     let mut o = DeviceOptions::default();
     let dir = std::env::var_os("MTLVK_PIPELINE_CACHE").map(std::path::PathBuf::from).or_else(|| {
         let base = std::env::var_os("XDG_CACHE_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".cache")))?;
@@ -100,6 +102,7 @@ pub fn open_device() -> Result<(Device, gpus::Gpu), String> {
             }
             Err(e) => {
                 err = format!("device: {e}");
+                gpus::only_its_driver(None, &want);
                 if auto {
                     eprintln!("mtlvk: {}: {err}", g.name);
                 }

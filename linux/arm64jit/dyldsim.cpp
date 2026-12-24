@@ -651,4 +651,37 @@ void dyld_sim_patches(u64 slide) {
     }
 }
 
+// What dyld_sim's start code does first: adds its load address to its own pointers (__DATA_CONST, __DATA: chained fixups
+// without imports). Done here, and its chains marked as empty (their starts, in __LINKEDIT), so that these pages are what
+// they stay before share_start_pages. mh: its mach header, writable as a whole. Formats it does not know it leaves alone.
+void dyld_sim_rebase(u64 mh) {
+    auto r32 = [](u64 a) { return *(const uint32_t *)a; };
+    u64 linkedit = 0, off = 0, size = 0, lc = mh + 32;
+    for (uint32_t i = 0; i < r32(mh + 16); i++, lc += r32(lc + 4)) {
+        if (r32(lc) == 0x19 && !strcmp((const char *)lc + 8, "__LINKEDIT")) linkedit = mh + *(const u64 *)(lc + 24) - *(const u64 *)(lc + 40);  // __TEXT is at 0
+        if (r32(lc) == 0x80000034u) off = r32(lc + 8), size = r32(lc + 12);
+    }
+    if (!linkedit || !size) return;
+    const u64 fix = linkedit + off, starts = fix + r32(fix + 4);
+    const uint32_t n = r32(starts);
+    if (r32(fix) != 0 || r32(fix + 16) != 0 || n > 32) return;  // version, imports
+    for (int pass = 0; pass < 2; pass++)  // look at all, then change
+        for (uint32_t i = 0; i < n; i++) {
+            if (!r32(starts + 4 + 4 * i)) continue;
+            const u64 seg = starts + r32(starts + 4 + 4 * i);
+            const uint32_t page = *(const uint16_t *)(seg + 4), format = *(const uint16_t *)(seg + 6), pages = *(const uint16_t *)(seg + 20);
+            auto *start = (uint16_t *)(seg + 22);
+            for (uint32_t p = 0; p < pages; p++) {
+                if (!pass && (format != 6 /* DYLD_CHAINED_PTR_64_OFFSET */ || (start[p] != 0xffff && start[p] >= page))) return;
+                if (!pass || start[p] == 0xffff /* DYLD_CHAINED_PTR_START_NONE */) continue;
+                for (u64 a = mh + *(const u64 *)(seg + 8) + p * page + start[p], next = 1; next; a += next) {
+                    const u64 v = *(const u64 *)a;  // target 36, high8 8, reserved 7, next 12 (in 4-byte steps), bind 1
+                    next = (v >> 51 & 0xfff) * 4;
+                    *(u64 *)a = (mh + (v & 0xfffffffffull)) | (v >> 36 & 0xff) << 56;
+                }
+                start[p] = 0xffff;
+            }
+        }
+}
+
 }  // namespace a64

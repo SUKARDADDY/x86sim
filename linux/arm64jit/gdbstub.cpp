@@ -455,6 +455,7 @@ size_t read_mem(u64 a, uint8_t *o, size_t n) {
     return done;
 }
 bool write_mem(u64 a, const uint8_t *p, size_t n) {
+    std::lock_guard<std::mutex> g(g_text_patch_mu);  // (startpages.cpp share_const_pages)
     static int memfd = open("/proc/self/mem", O_RDWR | O_CLOEXEC);  // writes read-only (code) pages too
     bool ok = memfd >= 0 && pwrite(memfd, p, n, (off_t)a) == (ssize_t)n;
     if (!ok) {
