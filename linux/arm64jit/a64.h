@@ -71,6 +71,12 @@ struct GuestThread final : Dynarmic::A64::UserCallbacks {
     int32_t in_thunk = -1;  // thunk running on this thread (crash reports)
     std::atomic<uint32_t> sig_pending{0};  // async signals recorded by the native handler (signals.cpp)
     uint8_t sig_info[32][104];            // their Darwin siginfo
+    // While one is recorded: a timer whose signal ends the native call the thread is in or on its way to (signals.cpp)
+    int kick_timer = 0, kick_pid = 0, kick_tries = 0, kicks_in_native = 0;  // the kernel's timer id, the process that made it (a fork child has none)
+    bool kick_armed = false, no_kick = false;
+    int sig_in_place = 0;                 // raised again to run its handler in place
+    u64 kick_sp = 0;                      // the interrupted stack, for a handler run in place
+    struct { u64 pc, x0, x1; int32_t thunk; } kicked{};  // the native call a kick arrived in: its svc and first arguments
     // Synchronous guest signals (faults in guest code, brk/udf, abort): the faulting instruction and the exception
     // state for the handler's ucontext instead of the Jit's PC at delivery (signals.cpp)
     struct SyncSig { bool valid; u64 pc, far; uint32_t esr; };
@@ -280,7 +286,7 @@ void h_sigaction(GuestThread &t, u32 i);  // signals.cpp
 void h_platform_sigaction(GuestThread &t, u32 i);
 void h_sigaltstack(GuestThread &t, u32 i);
 void h_sigmask(GuestThread &t, u32 i);
-void h_sigsuspend(GuestThread &t, u32 i);
+void h_posix_spawn(GuestThread &t, u32 i);
 void h_setjmp(GuestThread &t, u32 i);   // the setjmp family's svc: the signal mask, and a jump out of a handler
 void h_longjmp(GuestThread &t, u32 i);
 void h_disable_threadsignal(GuestThread &t, u32 i);
