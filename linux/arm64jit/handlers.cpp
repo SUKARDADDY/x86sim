@@ -299,32 +299,36 @@ u64 reserve_aligned(u64 size, u64 mask, int prot) {
 // allocations) is also kept inside the mapping that contains its start.
 std::atomic<bool> g_stub_guard_armed{false};  // set once dyld_sim has mapped every image (host.cpp)
 constexpr u64 kHostRangeLo = 0x100000000000ull;
-// Out-of-line memory Darling maps into a received Mach message (4K-granular, host range): its true size, so a later
-// guest deallocate in 16K pages can be clipped to it (OOL data is the main source of those regions).
-static std::unordered_map<u64, u64> g_ool;
-static std::mutex g_ool_mu;
-static void record_ool(const uint8_t *msg) {
-    uint32_t bits, size;
-    memcpy(&bits, msg, 4);
-    memcpy(&size, msg + 4, 4);
-    if (!(bits & 0x80000000u) || size < 28) return;  // MACH_MSGH_BITS_COMPLEX
-    uint32_t n;
-    memcpy(&n, msg + 24, 4);
-    const uint8_t *d = msg + 28, *end = msg + size;
-    std::lock_guard<std::mutex> l(g_ool_mu);
-    if (g_ool.size() > 65536) g_ool.clear();  // stale entries (freed some other way)
-    for (uint32_t k = 0; k < n && d + 12 <= end; k++) {
-        const uint8_t type = d[11];
-        if (type == 0) { d += 12; continue; }  // port
-        if (d + 16 > end) break;
-        u64 addr; uint32_t cnt;
-        memcpy(&addr, d, 8);
-        memcpy(&cnt, d + 12, 4);
-        const u64 bytes = type == 2 ? (u64)cnt * 4 : cnt;  // OOL ports: count names
-        if ((type == 1 || type == 2 || type == 3) && addr >= kHostRangeLo && bytes)
-            g_ool[addr] = (bytes + 0xfff) & ~0xfffull;
-        d += 16;
+// What darlingserver mapped into the process where it liked (a message's out-of-line data, vm_read's copy: 4K-granular,
+// host range), with its size: a guest free in 16K pages ends there. The mapping itself doesn't tell: Linux makes one of
+// two anonymous ones that touch, and the guest then freed the start of whatever came next (GitHub issue #885: libkqueue's
+// array for a thread's events). Libsystem_kernel says so on any thread, in signal handlers too: a table without locks. An
+// entry that finds no room replaces one; its memory is then freed by the rules of clip_unmap.
+struct Handed { std::atomic<u64> addr{0}, len{0}; };
+static Handed g_handed[4096];
+constexpr int kHandedWays = 8;
+static Handed &handed_slot(u64 a, int way) { return g_handed[(((a >> 12) * 0x9E3779B97F4A7C15ull >> 52) + way) & 4095]; }
+static void note_handed(u64 a, u64 len) {
+    Handed *to = &handed_slot(a, 0);
+    for (int k = 0; k < kHandedWays; k++) {
+        const u64 has = handed_slot(a, k).addr.load();
+        if (has == 0 || has == a) { to = &handed_slot(a, k); if (has == a) break; }
     }
+    to->addr = 0;
+    to->len = len;
+    to->addr = a;
+}
+static u64 take_handed(u64 a) {  // 0: not known
+    for (int k = 0; k < kHandedWays; k++) {
+        Handed &h = handed_slot(a, k);
+        const u64 len = h.len.load();
+        u64 want = a;
+        if (h.addr.load() == a && h.addr.compare_exchange_strong(want, 0)) return len;
+    }
+    return 0;
+}
+void install_handed_hook() {
+    if (auto **hook = (void (**)(u64, u64))dsym("__darling_server_mapped")) *hook = note_handed;
 }
 // Services 1: the mappings in [a, end) one at a time from the kernel (PROCMAP_QUERY, Linux 6.11) instead of reading
 // /proc/self/maps up to `a`: host-range addresses (every received out-of-line buffer) sit near the top of the
@@ -371,15 +375,10 @@ static int clip_unmap_query(u64 a, u64 *endp) {
 static u64 clip_unmap(u64 a, u64 len) {
     u64 end = a + len;
     if (!g_stub_guard_armed.load(std::memory_order_relaxed) || a < kHostRangeLo || !len) return end;
-    {
-        std::lock_guard<std::mutex> l(g_ool_mu);
-        if (auto it = g_ool.find(a); it != g_ool.end()) {
-            // Services 1: out-of-line data Darling mapped for a received message: [a, a + its 4K-rounded size) is
-            // that one mapping, so nothing past it is freed and there is nothing to look up
-            if (it->second < len) end = a + it->second;
-            g_ool.erase(it);
-            return end;
-        }
+    if (const u64 had = take_handed(a)) {
+        const u64 len4 = (len + 0xfff) & ~0xfffull;
+        if (had > len4) note_handed(a + len4, had - len4);  // the rest is still the guest's
+        return std::min(end, a + had);
     }
     if (clip_unmap_query(a, &end) == 0) return end;
     FILE *f = fopen("/proc/self/maps", "r");
@@ -656,15 +655,7 @@ static void h_msg_overwrite(GuestThread &t, u32 i) {
     u64 fps[8] = {}; NRet r;
     a64_ncall(g_thunks[i].native, ints, fps, &r);
     t.set_x(0, (u32)r.rax);
-    if ((u32)r.rax == 0 && (ints[1] & 2 /* MACH_RCV_MSG */)) record_ool((const uint8_t *)(ints[7] ? ints[7] : ints[0]));
 }
-// mach_msg(msg, option, send_size, rcv_size, rcv_name, timeout, notify)
-static void h_mach_msg(GuestThread &t, u32 i) {
-    const u64 msg = t.x(0), opt = t.x(1);
-    h_generic(t, i);
-    if ((u32)t.x(0) == 0 && (opt & 2 /* MACH_RCV_MSG */) && msg) record_ool((const uint8_t *)msg);
-}
-
 // Generic >8-argument functions: the 9th+ arguments are packed by natural size/alignment on the Apple arm64 stack
 // (each 8-byte slot on SysV). Sizes are given for each stack argument (manyargs audit).
 template <int... Sz> static void h_stack_args(GuestThread &t, u32 i) {
@@ -1401,7 +1392,7 @@ Handler special_handler(const std::string &n, int *nfixed, const char **native_n
         {"_mach_vm_deallocate", h_vm_deallocate}, {"_vm_deallocate", h_vm_deallocate}, {"___mmap", h_cachelock<h_mmap>},
         {"_mprotect", h_cachelock<h_generic>}, {"___mprotect", h_cachelock<h_generic>},
         {"_mach_vm_protect", h_cachelock<h_generic>}, {"_vm_protect", h_cachelock<h_generic>},
-        {"__kernelrpc_mach_vm_protect_trap", h_cachelock<h_generic>}, {"_mach_msg_overwrite", h_msg_overwrite}, {"_mach_msg", h_mach_msg},
+        {"__kernelrpc_mach_vm_protect_trap", h_cachelock<h_generic>}, {"_mach_msg_overwrite", h_msg_overwrite},
         {"__exit", h_exit}, {"___exit", h_exit}, {"_abort_with_payload", h_abort_with}, {"_abort_with_reason", h_abort_with}, {"_pthread_exit", h_pthread_exit}, {"___pthread_kill", h_kill_like}, {"_pthread_kill", h_kill_like},
         {"___kill", h_kill_like}, {"_kill", h_kill_like},
         {"_thread_get_state", h_thread_get_state}, {"_thread_set_state", h_thread_set_state}, {"_thread_get_register_pointer_values", h_thread_get_register_pointer_values},
