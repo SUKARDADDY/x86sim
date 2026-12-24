@@ -231,7 +231,9 @@ const Index *index_for(u64 base, u64 count, Hazard &h) {
 }
 
 std::optional<u32> swiftconf_read_code(u64 a) {
-    if (enabled() && a == kStep) return 0xd4000001u | (kSwiftConfSvc << 5);  // svc #kSwiftConfSvc
+    // The search reads libswiftCore's whole __TEXT (4.9 MB), and a process on the AOT image rarely translates any of it:
+    // only the word at the step (ldrsw x8, [x23]) asks for it, or the verify mode, which has sites of its own.
+    if ((g_verify || guest_code_word(a) == kExpect[0x3c / 4]) && enabled() && a == kStep) return 0xd4000001u | (kSwiftConfSvc << 5);  // svc #kSwiftConfSvc
     if (g_verify && g_state == 1 && (a == kMatched[0] || a == kMatched[1] || a == kMatched[2]))
         return 0xd4000001u | (kSwiftConfVerifySvc << 5);
     return std::nullopt;
