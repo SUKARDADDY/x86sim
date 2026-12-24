@@ -414,6 +414,14 @@ void fault_backtrace(GuestThread &t) {
     }
 }
 }  // namespace
+static constexpr int kHostGpr[16] = {REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
+                                     REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
+void host_gprs(const void *host_ctx, u64 h[16]) {
+    for (int i = 0; i < 16; i++) h[i] = (u64)((const ucontext_t *)host_ctx)->uc_mcontext.gregs[kHostGpr[i]];
+}
+void set_host_gprs(void *host_ctx, const u64 h[16]) {
+    for (int i = 0; i < 16; i++) ((ucontext_t *)host_ctx)->uc_mcontext.gregs[kHostGpr[i]] = (greg_t)h[i];
+}
 int guest_fault_now(GuestThread &t, int sig, int code, u64 addr, u64 pc, uint32_t esr, void *host_ctx, bool in_jit, bool need_alt,
                     int host_sig, int host_code) {
     if (!guest_sig_handled(t, sig)) return 0;
@@ -421,8 +429,8 @@ int guest_fault_now(GuestThread &t, int sig, int code, u64 addr, u64 pc, uint32_
     if (need_alt && (!(g_act[sig].flags.load() & kSA_ONSTACK) || !t.alt_size)) return 0;
     auto *uc = (ucontext_t *)host_ctx;
     if (in_jit) {
-        const u64 h[4] = {(u64)uc->uc_mcontext.gregs[REG_R12], (u64)uc->uc_mcontext.gregs[REG_R13],
-                          (u64)uc->uc_mcontext.gregs[REG_R14], (u64)uc->uc_mcontext.gregs[REG_RBP]};
+        u64 h[16];
+        host_gprs(uc, h);
         t.jit->LoadPinnedFromHost(h);
     }
     fill_siginfo(t, sig, code, addr);
