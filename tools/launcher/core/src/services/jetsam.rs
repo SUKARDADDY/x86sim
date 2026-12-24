@@ -128,8 +128,10 @@ pub trait World {
     /// a Linux process's start (epoch s), 0 if gone
     fn start_of(&mut self, lpid: i64) -> f64;
     fn kill(&mut self, lpid: i64) -> bool;
-    /// the host has memory to spare: what an app launch would start again is kept longer
-    fn roomy(&mut self) -> bool;
+    /// the host has memory to spare: what an app launch would start again is kept longer (a retail device: not tried)
+    fn roomy(&mut self) -> bool {
+        false
+    }
 }
 
 /// X86SIM_JETSAM_<knob> and its default
@@ -172,8 +174,6 @@ pub struct Config {
     udid: Option<String>,
     /// sim.env's X86SIM_A64_DEBUG_DIR (None: this user's run dir)
     dbg_dir: Option<String>,
-    /// the phone or all phones together have a memory cap: the host's free memory says nothing then
-    capped: bool,
     /// simaudio marks each process with an output stream open
     audio_out: PathBuf,
     /// parked executables (X86SIM_A64_SLIM_PARK) hold next to no memory
@@ -223,7 +223,6 @@ impl Config {
             dirty_ok: set_of("DIRTY", DIRTY_OK),
             udid: simenv("SIMULATOR_UDID"),
             dbg_dir: simenv("X86SIM_A64_DEBUG_DIR"),
-            capped: ["X86SIM_MEM_MAX", "X86SIM_TOTAL_MEM_MAX"].iter().any(|k| cfg.get(*k).is_some_and(|v| !v.is_empty())),
             audio_out: PathBuf::from(env("X86SIM_STATE").unwrap_or_default()).join("simaudio-out"),
             parked: park.trim().split(',').filter(|k| !k.is_empty()).map(str::to_string).collect(),
             apps_need_suspension: false,
@@ -251,7 +250,6 @@ impl Config {
             dirty_ok: set_of("DIRTY", DIRTY_OK),
             udid: None,
             dbg_dir: None,
-            capped: false,
             audio_out: dir.join("audio-out"),
             parked: vec![],
             apps_need_suspension: true,
@@ -345,6 +343,14 @@ pub fn front_state(path: &Path, newer_than: f64) -> Option<Front> {
     let mt = crate::fsx::mtime_secs(path)?;
     let text = std::fs::read(path).ok()?;
     (now() - mt <= 3.0 * FRONT_EVERY && mt >= newer_than).then(|| parse_front(&String::from_utf8_lossy(&text)))
+}
+
+/// The memory in a cgroup that only a kill or swap frees is under half of its cap, or it has none
+fn under_half_of_cap(cg: &Path) -> bool {
+    let Ok(max) = crate::fsx::read(&cg.join("memory.max")).trim().parse::<f64>() else { return true };
+    let stat = crate::fsx::read(&cg.join("memory.stat"));
+    let used: f64 = stat.lines().filter_map(|l| l.strip_prefix("anon ").or(l.strip_prefix("shmem "))?.parse::<f64>().ok()).sum();
+    used < max / 2.0
 }
 
 fn proc_pids() -> Vec<String> {
@@ -574,7 +580,8 @@ impl World for Live {
     }
 
     fn roomy(&mut self) -> bool {
-        !self.cfg.capped && crate::limits::mem_spare()
+        // the phone's cap (X86SIM_MEM_MAX: every phone has one) and all phones' together (X86SIM_TOTAL_MEM_MAX, their slice)
+        crate::limits::mem_spare() && self.cg.iter().flat_map(|d| d.ancestors().take(2)).all(under_half_of_cap)
     }
 }
 
@@ -649,10 +656,6 @@ impl World for Retail {
         // a process of this device only
         // SAFETY: kill(2) has no memory preconditions
         self.in_cgroup(lpid) && i32::try_from(lpid).is_ok_and(|p| p > 0 && unsafe { libc::kill(p, libc::SIGKILL) } == 0)
-    }
-
-    fn roomy(&mut self) -> bool {
-        false
     }
 }
 
@@ -898,7 +901,7 @@ impl Jetsam {
     /// One sweep: reclaims what is due (status: prints what would be and when). Returns the Linux pids killed.
     pub fn sweep(&mut self, w: &mut dyn World, verbose: bool, status: bool) -> Vec<i64> {
         let now = w.now();
-        let (susp, js, procs, roomy) = (w.marks(false), w.marks(true), w.procs(), w.roomy());
+        let (susp, js, procs) = (w.marks(false), w.marks(true), w.procs());
         self.came_back(&procs);
         if !status {
             for l in self.watch(&procs, now) {
@@ -907,6 +910,7 @@ impl Jetsam {
         }
         let live: HashSet<Key> = procs.iter().map(|(d, p)| (*d, p.start.to_bits())).collect();
         self.seen.retain(|k, _| live.contains(k));
+        let roomy = w.roomy();
         let mut rows = vec![];
         for (dpid, p) in procs {
             let key = (dpid, p.start.to_bits());
@@ -1430,5 +1434,21 @@ mod tests {
         assert!(sweep(1050.0, true).is_empty());
         // memory got short: due at once by IDLE's grace
         assert_eq!(sweep(1052.0, false), [101]);
+    }
+
+    #[test]
+    fn room_under_a_memory_cap() {
+        let d = std::env::temp_dir().join(format!("x86sim-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let room = |max: &str, anon: u64| {
+            std::fs::write(d.join("memory.max"), max).unwrap();
+            // the page cache does not count: the kernel drops it by itself
+            std::fs::write(d.join("memory.stat"), format!("anon {anon}\nfile 11000000000\nshmem 100000000\nanon_thp 9000000000\n")).unwrap();
+            under_half_of_cap(&d)
+        };
+        assert!(room("12884901888\n", 1_900_000_000), "a phone with three apps under the default cap");
+        assert!(!room("12884901888\n", 6_400_000_000));
+        assert!(room("max\n", 6_400_000_000));
+        std::fs::remove_dir_all(d).unwrap();
     }
 }
