@@ -153,65 +153,62 @@ bool install_name(u64 mh, std::string &out) {
 // only skip loaders that cannot match; a candidate is still compared in full, so the answer is the same. An entry is
 // recomputed when the address holds a different loader (its mach header or flags word differ: reuse after dlclose).
 // The install name is read only once the path did not match (as matchesPath: a loader matched by its path is never
-// read) and kept as a copy, not a pointer into the image.
-u64 str_hash(const char *s, size_t n) {
+// read), and again to compare a candidate, not kept: with their names 1300 loaders were 250 KB in every process.
+u32 str_hash(const char *s, size_t n) {
     u64 h = 0xcbf29ce484222325ull;
     for (size_t i = 0; i < n; i++) h = (h ^ (uint8_t)s[i]) * 0x100000001b3ull;
-    return h;
+    return (u32)(h ^ h >> 32);
 }
+uint16_t short_len(size_t n) { return (uint16_t)std::min<size_t>(n, 0xffff); }
 // The bits of a loader's flags word that do not change while it lives: its path's offset and whether it is a dylib. The
 // others tell how far it is loaded; with them, what is kept of a loader was made anew at every image load.
 constexpr u64 kLdId = 0xffffull | 1ull << 20;
 struct LdInfo {
-    u64 mh, f, path_hash, in_hash;
-    std::string in;
-    uint32_t path_len;
-    int8_t in_state;  // 0 not read yet, 1 read, -1 not readable: the guest does this loader
+    u64 mh = 0;
+    u32 f : 24 = 0;       // its kLdId bits
+    int32_t in_state : 8 = 0;  // 0 not read yet, 1 read, -1 not readable: the guest does this loader
+    u32 path_hash = 0, in_hash = 0;
+    uint16_t path_len = 0, in_len = 0;
 };
+static_assert(sizeof(LdInfo) == 24);
 std::mutex g_ld_mu;  // held for a whole dyld_scan_step
-std::unordered_map<u64, LdInfo> g_ld;
 const bool g_ld_cache = !(getenv("X86SIM_A64_DYLD_SCAN_CACHE") && atoi(getenv("X86SIM_A64_DYLD_SCAN_CACHE")) == 0);
-LdInfo &ld_info(u64 ld, u64 f) {
+// Brings e up to date with the loader at ld
+void ld_info(LdInfo &e, u64 ld) {
     const u64 mh = *(const u64 *)(ld + 0x20);
-    LdInfo &e = g_ld[ld];
-    if (e.mh != mh || ((e.f ^ f) & kLdId) || !e.path_len) {
-        const char *p = (const char *)(ld + (f & 0xffff));
-        const size_t pl = strlen(p);
-        e.mh = mh, e.f = f, e.path_hash = str_hash(p, pl), e.path_len = (uint32_t)pl;
-        e.in.clear(), e.in_hash = 0, e.in_state = 0;
-    }
-    return e;
+    const u32 f = *(const u64 *)(ld + 0x28) & kLdId;
+    if (e.mh == mh && e.f == f && e.path_len) return;
+    const char *p = (const char *)(ld + (f & 0xffff));
+    const size_t pl = strlen(p);
+    e = LdInfo{};
+    e.mh = mh, e.f = f, e.path_hash = str_hash(p, pl), e.path_len = short_len(pl);
 }
-
 void read_install_name(LdInfo &e) {
     if (e.in_state) return;
-    e.in_state = install_name(e.mh, e.in) ? 1 : -1;
-    e.in_hash = str_hash(e.in.data(), e.in.size());
+    std::string in;
+    e.in_state = install_name(e.mh, in) ? 1 : -1;
+    e.in_hash = str_hash(in.data(), in.size()), e.in_len = short_len(in.size());
 }
 
-// 1 match, 0 no match, -1 the guest must do this one. ph: str_hash(path, plen)
-int matches(u64 ld, const char *path, size_t plen, u64 ph) {
+// 1 match, 0 no match, -1 the guest must do this one. ph: str_hash(path, plen); e: what is known of the loader, or null
+int matches(u64 ld, const char *path, size_t plen, u32 ph, LdInfo *e = nullptr) {
     if (*(const uint32_t *)ld != kJitLoaderMagic) return -1;
     const u64 f = *(const u64 *)(ld + 0x28);
-    if (g_ld_cache) {
-        LdInfo &e = ld_info(ld, f);
-        if (e.path_len == plen && e.path_hash == ph && !memcmp(path, (const char *)(ld + (f & 0xffff)), plen)) return 1;
-        if (f & (1u << 20)) {
-            read_install_name(e);
-            if (e.in_state < 0) return -1;
-            if (e.in.size() == plen && e.in_hash == ph && !memcmp(e.in.data(), path, plen)) return 1;
-        }
-        return *(const u64 *)(ld + 0x68) ? -1 : 0;
-    }
-    if (!strcmp(path, (const char *)(ld + (f & 0xffff)))) return 1;
+    if (e) ld_info(*e, ld);
+    if ((!e || (e->path_hash == ph && e->path_len == short_len(plen))) && !strcmp(path, (const char *)(ld + (f & 0xffff)))) return 1;
     if (f & (1u << 20)) {
-        std::string in;
-        if (!install_name(*(const u64 *)(ld + 0x20), in)) return -1;
-        if (in.size() == plen && !memcmp(in.data(), path, plen)) return 1;
+        if (e) {
+            read_install_name(*e);
+            if (e->in_state < 0) return -1;
+        }
+        if (!e || (e->in_hash == ph && e->in_len == short_len(plen))) {
+            std::string in;
+            if (!install_name(*(const u64 *)(ld + 0x20), in)) return -1;
+            if (in.size() == plen && !memcmp(in.data(), path, plen)) return 1;
+        }
     }
     return *(const u64 *)(ld + 0x68) ? -1 : 0;
 }
-}  // namespace
 
 // The scans' index: which loaders a path can match, by path and install name hash. A process looks tens of thousands of
 // paths up among its ~1300 loaders, and walking them all was the largest cost of the scans (~1.5% of a boot's CPU). It
@@ -223,46 +220,87 @@ int matches(u64 ld, const char *path, size_t plen, u64 ph) {
 // X86SIM_A64_DYLD_SCAN_VERIFY=1 also walks what was skipped and logs a loader that would have matched.
 struct ScanIndex {
     uint32_t gen = 0;
-    std::vector<u64> lds;                             // the loaders indexed: the vector's, in order, without its last
-    std::unordered_multimap<u64, uint32_t> by_hash;  // -> position in the vector
-    std::vector<uint32_t> odd;                        // ascending: never skipped
+    std::vector<u64> lds;         // the loaders indexed: the vector's, in order, without its last
+    std::vector<LdInfo> infos;    // of them
+    std::vector<uint16_t> slots;  // place in the vector + 1 by path hash and by install name hash, probed linearly; 0: free
+    size_t used = 0;              // of slots
+    std::vector<u32> odd;         // ascending: never skipped
+    u64 last = 0;                 // the vector's last loader, and
+    LdInfo last_info;
+    void place(u32 hash, size_t i) {
+        size_t h = hash & (slots.size() - 1);
+        while (slots[h]) h = (h + 1) & (slots.size() - 1);
+        slots[h] = (uint16_t)(i + 1), used++;
+    }
+    void place(size_t i) {
+        const LdInfo &e = infos[i];
+        place(e.path_hash, i);
+        if (e.in_state > 0 && e.in_hash != e.path_hash) place(e.in_hash, i);
+    }
 };
-std::unordered_map<u64, ScanIndex> g_scans;  // by the lsl::Vector's address: getLoader walks two (loaded, delay-loaded)
+std::vector<std::pair<u64, ScanIndex>> g_scans;  // by the lsl::Vector's address: getLoader walks two (loaded, delay-loaded)
 const bool g_scan_verify = getenv("X86SIM_A64_DYLD_SCAN_VERIFY") && atoi(getenv("X86SIM_A64_DYLD_SCAN_VERIFY")) != 0;
+ScanIndex &scan_index(u64 vec) {
+    for (auto &[v, ix] : g_scans) if (v == vec) return ix;
+    return g_scans.emplace_back(vec, ScanIndex{}).second;
+}
 
-// g_ld_mu held; the position of the first loader from `start` on that matches() does not answer 0 for, or count
-size_t scan_from(ScanIndex &ix, const u64 *vec, size_t count, uint32_t gen, size_t start, const char *path, size_t plen, u64 ph) {
-    const size_t had = ix.lds.size(), want = count - 1;
-    if (gen != ix.gen || want != had) {
-        const bool grew = want >= had && gen - ix.gen == (uint32_t)(want - had) && !memcmp(ix.lds.data(), vec, 8 * had);
-        if (!grew) ix = ScanIndex{};
-        ix.gen = gen;
-        for (size_t i = ix.lds.size(); i < want; i++) {
-            const u64 ld = vec[i];
-            ix.lds.push_back(ld);
-            if (*(const uint32_t *)ld != kJitLoaderMagic) { ix.odd.push_back((uint32_t)i); continue; }
-            const u64 f = *(const u64 *)(ld + 0x28);
-            LdInfo &e = ld_info(ld, f);
-            ix.by_hash.emplace(e.path_hash, (uint32_t)i);
-            if (f & (1u << 20)) {
-                read_install_name(e);
-                if (e.in_state > 0 && e.in_hash != e.path_hash) ix.by_hash.emplace(e.in_hash, (uint32_t)i);
+void update(ScanIndex &ix, const u64 *vec, size_t want, uint32_t gen) {
+    const size_t had = ix.lds.size();
+    const bool grew = want >= had && gen - ix.gen == (uint32_t)(want - had) && !memcmp(ix.lds.data(), vec, 8 * had);
+    ScanIndex old;
+    if (!grew) std::swap(ix, old);  // its infos are used again: after a dlclose most loaders are where they were, or near
+    ix.gen = gen;
+    ix.lds.reserve(want + (want == had ? 0 : 32)), ix.infos.reserve(want + (want == had ? 0 : 32));
+    size_t from = 0;
+    for (size_t i = ix.lds.size(); i < want; i++) {
+        const u64 ld = vec[i];
+        LdInfo e;
+        for (size_t k = from; k < old.lds.size() && k < from + 8; k++)
+            if (old.lds[k] == ld) { e = old.infos[k], from = k + 1; break; }
+        if (*(const uint32_t *)ld != kJitLoaderMagic) {
+            ix.odd.push_back((u32)i);
+        } else {
+            ld_info(e, ld);
+            if (*(const u64 *)(ld + 0x28) & (1u << 20)) read_install_name(e);
+            if (e.in_state < 0 || !e.path_len || *(const u64 *)(ld + 0x68)) ix.odd.push_back((u32)i);
+        }
+        ix.lds.push_back(ld), ix.infos.push_back(e);
+        if (e.path_len) {
+            if ((ix.used + 2) * 3 > ix.slots.size() * 2) {
+                ix.slots.assign(std::max<size_t>(64, ix.slots.size() * 2), 0), ix.used = 0;
+                for (size_t k = 0; k < i; k++) if (ix.infos[k].path_len) ix.place(k);
             }
-            if (e.in_state < 0 || *(const u64 *)(ld + 0x68)) ix.odd.push_back((uint32_t)i);
+            ix.place(i);
         }
     }
+}
+
+// g_ld_mu held; the position of the first loader from `start` on that matches() does not answer 0 for, or count
+size_t scan_from(ScanIndex &ix, const u64 *vec, size_t count, uint32_t gen, size_t start, const char *path, size_t plen, u32 ph) {
+    const size_t want = count - 1;
+    if (count > 0xffff) return start;
+    if (gen != ix.gen || want != ix.lds.size()) update(ix, vec, want, gen);
     size_t best = count;
-    for (auto [it, end] = ix.by_hash.equal_range(ph); it != end; ++it)
-        if (it->second >= start && it->second < best && matches(vec[it->second], path, plen, ph)) best = it->second;
+    if (!ix.slots.empty())
+        for (size_t h = ph & (ix.slots.size() - 1); ix.slots[h]; h = (h + 1) & (ix.slots.size() - 1)) {
+            const size_t i = ix.slots[h] - 1;
+            LdInfo &e = ix.infos[i];
+            if ((e.path_hash == ph || e.in_hash == ph) && i >= start && i < best && matches(vec[i], path, plen, ph, &e)) best = i;
+        }
     for (auto o = std::lower_bound(ix.odd.begin(), ix.odd.end(), start); o != ix.odd.end() && *o < best; ++o)
-        if (matches(vec[*o], path, plen, ph)) best = *o;
-    if (best == count && matches(vec[want], path, plen, ph)) best = want;
+        if (matches(vec[*o], path, plen, ph, &ix.infos[*o])) best = *o;
+    if (best == count) {
+        if (ix.last != vec[want]) ix.last = vec[want], ix.last_info = {};
+        if (matches(vec[want], path, plen, ph, &ix.last_info)) best = want;
+    }
     if (g_scan_verify)
         for (size_t i = start; i < best; i++)
             if (matches(vec[i], path, plen, ph))
                 logf("dyld_sim loader scan: loader %zu of %zu skipped, but it matches %s (index: %zu)", i, count, path, best);
     return best;
 }
+}  // namespace
 
 // Perf 23: dyld4::APIs::findImageMappedAt (dladdr, dyld_image_header_containing_address,
 // dyld_image_path_containing_address, ...: libxpc, os_activity, Swift and ObjC metadata lookups ask it for an address's
@@ -276,11 +314,10 @@ size_t scan_from(ScanIndex &ix, const u64 *vec, size_t count, uint32_t gen, size
 // holds another loader. Found: the guest's found path with contains' three results on its stack, as contains leaves
 // them. A loader that is not a JustInTimeLoader, one with a PseudoDylib, a 32-bit or malformed load command, or an
 // invalidated vector resume the guest's own instructions for that iteration. A lookup from the loop's start is answered
-// from an index of every loader's segments (sorted; rebuilt when the vector's address, count or generation change):
-// the shared cache images' common __LINKEDIT overlaps, so addresses where segments overlap are walked loader by loader,
-// in vector order, as dyld does, and __PAGEZERO-like segments below their mach header are left out (contains never
-// matches below it). Measured on SpringBoard closing and opening apps: findImageMappedAt from ~3% of its CPU to ~1%,
-// dyld_sim's self time from ~7% to ~2%. X86SIM_A64_DYLD_FIND=0 turns it off, X86SIM_A64_DYLD_FIND_INDEX=0 keeps the
+// from an index of every loader's segments (sorted; rebuilt when the vector's address, count or generation change),
+// without __PAGEZERO-like segments below their mach header (contains never matches below it). Measured on SpringBoard
+// closing and opening apps: findImageMappedAt from ~3% of its CPU to ~1%, dyld_sim's self time from ~7% to ~2%.
+// X86SIM_A64_DYLD_FIND=0 turns it off, X86SIM_A64_DYLD_FIND_INDEX=0 keeps the
 // walk only, X86SIM_A64_DYLD_FIND_VERIFY=1 also walks each indexed lookup and logs any answer that differs. Like the
 // loops above, an AOT image keeps dyld_sim's old block until its chunk is rebuilt
 // (x86sim aot build --only usr/lib/dyld_sim --force).
@@ -360,23 +397,39 @@ LdSegs &segs_of(u64 ld) {  // g_seg_mu held; ld a JustInTimeLoader
     return e;
 }
 // The index: every loader's segments sorted by start, for a vector whose loaders are all JustInTimeLoaders without a
-// PseudoDylib whose segments were read, and whose segments do not overlap (then at most one segment holds an address,
-// and the scan's first match in vector order is that segment's loader, or none: its hidden flag and "address below the
-// mach header" are still tested per lookup). Built for one (vector, count, generation); any other shape, or a vector
-// the index cannot take, is scanned loader by loader as before.
+// PseudoDylib whose segments were read. Where segments overlap (the shared cache images' common __LINKEDIT), the first
+// in vector order that holds the address and passes the scan's tests (the hidden flag, "address below the mach header")
+// answers, as in the scan. Built for one (vector, count, generation); any other shape, or a vector the index cannot
+// take, is scanned loader by loader as before.
 // Kept from one build to the next: a launch asks between its library loads, and each load makes a new generation (about
-// 1400 loaders, 5600 segments). Loaders are appended, so only the new ones' segments are sorted and merged in; a vector
-// whose earlier loaders changed (a dlclose) is indexed from scratch.
-struct Iv { u64 start, end, ld; uint32_t slot; uint8_t prot; };  // slot: the loader's place in the vector
-struct Slot { u64 ld, mh, f; };
+// 1400 loaders, 5600 segments). Loaders are appended, so only the new ones' segments are read, sorted and merged in; a
+// vector whose earlier loaders changed (a dlclose) is indexed from scratch. In every process, so 16 bytes per loader and per
+// segment, and nothing besides (it was 600 KB).
+struct Iv {
+    u64 start_prot, size_slot;  // start << 8 | initprot, size << 20 | the loader's place in the vector
+    u64 start() const { return start_prot >> 8; }
+    u64 size() const { return size_slot >> 20; }
+    u64 end() const { return start() + size(); }
+    uint8_t prot() const { return (uint8_t)start_prot; }
+    uint32_t slot() const { return size_slot & 0xfffff; }
+};
+struct Slot {  // a loader: its address and kLdId's low 16 bits, its mach header and kLdId's bit 20
+    u64 ld_f, mh_f;
+    static Slot of(u64 ld) {
+        const u64 f = *(const u64 *)(ld + 0x28);
+        return {ld | f << 48, *(const u64 *)(ld + 0x20) | (f >> 20 & 1) << 63};
+    }
+    u64 ld() const { return ld_f & 0xffffffffffffull; }
+    bool operator==(const Slot &) const = default;
+};
+struct Overlap { u64 start, end; uint32_t first, last; };  // all[first] ... all[last - 1]
 struct Index {
     u64 vec = 0, count = 0;
     uint32_t gen = 0;
     bool ok = false, built = false;
-    std::vector<Slot> slots;                // the loaders `all` was made from, in vector order
-    std::vector<Iv> all, fresh, merged;     // their segments, sorted by start; the last two are scratch space
-    std::vector<Iv> ivs;                    // sorted, disjoint
-    std::vector<std::pair<u64, u64>> slow;  // sorted, disjoint: where segments overlap, scanned
+    std::vector<Slot> slots;    // the loaders `all` was made from, in vector order
+    std::vector<Iv> all;        // their segments, sorted by start
+    std::vector<Overlap> slow;  // sorted, disjoint
 };
 Index g_idx;
 const bool g_find_verify = getenv("X86SIM_A64_DYLD_FIND_VERIFY") && atoi(getenv("X86SIM_A64_DYLD_FIND_VERIFY")) != 0;
@@ -400,45 +453,66 @@ const Index &index_for(u64 vec, u64 count, uint32_t gen) {  // g_seg_mu held
     if (g_idx.built && g_idx.vec == vec && g_idx.count == count && g_idx.gen == gen) return g_idx;
     Index &x = g_idx;
     x.vec = vec, x.count = count, x.gen = gen, x.built = true, x.ok = false;
-    const auto by_start = [](const Iv &a, const Iv &b) { return a.start < b.start; };
+    const auto by_start = [](const Iv &a, const Iv &b) { return a.start() < b.start(); };
+    const auto indexable = [](u64 ld) { return *(const uint32_t *)ld == kJitLoaderMagic && !*(const u64 *)(ld + 0x68) && !(ld >> 48) && !(*(const u64 *)(ld + 0x20) >> 48); };
     bool same = x.slots.size() <= count;
     for (u64 i = 0; same && i < x.slots.size(); i++) {
         const u64 ld = *(const u64 *)(vec + 8 * i);
-        const Slot &s = x.slots[i];
-        same = ld == s.ld && *(const uint32_t *)ld == kJitLoaderMagic && !*(const u64 *)(ld + 0x68) &&
-               *(const u64 *)(ld + 0x20) == s.mh && !((*(const u64 *)(ld + 0x28) ^ s.f) & kLdId);
+        same = indexable(ld) && x.slots[i] == Slot::of(ld);
     }
-    if (!same) x.slots.clear(), x.all.clear();
-    x.fresh.clear();
+    if (!same) x.slots = {}, x.all = {};
+    x.slow.clear();
+    std::vector<Iv> fresh;
+    std::vector<Seg> segs;
+    x.slots.reserve(count);
     for (u64 i = x.slots.size(); i < count; i++) {
         const u64 ld = *(const u64 *)(vec + 8 * i);
-        const LdSegs *e = *(const uint32_t *)ld != kJitLoaderMagic || *(const u64 *)(ld + 0x68) ? nullptr : &segs_of(ld);
-        if (!e || e->state < 0) {
-            x.slots.clear(), x.all.clear();
+        bool fits = i < 0xfffff && indexable(ld);
+        const u64 mh = fits ? *(const u64 *)(ld + 0x20) : 0;
+        fits = fits && read_segs(mh, segs);
+        for (const Seg &sg : segs)  // a segment ending at or below the mach header (__PAGEZERO) never holds a match
+            if (fits && sg.size && sg.start + sg.size > mh) {
+                fits = !(sg.start >> 48) && !(sg.size >> 44);
+                fresh.push_back({sg.start << 8 | sg.prot, sg.size << 20 | i});
+            }
+        if (!fits) {
+            x.slots = {}, x.all = {};
             return x;
         }
-        x.slots.push_back({ld, e->mh, e->f});
-        for (const Seg &sg : e->segs)  // a segment ending at or below the mach header (__PAGEZERO) never holds a match
-            if (sg.size && sg.start + sg.size > e->mh) x.fresh.push_back({sg.start, sg.start + sg.size, ld, (uint32_t)i, sg.prot});
+        x.slots.push_back(Slot::of(ld));
     }
-    std::sort(x.fresh.begin(), x.fresh.end(), by_start);
-    x.merged.resize(x.all.size() + x.fresh.size());
-    std::merge(x.all.begin(), x.all.end(), x.fresh.begin(), x.fresh.end(), x.merged.begin(), by_start);
-    x.all.swap(x.merged);
-    // Segments that overlap another (the shared cache images' common __LINKEDIT) leave the index: an address in one of
-    // them is scanned loader by loader, so the first in vector order still answers. Every other address is in at most
-    // one indexed segment.
-    x.ivs.clear(), x.slow.clear();
+    std::sort(fresh.begin(), fresh.end(), by_start);
+    if (!fresh.empty()) {
+        std::vector<Iv> merged(x.all.size() + fresh.size());
+        std::merge(x.all.begin(), x.all.end(), fresh.begin(), fresh.end(), merged.begin(), by_start);
+        x.all.swap(merged);
+    }
     for (size_t i = 0; i < x.all.size();) {
         size_t j = i + 1;
-        u64 end = x.all[i].end;
-        while (j < x.all.size() && x.all[j].start < end) end = std::max(end, x.all[j].end), j++;
-        if (j == i + 1) x.ivs.push_back(x.all[i]);
-        else x.slow.push_back({x.all[i].start, end});
+        u64 end = x.all[i].end();
+        while (j < x.all.size() && x.all[j].start() < end) end = std::max(end, x.all[j].end()), j++;
+        if (j != i + 1) x.slow.push_back({x.all[i].start(), end, (uint32_t)i, (uint32_t)j});
         i = j;
     }
     g_idx.ok = true;
     return g_idx;
+}
+// The segment that answers for addr, or null: the first loader's, in vector order, that holds it
+const Iv *find_in(const Index &x, u64 addr, uint8_t hidden) {
+    const auto holds = [&](const Iv &v) {
+        if (addr < v.start() || addr >= v.end()) return false;
+        const u64 ld = x.slots[v.slot()].ld();
+        return addr >= *(const u64 *)(ld + 0x20) && ((*(const uint16_t *)(ld + 4) >> 1) & 1) == hidden;
+    };
+    auto r = std::upper_bound(x.slow.begin(), x.slow.end(), addr, [](u64 a, const Overlap &v) { return a < v.start; });
+    if (r != x.slow.begin() && addr < (--r)->end) {
+        const Iv *best = nullptr;
+        for (uint32_t i = r->first; i < r->last && x.all[i].start() <= addr; i++)
+            if ((!best || x.all[i].slot() < best->slot()) && holds(x.all[i])) best = &x.all[i];
+        return best;
+    }
+    const auto it = std::upper_bound(x.all.begin(), x.all.end(), addr, [](u64 a, const Iv &v) { return a < v.start(); });
+    return it != x.all.begin() && holds(*std::prev(it)) ? &*std::prev(it) : nullptr;
 }
 }  // namespace
 
@@ -465,32 +539,22 @@ void dyld_find_step(GuestThread &t) {
     const u64 vec = *(const u64 *)(state + 0x28), count = *(const u64 *)(state + 0x30);
     if (g_find_index && cur == vec && left == 8 * count && count && *(const uint32_t *)(state + 0x40) == gen) {
         const Index &ix = index_for(vec, count, gen);
-        auto in_slow = [&] {
-            auto r = std::upper_bound(ix.slow.begin(), ix.slow.end(), addr,
-                                      [](u64 a, const std::pair<u64, u64> &v) { return a < v.first; });
-            return r != ix.slow.begin() && addr < (--r)->second;
-        };
-        if (ix.ok && !in_slow()) {
-            auto it = std::upper_bound(ix.ivs.begin(), ix.ivs.end(), addr, [](u64 a, const Iv &v) { return a < v.start; });
-            const Iv *hit = nullptr;
-            if (it != ix.ivs.begin()) {
-                const Iv &v = *std::prev(it);
-                if (addr < v.end && addr >= *(const u64 *)(v.ld + 0x20) && ((*(const uint16_t *)(v.ld + 4) >> 1) & 1) == hidden)
-                    hit = &v;
-            }
+        if (ix.ok) {
+            const Iv *hit = find_in(ix, addr, hidden);
+            const u64 ld = hit ? ix.slots[hit->slot()].ld() : 0;
             if (g_find_verify) {
                 const u64 w = walk(vec, count, addr, hidden);
-                if (w != ~0ull && w != (hit ? hit->ld : 0))
-                    logf("dyld_sim findImageMappedAt: index %#llx, walk %#llx for %#llx", (unsigned long long)(hit ? hit->ld : 0),
+                if (w != ~0ull && w != ld)
+                    logf("dyld_sim findImageMappedAt: index %#llx, walk %#llx for %#llx", (unsigned long long)ld,
                          (unsigned long long)w, (unsigned long long)addr);
             }
             if (hit) {
                 const u64 sp = t.sp();
-                *(u64 *)(sp + 0x18) = hit->start;
-                *(u64 *)(sp + 0x10) = hit->end - hit->start;
-                *(uint8_t *)(sp + 0xf) = hit->prot;
-                t.set_x(21, hit->ld);
-                cur = vec + 8 * (u64)hit->slot, left = 8 * (count - hit->slot);
+                *(u64 *)(sp + 0x18) = hit->start();
+                *(u64 *)(sp + 0x10) = hit->size();
+                *(uint8_t *)(sp + 0xf) = hit->prot();
+                t.set_x(21, ld);
+                cur = vec + 8 * (u64)hit->slot(), left = 8 * (count - hit->slot());
                 return guest(g_loop_c_found);
             }
             cur = vec + 8 * count, left = 0;
@@ -536,14 +600,14 @@ void dyld_scan_step(GuestThread &t, bool b) {
     const char *path = (const char *)t.x(b ? 19 : 21);
     const u64 state = *(const u64 *)(t.x(b ? 20 : 19) + 0x38);
     const size_t plen = strlen(path);
-    const u64 ph = g_ld_cache ? str_hash(path, plen) : 0;
+    const u32 ph = g_ld_cache ? str_hash(path, plen) : 0;
     const int rc = b ? 27 : 26, rn = b ? 22 : 28;
     u64 cur = t.x(rc), left = t.x(rn);
     std::lock_guard<std::mutex> lk(g_ld_mu);
     // the loaders' Vector: data, count (loop A has the RuntimeState, 0x20 before the Vector)
     const u64 first = *(const u64 *)(vec + (b ? 8 : 0x28)), count = *(const u64 *)(vec + (b ? 0x10 : 0x30));
     if (g_ld_cache && left && cur >= first && cur + left == first + 8 * count && *(const uint32_t *)(vec + (b ? 0x20 : 0x40)) == gen) {
-        const u64 to = first + 8 * scan_from(g_scans[b ? vec : vec + 0x20], (const u64 *)first, count, gen, (cur - first) / 8, path, plen, ph);
+        const u64 to = first + 8 * scan_from(scan_index(b ? vec : vec + 0x20), (const u64 *)first, count, gen, (cur - first) / 8, path, plen, ph);
         left -= to - cur, cur = to;
         if (!left) {  // no loader: leave the loop from its last iteration
             cur -= 8, left = 8;

@@ -991,7 +991,7 @@ static Handler timebase_handler(const std::string &n) {
     if (!timebase_apple()) return nullptr;
     // struct kevent (32 B): fflags +12, data +16. kevent64_s (48 B): fflags +12, data +16, ext[1] +40.
     // kevent_qos_s (72 B): qos +12, udata +16, fflags +24, xflags +28, data +32, ext[4] +40 (leeway ext[1] +48).
-    static const std::map<std::string, Handler> m = {
+    static std::pair<const char *, Handler> m_entries[] = {
         {"_mach_absolute_time", h_tb_ret}, {"_mach_absolute_time_kernel", h_tb_ret}, {"_mach_continuous_time", h_tb_ret},
         {"_mach_continuous_time_kernel", h_tb_ret}, {"_mach_approximate_time", h_tb_ret},
         {"_mach_continuous_approximate_time", h_tb_ret}, {"_kdebug_timestamp", h_tb_ret},
@@ -1009,6 +1009,7 @@ static Handler timebase_handler(const std::string &n) {
         {"_kevent", h_tb_kevent<32, 12, 16, -1>}, {"_kevent64", h_tb_kevent<48, 12, 16, 40>},
         {"_kevent_qos", h_tb_kevent<72, 24, 32, 48>}, {"_kevent_id", h_tb_kevent<72, 24, 32, 48>},
     };
+    static const NameTable m(m_entries);
     auto it = m.find(n);
     return it == m.end() ? nullptr : it->second;
 }
@@ -1413,12 +1414,13 @@ template <Handler H> static void h_cachelock(GuestThread &t, u32 i) {
     H(t, i);
 }
 static Handler special_handler_uncached(const std::string &n, int *nfixed, const char **native_name) {
-    static const std::map<std::string, int> variadic = {
+    static std::pair<const char *, int> variadic_entries[] = {
         {"_open", 2}, {"_open$NOCANCEL", 2}, {"_openat", 3}, {"_openat$NOCANCEL", 3}, {"_fcntl", 2}, {"_fcntl$NOCANCEL", 2},
         {"_ioctl", 2}, {"_syscall", 1}, {"_semctl", 3}, {"_sem_open", 2}, {"_shm_open", 2}, {"_msgsys", 1}, {"_semsys", 1},
         {"_shmsys", 1}, {"_open_dprotected_np", 4}, {"_openat_dprotected_np", 5}, {"_guarded_open_np", 4},
         {"_guarded_open_dprotected_np", 6}, {"_panic", 1},
     };
+    static const NameTable variadic(variadic_entries);
     if (auto it = variadic.find(n); it != variadic.end()) {
         *nfixed = it->second;
         if (n == "_open_dprotected_np" || n == "_guarded_open_np" || n == "_guarded_open_dprotected_np") return h_path_efault<0, h_variadic>;
@@ -1429,7 +1431,7 @@ static Handler special_handler_uncached(const std::string &n, int *nfixed, const
     if (n == "___open_dprotected_np" || n == "___guarded_open_np" || n == "___guarded_open_dprotected_np") return h_path_efault<0, h_generic>;
     if (n == "___openat_dprotected_np") { *native_name = "openat"; return h_path_efault<1, h_openat_dprotected<false>>; }
     // Darling (x86_64) keeps the 32-bit-inode structs under the plain names; arm64 only has the 64-bit ones.
-    static const std::map<std::string, const char *> renamed = {
+    static std::pair<const char *, const char *> renamed_entries[] = {
         {"_stat", "stat$INODE64"}, {"_fstat", "fstat$INODE64"}, {"_lstat", "lstat$INODE64"}, {"_fstatat", "fstatat$INODE64"},
         {"_statfs", "statfs$INODE64"}, {"_fstatfs", "fstatfs$INODE64"}, {"_getfsstat", "getfsstat$INODE64"},
         {"___stat", "stat$INODE64"}, {"___fstat", "fstat$INODE64"}, {"___lstat", "lstat$INODE64"},
@@ -1438,11 +1440,12 @@ static Handler special_handler_uncached(const std::string &n, int *nfixed, const
         {"_mach_absolute_time_kernel", "mach_absolute_time"}, {"_mach_continuous_time_kernel", "mach_continuous_time"},
         {"_cthread_yield", "sched_yield"},
     };
+    static const NameTable renamed(renamed_entries);
     const auto ren = renamed.find(n);
     if (ren != renamed.end()) *native_name = ren->second;
     if (Handler h = timebase_handler(n)) return h;  // (the *_kernel variants with their renamed native)
     if (ren != renamed.end()) return h_generic;
-    static const std::map<std::string, Handler> special = {
+    static std::pair<const char *, Handler> special_entries[] = {
         {"____chkstk_darwin", h_noop}, {"_thread_chkstk_darwin", h_noop}, {"_geteuid", h_geteuid},
         {"_task_info", h_task_info}, {"_task_suspend", h_task_suspend}, {"_task_suspend2", h_task_suspend2},
         {"___shared_region_check_np", h_shared_region_check},
@@ -1491,6 +1494,7 @@ static Handler special_handler_uncached(const std::string &n, int *nfixed, const
         {"__simple_sprintf", h_simple_sprintf}, {"__simple_vsprintf", h_simple_vsprintf},
         {"__simple_esprintf", h_simple_esprintf}, {"__simple_vesprintf", h_simple_vesprintf},
     };
+    static const NameTable special(special_entries);
     if (auto it = special.find(n); it != special.end()) return it->second;
     // bool results: x86 callees only define al; arm64 callers expect w0 zero-extended.
     if (n.find("CompareAndSwap") != std::string::npos || n.find("TestAnd") != std::string::npos ||
@@ -1503,7 +1507,7 @@ static Handler special_handler_uncached(const std::string &n, int *nfixed, const
 Handler special_handler(const std::string &n, int *nfixed, const char **native_name) {
     Handler h = special_handler_uncached(n, nfixed, native_name);
     if (h && h != h_generic && h != h_variadic) return h;
-    static const std::unordered_map<std::string, Handler> cached = {
+    static std::pair<const char *, Handler> cached_entries[] = {
         {"_open", h_path_cached<h_variadic, true>}, {"_open$NOCANCEL", h_path_cached<h_variadic, true>},
         {"___open", h_path_cached<h_generic, true>}, {"___open_nocancel", h_path_cached<h_generic, true>},
         {"_access", h_access}, {"___access", h_access},
@@ -1515,6 +1519,7 @@ Handler special_handler(const std::string &n, int *nfixed, const char **native_n
         {"_csops", h_csops<false>}, {"___csops", h_csops<false>}, {"_csops_audittoken", h_csops<false>},
         {"___csops_audittoken", h_csops<false>}, {"_syscall", h_csops<true>},
     };
+    static const NameTable cached(cached_entries);
     const auto it = cached.find(n);
     return it != cached.end() && dsym(*native_name ? *native_name : n.c_str() + 1) ? it->second : h;
 }

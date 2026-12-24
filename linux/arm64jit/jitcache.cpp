@@ -204,30 +204,46 @@ bool jitcache_off() {
 
 // Speed 14: placement.txt lines "addr slot fsize mtime key" (hex addr/slot; key = path from RuntimeRoot/ on, or the
 // app bundle path from Containers/ on). The table's hash is part of the key: another layout drops the image.
-std::vector<Placement> g_place;
+std::vector<Placement> g_place;  // sorted by key
 std::string g_runtime_root;  // Linux path of RuntimeRoot/ (from the cache path)
 std::vector<bool> g_place_used;
 std::mutex g_place_mu;
-u32 placement_load(const std::string &dir) {
+// FNV-1a (64-bit) of a key from its last character to its first, so that placement_find has the hashes of all of a
+// path's tails in one pass. ~830 files: with their paths as strings the table was 145 KB in every process.
+struct TailHash {
+    u64 h = 0xcbf29ce484222325ull;
+    void add(char c) { h = (h ^ (uint8_t)c) * 0x100000001b3ull; }
+};
+// f(entry, key) for each line of the table that can be used; returns the hash of the whole file
+template <typename F> u32 each_placement(const std::string &dir, F f) {
     if (const char *e = getenv("X86SIM_A64_PLACEMENT"); e && atoi(e) == 0) return 0;
-    FILE *f = fopen((dir + "/placement.txt").c_str(), "r");
-    if (!f) return 0;
-    u32 h = 2166136261u;
+    FILE *file = fopen((dir + "/placement.txt").c_str(), "r");
+    if (!file) return 0;
+    u32 h = 2166136261u, lines = 0;
     char line[4096];
-    while (fgets(line, sizeof line, f)) {
+    while (fgets(line, sizeof line, file)) {
         for (char *c = line; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
-        Placement p{};
+        u64 addr, slot, fsize, mtime;
         int n = 0;
-        if (sscanf(line, "%lx %lx %lu %lu %n", &p.addr, &p.slot, &p.fsize, &p.mtime, &n) != 4 || !n) continue;
-        p.key = line + n;
-        while (!p.key.empty() && (p.key.back() == '\n' || p.key.back() == '\r')) p.key.pop_back();
+        if (sscanf(line, "%lx %lx %lu %lu %n", &addr, &slot, &fsize, &mtime, &n) != 4 || !n) continue;
+        std::string_view key = line + n;
+        while (!key.empty() && (key.back() == '\n' || key.back() == '\r')) key.remove_suffix(1);
         // inside the cache window's free top only (reserved PROT_NONE by host.cpp; nothing else maps there)
-        if (p.addr < 0x2ac000000ull || p.addr + p.slot > kCacheHi || (p.addr & 0x3fff) || p.key.empty()) continue;
-        g_place.push_back(p);
+        if (addr < 0x2ac000000ull || addr + slot > kCacheHi || (addr & 0x3fff) || key.empty()) continue;
+        TailHash t;
+        for (size_t i = key.size(); i--;) t.add(key[i]);
+        f(Placement{t.h, (u32)(addr >> 14), (u32)slot, fsize, (u32)mtime, lines++}, key);
     }
-    fclose(f);
+    fclose(file);
+    return lines ? h : 0;
+}
+u32 placement_load(const std::string &dir) {
+    g_place.reserve(1024);
+    const u32 h = each_placement(dir, [](const Placement &p, std::string_view) { g_place.push_back(p); });
+    std::sort(g_place.begin(), g_place.end(), [](const Placement &a, const Placement &b) { return a.key != b.key ? a.key < b.key : a.line < b.line; });
+    g_place.shrink_to_fit();
     g_place_used.assign(g_place.size(), false);
-    return g_place.empty() ? 0 : h;
+    return h;
 }
 
 bool aot_eligible(const std::string &exe) {
@@ -260,17 +276,20 @@ bool aot_eligible(const std::string &exe) {
 }  // namespace
 
 const Placement *placement_find(const char *path) {
-    const size_t n = strlen(path);
-    for (const auto &p : g_place)
-        if (n >= p.key.size() && !memcmp(path + n - p.key.size(), p.key.data(), p.key.size()) &&
-            (n == p.key.size() || path[n - p.key.size() - 1] == '/'))
-            return &p;
-    return nullptr;
+    const Placement *best = nullptr;  // of several, the first in the file
+    TailHash t;
+    for (size_t i = strlen(path); i--;) {
+        t.add(path[i]);
+        if (i && path[i - 1] != '/') continue;
+        const auto it = std::lower_bound(g_place.begin(), g_place.end(), t.h, [](const Placement &p, u64 key) { return p.key < key; });
+        if (it != g_place.end() && it->key == t.h && (!best || it->line < best->line)) best = &*it;
+    }
+    return best;
 }
 
 bool placement_claim(const Placement *p, int fd) {
     struct stat st;
-    if (fstat(fd, &st) || (u64)st.st_size != p->fsize || (u64)st.st_mtime != p->mtime) return false;
+    if (fstat(fd, &st) || (u64)st.st_size != p->fsize || (u32)st.st_mtime != p->mtime) return false;
     std::lock_guard<std::mutex> l(g_place_mu);
     const size_t i = p - g_place.data();
     if (g_place_used[i]) return false;
@@ -463,28 +482,28 @@ std::atomic<u64> g_live_saved{0};
 // (WebContent) share the file: the last writer's view wins.
 constexpr u32 kLiveKeep = 8;
 static std::mutex g_live_mu;
-static live::Profile *g_live_set;  // session history, aged only at its first read
 static bool live_due(u64 n) { return live_on() && n >= g_live_saved.load() + 500; }
+static bool g_live_aged;  // the history was read in this session
 static void save_live(Dynarmic::A64::Jit::SharedCode &sc, const char *why) {
     const u64 n = Dynarmic::A64::Jit::GetSharedStats(sc).blocks;
     if (!live_due(n)) return;
     std::lock_guard lk(g_live_mu);
     if (!live_due(n)) return;  // another saver finished while we waited
     std::string path = g_path.substr(0, g_path.size() - 4) + ".live";
-    if (!g_live_set) {
-        g_live_set = new live::Profile;
-        if (FILE *f = fopen(path.c_str(), "rb")) {
-            uint8_t h[160];
-            u64 m = 0;
-            if (fread(h, 1, 160, f) == 160 && !memcmp(h, "A64JC06", 8) && (memcpy(&m, h + 40, 8), m < (1u << 26))) {
-                *g_live_set = live::read(f, m, h[48] == 2, kLiveKeep);
-            }
-            fclose(f);
+    // The history is read anew for each save and not kept: in memory it was 16 bytes per block, 22 MB on an idle phone,
+    // for a handful of saves. What this process used comes from its own lists each time, and the file is the last save's.
+    live::Profile history;
+    if (FILE *f = fopen(path.c_str(), "rb")) {
+        uint8_t h[160];
+        u64 m = 0;
+        if (fread(h, 1, 160, f) == 160 && !memcmp(h, "A64JC06", 8) && (memcpy(&m, h + 40, 8), m < (1u << 26))) {
+            history = live::read(f, m, h[48] == 2, kLiveKeep, !g_live_aged);
         }
+        fclose(f);
     }
     auto translated = Dynarmic::A64::Jit::GetDynamicDescriptors(sc, kCacheLo, kCacheHi);
     auto used = Dynarmic::A64::Jit::GetUsedImageDescriptors(sc, kCacheLo, kCacheHi);
-    live::merge(*g_live_set, std::move(translated), std::move(used));
+    live::merge(history, std::move(translated), std::move(used));
     const std::string tmp = unique_tmp_path(path);
     int wfd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
     if (wfd < 0) return;
@@ -494,16 +513,17 @@ static void save_live(Dynarmic::A64::Jit::SharedCode &sc, const char *why) {
     memcpy(h, "A64JC06", 8);
     memcpy(h + 8, g_uuid, 16);
     memcpy(h + 24, &g_build, 8);
-    const u64 cnt = g_live_set->size();
+    const u64 cnt = history.size();
     memcpy(h + 40, &cnt, 8);
     h[48] = 2;
     size_t live_n = 0, cur = 0;
-    const bool ok = fwrite(h, 1, sizeof h, f) == sizeof h && live::write(f, *g_live_set, live_n, cur);
+    const bool ok = fwrite(h, 1, sizeof h, f) == sizeof h && live::write(f, history, live_n, cur);
     const bool flushed = fflush(f) == 0;
     const bool closed = fclose(f) == 0;
     if (ok && flushed && closed && rename(tmp.c_str(), path.c_str()) == 0) {
-        g_live_saved = n;
-        logf("jitcache: %s live save: %zu descriptors (%zu used this session, %zu ever translated live) to %s", why, g_live_set->size(), cur, live_n, path.c_str());
+        g_live_saved = n, g_live_aged = true;
+        Dynarmic::A64::Jit::ForgetUsedImageBlocks(sc);  // the file has them: the next save starts from it
+        logf("jitcache: %s live save: %zu descriptors (%zu used this session, %zu ever translated live) to %s", why, history.size(), cur, live_n, path.c_str());
     } else {
         unlink(tmp.c_str());
     }
@@ -568,6 +588,7 @@ void jitcache_set_shared(const std::shared_ptr<Dynarmic::A64::Jit::SharedCode> &
                 const u64 before = g_saved_blocks.load(), live_before = g_live_saved.load();
                 save_if_grown(*sp, quiet >= 2 ? "idle" : "periodic");
                 save_live(*sp, quiet >= 2 ? "idle" : "periodic");
+                if (g_live_saved.load() != live_before) heap_trim();
                 if (g_saved_blocks.load() != before || g_live_saved.load() != live_before) since = 0;
             });
             return 10e3;
@@ -587,16 +608,16 @@ void jitcache_save_on_exit() {
 // at its slot, as dyld_sim would in a sim process. Returns the number mapped.
 int placement_map_all() {
     int n = 0;
-    for (const auto &p : g_place) {
+    each_placement(g_dir, [&](const Placement &p, std::string_view key) {
         // Speed 31: app keys ("Containers/...") resolve under the device's data dir (tools/launcher passes it as
         // X86SIM_A64_AOT_DEVICE_DATA); before, the app tier's files were never mapped and their chunks faulted.
         static const char *dev_data = getenv("X86SIM_A64_AOT_DEVICE_DATA");
-        const bool app = p.key.rfind("Containers/", 0) == 0;
-        if (app ? !dev_data : g_runtime_root.empty()) continue;
-        const std::string path = app ? std::string(dev_data) + "/" + p.key : g_runtime_root + p.key;
-        const bool is_dyld = p.key == "usr/lib/dyld_sim";
+        const bool app = key.starts_with("Containers/");
+        if (app ? !dev_data : g_runtime_root.empty()) return;
+        const std::string path = (app ? std::string(dev_data) + "/" : g_runtime_root) + std::string(key);
+        const bool is_dyld = key == "usr/lib/dyld_sim";
         int fd = open(path.c_str(), O_RDONLY);
-        if (fd < 0) continue;
+        if (fd < 0) return;
         struct stat st;
         uint8_t hdr[0x10000];
         u64 slice = 0;
@@ -607,7 +628,7 @@ int placement_map_all() {
                 if (__builtin_bswap32(*(const u32 *)(hdr + 8 + 20 * i)) == 0x0100000Cu) slice = __builtin_bswap32(*(const u32 *)(hdr + 16 + 20 * i));
             got = slice ? pread(fd, hdr, sizeof hdr, slice) : -1;
         }
-        if (got < 32 || *(const u32 *)hdr != 0xfeedfacfu) { close(fd); continue; }
+        if (got < 32 || *(const u32 *)hdr != 0xfeedfacfu) { close(fd); return; }
         const u32 ncmds = *(const u32 *)(hdr + 16);
         u64 lo = ~0ull;
         for (int pass = 0; pass < 2; pass++) {
@@ -620,7 +641,7 @@ int placement_map_all() {
                     const int ip = *(const int *)(hdr + off + 60);
                     if (!(ip == 0 && fs == 0)) {
                         if (pass == 0) lo = std::min(lo, vm);
-                        else if (fs) mmap((void *)(p.addr + vm - lo), fs, PROT_READ | (is_dyld ? PROT_WRITE : 0), MAP_PRIVATE | MAP_FIXED, fd, slice + fo);
+                        else if (fs) mmap((void *)(p.addr() + vm - lo), fs, PROT_READ | (is_dyld ? PROT_WRITE : 0), MAP_PRIVATE | MAP_FIXED, fd, slice + fo);
                     }
                 }
                 if (!cs) break;
@@ -629,9 +650,9 @@ int placement_map_all() {
         }
         close(fd);
         // dyld_sim runs patched (dyld_sim_patches, as host.cpp applies it at load): translate the same code
-        if (is_dyld && lo != ~0ull) dyld_sim_patches(p.addr - lo);
+        if (is_dyld && lo != ~0ull) dyld_sim_patches(p.addr() - lo);
         n++;
-    }
+    });
     return n;
 }
 

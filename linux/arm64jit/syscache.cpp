@@ -25,12 +25,14 @@
 // asked once per operation and buffer size (Darling parses the executable for each, ~150 preads; a cold Settings launch
 // asks 340 times: 70 ms). X86SIM_A64_CSOPS_CACHE=0 turns it off.
 #include "a64.h"
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <memory>
 #include <linux/openat2.h>
 #include <mutex>
 #include <sys/stat.h>
@@ -39,7 +41,6 @@
 #include <time.h>
 #include <unistd.h>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace a64 {
 namespace {
@@ -81,10 +82,40 @@ bool in_runtime(const char *p) {  // p: a Darwin path
     const std::string &r = sim_root();
     return !r.empty() && !strncmp(p, r.c_str(), r.size()) && p[r.size()] == '/';
 }
-std::string lower(std::string s) {
-    for (char &c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-    return s;
+// Names and paths are kept as their hashes only: as strings they were 170 KB in every process, 2 MB in SpringBoard. A name
+// takes 64 bits (a collision, one in 10^15, only says that a name may be there), what an answer hangs on 128.
+u64 name_hash(std::string_view s) {  // the same in upper and lower case
+    u64 h = 0xcbf29ce484222325ull;
+    for (char c : s) h = (h ^ (uint8_t)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c)) * 0x100000001b3ull;
+    return h ^ h >> 32;
 }
+struct Key {
+    u64 a = 0x243f6a8885a308d3ull, b = 0x13198a2e03707344ull;
+    void add(const void *p, size_t n) {
+        const auto word = [&](u64 w) {
+            a = (a ^ w) * 0x9E3779B97F4A7C15ull, a ^= a >> 32;
+            b = (b + w) * 0xD6E8FEB86659FD93ull, b ^= b >> 29;
+        };
+        word(n);
+        for (; n >= 8; n -= 8, p = (const char *)p + 8) { u64 w; memcpy(&w, p, 8); word(w); }
+        if (n) { u64 w = 0; memcpy(&w, p, n); word(w); }
+    }
+    bool operator==(const Key &) const = default;
+};
+struct KeyHash { size_t operator()(const Key &k) const { return k.a; } };
+Key key_of(std::string_view s) { Key k; k.add(s.data(), s.size()); return k; }
+// Whether this is (probably) not the first question with this key: most paths are asked for once, and nothing else is
+// kept of them. A key pushed out by another one is asked once more.
+struct Seen {
+    uint16_t at[4096]{};
+    bool again(const Key &k) {
+        uint16_t &e = at[k.b % 4096];
+        const uint16_t v = (uint16_t)(k.b >> 48) | 1;
+        if (e == v) return true;
+        e = v;
+        return false;
+    }
+};
 
 struct Dir {
     std::string path;  // on Linux
@@ -92,7 +123,7 @@ struct Dir {
     std::mutex mu;
     DirId id{};
     u64 checked = 0;  // when id was last right (CLOCK_MONOTONIC_COARSE)
-    std::unordered_set<std::string> names;  // lower case
+    std::vector<u64> names;  // name_hash, sorted
     bool list() {     // reads the names; false: not to be used (a symlink on the way)
         open_how how{};
         how.flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
@@ -102,15 +133,18 @@ struct Dir {
         DIR *d = fdopendir(fd);
         if (!d) { close(fd); return false; }
         names.clear();
-        while (const dirent *e = readdir(d)) names.insert(lower(e->d_name));
+        while (const dirent *e = readdir(d)) names.push_back(name_hash(e->d_name));
         closedir(d);
+        names.shrink_to_fit();
+        std::sort(names.begin(), names.end());
         return true;
     }
-    // Whether the directory is still there without this name.
-    bool lacks(const std::string &name) {
+    bool has(u64 name) const { return std::binary_search(names.begin(), names.end(), name); }
+    // Whether the directory is still there without this name (its hash).
+    bool lacks(u64 name) {
         std::lock_guard<std::mutex> l(mu);
         const u64 now = coarse_ns(CLOCK_MONOTONIC_COARSE);
-        if (sealed && checked && now - checked < kSealedFor) return !names.count(name);
+        if (sealed && checked && now - checked < kSealedFor) return !has(name);
         DirId cur;
         if (!dir_id(path.c_str(), cur)) return false;
         if (!checked || !(cur == id)) {
@@ -118,16 +152,16 @@ struct Dir {
             id = settled(cur.ms, cur.mn, cur.cs, cur.cn) ? cur : DirId{};  // else the next question lists it again
         }
         checked = now | 1;
-        return !names.count(name);
+        return !has(name);
     }
 };
 struct Missing {
-    int misses = 0;
     Dir *dir = nullptr;
-    std::string next;  // the name it lacks, lower case
+    u64 next = 0;  // the name it lacks
 };
 std::mutex g_mu;
-std::unordered_map<std::string, Missing> g_missing;
+std::unordered_map<Key, Missing, KeyHash> g_missing;
+Seen g_missed;
 std::unordered_map<std::string, Dir> g_dirs;  // never erased: used without the lock
 
 // The deepest existing directory of a missing path and the name missing in it. False: not to be remembered.
@@ -152,7 +186,7 @@ bool dir_of_missing(const char *path, Missing &m) {
         m.dir = &g_dirs[p];
         if (m.dir->path.empty()) m.dir->path = p, m.dir->sealed = in_runtime(("/Volumes/SystemRoot" + p + "/").c_str());
     }
-    m.next = lower(next);
+    m.next = name_hash(next);
     return m.dir->lacks(m.next);
 }
 }  // namespace
@@ -166,7 +200,7 @@ bool runtime_path_missing(const char *path) {
         while (p.size() > 1 && p.back() == '/') p.pop_back();
         const size_t s = p.rfind('/');
         if (s == std::string::npos || s == 0) break;
-        const std::string next = lower(p.substr(s + 1));
+        const u64 next = name_hash(std::string_view(p).substr(s + 1));
         p.resize(s);
         while (p.size() > 1 && p.back() == '/') p.pop_back();
         Dir *d = nullptr;
@@ -185,32 +219,33 @@ bool runtime_path_missing(const char *path) {
 bool path_known_missing(const char *path) {
     if (!g_paths_on || !path || !under_root(path)) return false;
     Dir *d;
-    std::string next;
+    u64 next = 0;
+    const Key key = key_of(path);
     {
         std::lock_guard<std::mutex> l(g_mu);
-        const auto it = g_missing.find(path);
+        const auto it = g_missing.find(key);
         d = it == g_missing.end() ? nullptr : it->second.dir;
         if (d) next = it->second.next;
     }
     if (!d) return runtime_path_missing(path);
     if (d->lacks(next)) return true;
     std::lock_guard<std::mutex> l(g_mu);
-    g_missing.erase(path);
+    g_missing.erase(key);
     return false;
 }
 // Darling answered ENOENT for path.
 void path_was_missing(const char *path) {
     if (!g_paths_on || !path || !under_root(path)) return;
+    const Key key = key_of(path);
     {
         std::lock_guard<std::mutex> l(g_mu);
         if (g_missing.size() >= kMaxPaths) g_missing.clear();
-        if (++g_missing[path].misses != 2) return;
+        if (!g_missed.again(key) || g_missing.count(key)) return;
     }
     Missing m;
-    if (!dir_of_missing(path, m)) return;
+    if (!dir_of_missing(path, m)) m.dir = nullptr;  // not to be remembered, but that
     std::lock_guard<std::mutex> l(g_mu);
-    m.misses = 2;
-    g_missing[path] = m;
+    g_missing[key] = m;
 }
 bool path_cache_verify() { return g_paths_on == 2; }
 
@@ -269,15 +304,22 @@ struct DarwinStat { u64 a[4]; DarwinTime atime, mtime, ctime, btime; u64 size, b
 static_assert(sizeof(DarwinStat) == 144 && offsetof(DarwinStat, size) == 96);
 struct DarwinStatfs { u32 bsize, iosize; u64 blocks, bfree, bavail, files, ffree; char rest[2120]; };
 static_assert(sizeof(DarwinStatfs) == 2168);
+Key key_of(const FileId &id) {  // (field by field: there is padding between them)
+    const u64 v[] = {id.dev, id.ino, id.mnt, id.size, id.blocks, (u64)id.mode << 32 | id.nlink, (u64)id.uid << 32 | id.gid,
+                     (u64)id.ms, (u64)id.cs, (u64)id.mn << 32 | id.cn};
+    Key k;
+    k.add(v, sizeof v);
+    return k;
+}
 struct Known {
-    int asked = 0;
-    bool ok = false;
     u64 checked = 0;  // as Dir's: a file of the runtime was the same then
-    FileId id{};
-    std::string out;
+    Key id{};         // of its FileId
+    u32 size = 0;
+    std::unique_ptr<char[]> out;
 };
 std::mutex g_known_mu;
-std::unordered_map<std::string, Known> g_known;
+std::unordered_map<Key, Known, KeyHash> g_known;
+Seen g_asked;
 const int g_stat_on = env_int("X86SIM_A64_STAT_CACHE", 1);
 bool no_symlink(const char *path) {
     open_how how{};
@@ -291,7 +333,7 @@ bool same_space(const DarwinStatfs &d, const struct statfs &l) {
     const auto near = [&](u64 a, u64 b) { return (a > b ? a - b : b - a) < l.f_blocks / 64 + 1; };  // others write meanwhile
     return d.blocks == l.f_blocks && d.files == l.f_files && near(d.bfree, l.f_bfree) && near(d.bavail, l.f_bavail) && near(d.ffree, l.f_ffree);
 }
-void blank_unset(std::string &st) {  // what Darling leaves unset in a struct stat: padding, st_gen, the spare words
+void blank_unset(char *st) {  // what Darling leaves unset in a struct stat: padding, st_gen, the spare words
     memset(&st[28], 0, 4);
     memset(&st[120], 0, 24);
 }
@@ -302,28 +344,31 @@ void blank_unset(std::string &st) {  // what Darling leaves unset in a struct st
 int file_answer(FileAsk kind, const char *path, const std::string &args, void *buf, size_t size, const std::function<int()> &native) {
     if (!g_stat_on || !buf || !under_root(path)) return native();
     const char *linux_path = path[kRoot] ? path + kRoot : "/";
-    std::string key = std::string(1, (char)('0' + (int)kind)) + args + path;
+    Key key = key_of(args);
+    key.add(path, strlen(path));
+    key.a += (u64)kind;
     FileId id;
     struct statx sx;
     bool store = false;
     {
         std::unique_lock<std::mutex> l(g_known_mu);
         if (g_known.size() >= kMaxPaths) g_known.clear();
-        Known &k = g_known[key];
-        if (!k.ok) {
+        const auto it = g_known.find(key);
+        if (it == g_known.end()) {
             // worth remembering: the second time, but what costs 100-300 us (Darling reads the mounts) the first time
-            store = k.asked++ == (kind == FileAsk::Stat ? 1 : 0);
+            store = kind != FileAsk::Stat || g_asked.again(key);
         } else {
-            const FileId want = k.id;
-            const std::string out = k.out;
+            Known &k = it->second;
+            const Key want = k.id;
             const u64 now = coarse_ns(CLOCK_MONOTONIC_COARSE);
             if (g_stat_on == 2) {  // debug
+                const std::string out(k.out.get(), k.size);
                 l.unlock();
-                const bool same = file_id(linux_path, id, sx) && id == want;
+                const bool same = file_id(linux_path, id, sx) && key_of(id) == want;
                 const int r = native();
                 size_t from = kind == FileAsk::Statfs ? 48 : 0, n = r ? 0 : std::min(out.size(), size);
                 std::string got((const char *)buf, n);
-                if (kind == FileAsk::Stat && n == 144) got.replace(32, 16, out, 32, 16), blank_unset(got);
+                if (kind == FileAsk::Stat && n == 144) got.replace(32, 16, out, 32, 16), blank_unset(got.data());
                 if (same && (r || got.compare(from, std::string::npos, out, from) != 0)) {
                     size_t at = from;
                     while (at < got.size() && got[at] == out[at]) at++;
@@ -332,14 +377,15 @@ int file_answer(FileAsk kind, const char *path, const std::string &args, void *b
                 }
                 return r;
             }
-            if (kind != FileAsk::Statfs && now - k.checked < kSealedFor && out.size() <= size && in_runtime(path)) {
-                memcpy(buf, out.data(), out.size());
+            if (kind != FileAsk::Statfs && now - k.checked < kSealedFor && k.size <= size && in_runtime(path)) {
+                memcpy(buf, k.out.get(), k.size);
                 return 0;
             }
             k.checked = now;
+            const std::string out(k.out.get(), k.size);
             l.unlock();
             struct statfs lf;
-            if (file_id(linux_path, id, sx) && id == want && out.size() <= size && (kind != FileAsk::Statfs || statfs(linux_path, &lf) == 0)) {
+            if (file_id(linux_path, id, sx) && key_of(id) == want && out.size() <= size && (kind != FileAsk::Statfs || statfs(linux_path, &lf) == 0)) {
                 memcpy(buf, out.data(), out.size());
                 if (kind == FileAsk::Stat) {
                     ((DarwinStat *)buf)->atime = {sx.stx_atime.tv_sec, sx.stx_atime.tv_nsec};
@@ -371,11 +417,11 @@ int file_answer(FileAsk kind, const char *path, const std::string &args, void *b
         struct statfs lf;
         if (statfs(linux_path, &lf) != 0 || !same_space(*(const DarwinStatfs *)buf, lf)) return r;
     }
+    Known k{coarse_ns(CLOCK_MONOTONIC_COARSE), key_of(id), (u32)n, std::make_unique_for_overwrite<char[]>(n)};
+    memcpy(k.out.get(), buf, n);
+    if (kind == FileAsk::Stat) blank_unset(k.out.get());
     std::lock_guard<std::mutex> l(g_known_mu);
-    Known &k = g_known[key];
-    k.id = id, k.out.assign((const char *)buf, n);
-    if (kind == FileAsk::Stat) blank_unset(k.out);
-    k.checked = coarse_ns(CLOCK_MONOTONIC_COARSE), k.ok = true;
+    g_known[key] = std::move(k);
     return r;
 }
 
