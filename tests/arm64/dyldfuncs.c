@@ -3,8 +3,8 @@
 // one, called in the loaded dyld_sim, with Apple's, called in a private mapping of the same file. find: the same answer
 // for every name of the loaded images' export tries, near misses of them, and tries with random bytes changed. The
 // string functions: every alignment and length up to 80. Each buffer ends at an unmapped page, so a read past its end
-// faults. The same for its section lookup (addressInCodeSection) and a loop over all loaded libraries. Prints "dyldfuncs: ok"
-// and exits 0. With X86SIM_A64_DYLD_ROUTINES=0 X86SIM_A64_DYLD_WALKS=0 it compares Apple's with themselves.
+// faults. The same for its section lookup (addressInCodeSection). Prints "dyldfuncs: ok"
+// and exits 0. With X86SIM_A64_DYLD_ROUTINES=0 it compares Apple's with themselves.
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/dyld_images.h>
@@ -171,81 +171,6 @@ static int strings(const uint8_t *file, const uint8_t *loaded, size_t text, size
     return 0;
 }
 
-// dyld_sim's code at pc with these x19 to x28, until it reaches an exit where stop() was put
-extern void fragment(const void *pc, uint64_t regs[10]);
-__asm__(".text\n.p2align 2\n_fragment:\n"
-        "stp x29, x30, [sp, #-0x60]!\nstp x19, x20, [sp, #0x10]\nstp x21, x22, [sp, #0x20]\nstp x23, x24, [sp, #0x30]\n"
-        "stp x25, x26, [sp, #0x40]\nstp x27, x28, [sp, #0x50]\nsub sp, sp, #0x80\nadr x9, 1f\nstp x9, x1, [sp]\n"
-        "mov x16, x0\nmov x9, x1\nldp x19, x20, [x9]\nldp x21, x22, [x9, #0x10]\nldp x23, x24, [x9, #0x20]\nldp x25, x26, [x9, #0x30]\n"
-        "ldp x27, x28, [x9, #0x40]\nbr x16\n"
-        "1: ldr x9, [sp, #8]\nstp x19, x20, [x9]\nstp x21, x22, [x9, #0x10]\nstp x23, x24, [x9, #0x20]\nstp x25, x26, [x9, #0x30]\n"
-        "stp x27, x28, [x9, #0x40]\nadd sp, sp, #0x80\nldp x19, x20, [sp, #0x10]\nldp x21, x22, [sp, #0x20]\nldp x23, x24, [sp, #0x30]\n"
-        "ldp x25, x26, [sp, #0x40]\nldp x27, x28, [sp, #0x50]\nldp x29, x30, [sp], #0x60\nret\n");
-static void stop(uint32_t *at) { at[0] = 0xf94003f0u, at[1] = 0xd61f0200u; }  // ldr x16, [sp]; br x16
-
-static uint32_t *masked(const uint8_t *text, size_t size, const uint32_t (*sig)[2], size_t n) {
-    for (uint32_t *w = (uint32_t *)text; (uint8_t *)(w + n) <= text + size; w++) {
-        size_t i = 0;
-        while (i < n && (w[i] & sig[i][1]) == sig[i][0]) i++;
-        if (i == n) return w;
-    }
-    return NULL;
-}
-
-// The loop over all loaded libraries in applyFixupsCheckCachePatching (which ones applyCachePatchesTo is called for), in copies of both
-// texts, on made-up loaders
-static int patch_loop(uint8_t *file, uint8_t *loaded, size_t text) {
-    static const uint32_t patches[][2] = {{0xb9404288u, ~0u}, {0x6b00011fu, 0xffe0ffffu}, {0x54000121u, ~0u}, {0xf8408400u, 0xfffffc1fu}, {0xaa1403e1u, ~0u},
-                                          {0xaa1503e2u, ~0u}, {0xaa0003e3u, 0xffe0ffffu}, {0x94000000u, 0xfc000000u}, {0xf1002000u, 0xfffffc00u}, {0x54fffee1u, ~0u}};
-    struct Loader { uint32_t magic; uint16_t info, id; uint64_t pad[4], flags, more[10]; };
-    _Static_assert(__builtin_offsetof(struct Loader, flags) == 0x28, "flags");
-    static struct Loader l[40];
-    static const struct Loader *list[40], *seen[2][41];
-    uint32_t *p = masked(file, text, patches, 10);
-    if (!p) return puts("dyldfuncs: patch loop skipped: another dyld_sim build"), 0;
-    uint8_t *copy[2] = {file, loaded};
-    uint32_t *at[2];
-    for (int k = 0; k < 2; k++) {
-        uint8_t *m = mmap(NULL, text, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        memcpy(m, copy[k], text);
-        at[k] = (uint32_t *)(m + ((uint8_t *)p - file));
-        uint32_t *call = at[k] + 7, *to = call + ((int32_t)(*call << 6) >> 6);
-        // applyCachePatchesTo(x0 loader, .., x3): ldr x9, [x3]; str x0, [x9], #8; str x9, [x3]; ret
-        to[0] = 0xf9400069u, to[1] = 0xf8008520u, to[2] = 0xf9000069u, to[3] = 0xd65f03c0u;
-        stop(at[k] + 10);
-        if (mprotect(m, text, PROT_READ | PROT_EXEC)) return puts("dyldfuncs: mprotect failed"), 1;
-    }
-    const bool replaced = at[0][3] != at[1][3];
-    printf("dyldfuncs: patch loop %s\n", replaced ? "replaced" : "not replaced");
-    static uint64_t state[0x100];
-    *(uint32_t *)((uint8_t *)state + 0x40) = 7;
-    for (int round = 0; round < 20000; round++) {
-        const uint32_t n = 1 + rnd() % 40;
-        for (uint32_t i = 0; i < n; i++) {
-            l[i].magic = 0x6c347964u, l[i].info = (uint16_t)rnd() & ~1u, l[i].id = (uint16_t)rnd();
-            l[i].flags = ((uint64_t)rnd() << 32 | rnd()) & ~((uint64_t)(rnd() % 8 != 0) << 22);
-            list[i] = &l[rnd() % (i + 1)];
-        }
-        uint64_t r[2][10] = {{0}};
-        for (int k = 0; k < 2; k++) {
-            const uint32_t *q = p;
-            const struct Loader **end = seen[k];
-            memset(seen[k], 0, sizeof seen[k]);
-            uint64_t *a = r[k];
-            a[1] = (uint64_t)state, a[(q[3] >> 5 & 31) - 19] = (uint64_t)list, a[(q[1] >> 16 & 31) - 19] = 7, a[(q[8] & 31) - 19] = 8 * n;
-            a[(q[6] >> 16 & 31) - 19] = (uint64_t)&end;
-            fragment(at[k], a);
-            a[(q[6] >> 16 & 31) - 19] = 0;
-        }
-        // Apple's calls it for every loader, and it returns at once for one that replaces no cached library
-        size_t w = 0;
-        for (size_t i = 0; i < n; i++) if (seen[0][i]->flags >> 22 & 1) seen[0][w++] = seen[0][i];
-        while (w < 41) seen[0][w++] = NULL;
-        if ((replaced && memcmp(seen[0], seen[1], sizeof seen[0])) || memcmp(r[0], r[1], sizeof r[0])) return printf("dyldfuncs: FAIL: patch loop, round %d\n", round), 1;
-    }
-    return 0;
-}
-
 // mach_o::Header::addressInCodeSection, found by the block that follows it: every loaded image's load commands, at the edges of each section,
 // then with bytes changed; they end at an unmapped page. Not under 28 bytes: dyld stops with a trap there
 static int code_sections(const uint8_t *file, const uint8_t *loaded, size_t text, size_t pg) {
@@ -310,7 +235,7 @@ int main(int argc, char **argv) {
     uint8_t *file = mmap(NULL, text, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (pread(fd, file, text, 0) != (ssize_t)text || mprotect(file, text, PROT_READ | PROT_EXEC)) return puts("dyldfuncs: cannot map dyld_sim"), 1;
     const size_t pg = (size_t)getpagesize();
-    if (strings(file, loaded, text, pg) || patch_loop(file, (uint8_t *)loaded, text) || code_sections(file, loaded, text, pg)) return 1;
+    if (strings(file, loaded, text, pg) || code_sections(file, loaded, text, pg)) return 1;
     apple = (Find)locate(file, text, kSig, sizeof kSig), ours = (Find)locate(loaded, text, kSig, sizeof kSig);
     if (!apple || !ours) return puts("dyldfuncs: skipped: another dyld_sim build"), 0;
     printf("dyldfuncs: find at +%#lx, %s\n", (long)((uint8_t *)apple - file), *(uint32_t *)apple == *(uint32_t *)ours ? "not replaced" : "replaced");

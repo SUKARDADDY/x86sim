@@ -1,5 +1,4 @@
-// arm64 routines libarm64jit places in dyld_sim's __TEXT padding (dyldsim.cpp's kTrieFind, kPatchLoop and kCodeSection hold
-// the words; a .word 0 is filled in there). To change one:
+// arm64 routines libarm64jit places in dyld_sim's __TEXT padding (dyldsim.cpp's kTrieFind and kCodeSection hold the words). To change one:
 // clang --target=aarch64-linux-gnu -c dyldsim.s && llvm-objdump -d dyldsim.o, and copy them.
 
 // GenericTrie::find(CString name, bool skipUnderscore): x0 {trie, size}, x1 name, x2 length, w3 bit 0, x8 result
@@ -164,24 +163,6 @@ fail:
     strb wzr, [x8]
     strb wzr, [x8, #0x10]
     ret
-
-// Loader::applyFixupsCheckCachePatching's loop over all loaded libraries, from its "ldr x0, [cursor], #8": on to the next one that
-// replaces a cached library (bit 22 of its flags); applyCachePatchesTo returns at once for the others. A loader that is not a
-// JustInTimeLoader ('l4yd') is dyld's to check. The two empty words are the loop's own, whose registers differ between builds.
-patch_loop:
-    mov  w9, #0x7964
-    movk w9, #0x6c34, lsl #16
-1:  .word 0                     // ldr x0, [cursor], #8
-    ldr  w8, [x0]
-    ldr  w10, [x0, #0x28]
-    eor  w8, w8, w9
-    and  w10, w10, #0x400000
-    orr  w8, w8, w10
-    cbnz w8, 2f
-    .word 0                     // subs left, left, #8
-    b.ne 1b
-    .word 0                     // b: behind the loop
-2:  .word 0                     // b: back into the loop, x0 the loader
 
 // bool mach_o::Header::addressInCodeSection(uint64_t a): x0 {header, its size}, x1 a. The flags of the first section that holds it. Anything
 // but well-formed 64-bit load commands up to there goes to dyld's own code, from the start
