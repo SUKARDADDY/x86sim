@@ -70,8 +70,7 @@ static NSString* devPath(NSString* p) { return [p hasPrefix:@"/"] ? p : [home_ s
 
 // Inputs 2: simctl spawn. {path, args, env, stdout, stderr}: posix_spawn in the device (this job's bootstrap, so the
 // program reaches the device's services), stdout / stderr to those files (device paths, relative to the data
-// directory); when it ends, "<stdout>.exit" gets its wait status. Answer: pid (at once: requests are handled one at a
-// time). The program's entitlements come from its own __TEXT,__entitlements, as for any simulator binary.
+// directory); when it ends, "<stdout>.exit" gets its wait status. Answer: pid (at once: the request loop runs this). The program's entitlements come from its own __TEXT,__entitlements, as for any simulator binary.
 // (tvOS / watchOS headers mark posix_spawn unavailable; libsystem has it in every simulator runtime)
 #undef __API_UNAVAILABLE
 #define __API_UNAVAILABLE(...)
@@ -311,6 +310,13 @@ static NSDictionary* addMedia(NSArray* paths) {
 
 static NSDictionary* dispatchRequest(NSDictionary* q);
 
+// x86Sim: work that waits for another process (installd, FrontBoard, RunningBoard, LaunchServices) runs beside the
+// request loop. On it, an install held up every other request until installd was done, 7 s for a small app: `x86sim
+// spawn` and launch looked like slow process starts, and past 10 s the host wrote over a request still in the file.
+static void offLoop(void (^work)(void)) {
+	dispatch_async(dispatch_get_global_queue(0, 0), ^{ @autoreleasepool { work(); } });
+}
+
 static void request(NSString* rest) {
 	NSRange sp = [rest rangeOfString:@" "];
 	if (sp.location == NSNotFound) return;
@@ -318,15 +324,20 @@ static void request(NSString* rest) {
 	NSData* j = [[rest substringFromIndex:sp.location + 1] dataUsingEncoding:NSUTF8StringEncoding];
 	NSDictionary* q = [NSJSONSerialization JSONObjectWithData:j options:0 error:nil];
 	if (![q isKindOfClass:NSDictionary.class]) { answer(rid, @{ @"ok": @NO, @"error": @"bad request" }); return; }
-	// a request a handler can't take (a field of the wrong type: an Objective-C exception) is answered as an error;
-	// uncaught it ended this job, and every app command after it went unanswered until the next boot
-	NSDictionary* r;
-	@try {
-		r = dispatchRequest(q);
-	} @catch (NSException* e) {
-		r = @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"%@: %@ (%@)", q[@"cmd"], e.reason ?: @"?", e.name] };
-	}
-	answer(rid, r);
+	void (^handle)(void) = ^{
+		// a request a handler can't take (a field of the wrong type: an Objective-C exception) is answered as an error;
+		// uncaught it ended this job, and every app command after it went unanswered until the next boot
+		NSDictionary* r;
+		@try {
+			r = dispatchRequest(q);
+		} @catch (NSException* e) {
+			r = @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"%@: %@ (%@)", q[@"cmd"], e.reason ?: @"?", e.name] };
+		}
+		answer(rid, r);
+	};
+	// (location and devctl.m's settings keep objects that belong to the loop's thread)
+	NSArray* waits = @[ @"launch", @"terminate", @"container", @"listapps", @"push", @"openurl", @"addmedia", @"bridge" ];
+	if ([waits containsObject:q[@"cmd"] ?: @""]) offLoop(handle); else handle();
 }
 
 static NSDictionary* dispatchRequest(NSDictionary* q) {
@@ -520,20 +531,22 @@ int main(void) {
 						NSArray* f = [[u substringFromIndex:4] componentsSeparatedByString:@"\t"];
 						NSString* bid = [f[0] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
 						NSDictionary* q = @{ @"bundle": bid, @"args": [f subarrayWithRange:NSMakeRange(1, f.count - 1)] };
-						NSDictionary* r = ownParts() ? ownLaunch(q) : bridgeLaunch(q);
-						fprintf(logf_, "openurl %s -> %s: %s\n", bid.UTF8String, bid.UTF8String, [r[@"ok"] boolValue] ? "ok" : [r[@"error"] description].UTF8String);
-						fflush(logf_);
+						offLoop(^{
+							NSDictionary* r = ownParts() ? ownLaunch(q) : bridgeLaunch(q);
+							fprintf(logf_, "openurl %s -> %s: %s\n", bid.UTF8String, bid.UTF8String, [r[@"ok"] boolValue] ? "ok" : [r[@"error"] description].UTF8String);
+							fflush(logf_);
+						});
 						continue;
 					}
 					// "install <path>" (absolute, or relative to the device's data directory), "uninstall <bundle id>"
 					if ([u hasPrefix:@"install "]) {
 						NSString* p = devPath([[u substringFromIndex:8] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]);
-						if (ownParts()) ownInstall(p); else bridgeInstall(p);
+						offLoop(^{ if (ownParts()) ownInstall(p); else bridgeInstall(p); });
 						continue;
 					}
 					if ([u hasPrefix:@"uninstall "]) {
 						NSString* bid = [[u substringFromIndex:10] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-						if (ownParts()) ownUninstall(bid); else bridgeUninstall(bid);
+						offLoop(^{ if (ownParts()) ownUninstall(bid); else bridgeUninstall(bid); });
 						continue;
 					}
 					BOOL ls = [u hasPrefix:@"ls "];
@@ -543,9 +556,11 @@ int main(void) {
 					if (!url) { fprintf(logf_, "openurl %s: not a URL\n", u.UTF8String); fflush(logf_); continue; }
 					if (ls) { openViaLS(url, u); continue; }
 					// (a bare URL line: the old way, answered only in the log; core simctl.rs open_url sends "openurl")
-					NSDictionary* r = ownParts() ? ownOpenURL(u) : bridgeOpenURL(u);
-					fprintf(logf_, "openurl %s: %s\n", u.UTF8String, [r[@"ok"] boolValue] ? "ok" : [@"error " stringByAppendingString:[r[@"error"] description]].UTF8String);
-					fflush(logf_);
+					offLoop(^{
+						NSDictionary* r = ownParts() ? ownOpenURL(u) : bridgeOpenURL(u);
+						fprintf(logf_, "openurl %s: %s\n", u.UTF8String, [r[@"ok"] boolValue] ? "ok" : [@"error " stringByAppendingString:[r[@"error"] description]].UTF8String);
+						fflush(logf_);
+					});
 				}
 			}
 		}
