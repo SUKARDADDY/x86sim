@@ -12,6 +12,7 @@ mod bufstate;
 mod conn;
 mod gpus;
 mod hang;
+mod hidden;
 mod keepalive;
 mod memstat;
 mod proto;

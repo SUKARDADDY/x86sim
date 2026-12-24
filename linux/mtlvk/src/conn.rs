@@ -1,4 +1,5 @@
 //! One metalhostd connection: object table and the VKMTL request handlers.
+use crate::hidden::{Paint, Window};
 use crate::proto::*;
 use metal2vulkan::bind::SamplerDescriptor;
 use metal2vulkan::library::{FunctionConstantValue, FunctionConstantValues, FunctionStage, Library};
@@ -13,6 +14,7 @@ use metal2vulkan::pipeline::{
     VertexBufferLayoutDescriptor, VertexDescriptor,
 };
 use metal2vulkan::pipeline::{ComputePipelineDescriptor, StageSource};
+use metal2vulkan::reflection::OpaqueShape;
 use metal2vulkan_runtime::{
     BlitCommandEncoder, Buffer, BufferLayout, ClearColor, CommandBuffer, CommandBufferStatus, CommandQueue, ComputeCommandEncoder, ComputePipelineState, DepthStencilState, Device, DispatchType,
     HostBytes, IndexBuffer, IndexClass, LoadAction, MemoryClass, NumberedSampler, Region, RenderCommandEncoder, RenderPassDescriptor, RenderPipelineState, Resource, ResourceUsage, SamplerState,
@@ -743,6 +745,15 @@ pub struct State {
     /// render pipeline can be written to var/metal/failed/ and replayed with the metal2vulkan CLI.
     lib_bytes: HashMap<u64, Vec<u8>>,
     func_src: HashMap<u64, (u64, String)>,
+    /// The render pipelines that only paint opaque triangles they place by a matrix (`crate::hidden`).
+    shapes: HashMap<u64, OpaqueShape>,
+    /// The buffers the GPU may have written: what they hold when a command buffer runs is not known at its commit.
+    gpu_written: RefCell<std::collections::HashSet<u64>>,
+    /// A function wrote through an address: that buffer may be any.
+    gpu_writes_anywhere: Cell<bool>,
+    /// The buffer slots the pipeline state last set may write, a bit each: of its vertex function, its fragment
+    /// function, or its kernel (the stages of `BOUND`).
+    writable: Cell<[u32; 3]>,
     /// x86Sim: VRAM render targets (default; MTLVK_VRAM_TARGETS=0 turns them off). A render-target texture over an IOSurface's host pages
     /// is drawn through a device-local texture (`proxies`: texture id -> the host texture), and the texels its
     /// command buffer wrote are copied to the host pages once, at the end of that command buffer. Drawing straight
@@ -1026,6 +1037,10 @@ impl State {
             log: std::env::var_os("MTLVK_LOG").is_some(),
             lib_bytes: HashMap::new(),
             func_src: HashMap::new(),
+            shapes: HashMap::new(),
+            gpu_written: Default::default(),
+            gpu_writes_anywhere: Cell::new(false),
+            writable: Cell::new([0; 3]),
             vram_targets,
             kernel_copies,
             proxies: HashMap::new(),
@@ -1216,6 +1231,8 @@ impl State {
                 // x86Sim Speed 7: these were never dropped (a released library kept its bytes for good)
                 self.lib_bytes.remove(&id);
                 self.func_src.remove(&id);
+                self.shapes.remove(&id);
+                self.gpu_written.borrow_mut().remove(&id);
                 self.kinds.remove(&id);
                 let mut held = self.idx.remove(&id);
                 if let Some(k) = self.proxy_keys.remove(&id) {
@@ -1989,6 +2006,10 @@ impl State {
                 if fetch { " framebuffer fetch" } else { "" }
             );
         }
+        // a function that does not decode has failed above; a shape not told only keeps its draws
+        if let Ok(Some(shape)) = desc.opaque_shape(&metal2vulkan::Budget::standard()) {
+            self.shapes.insert(id, shape);
+        }
         finish_later(Finish::Render(p.clone()));
         self.objs.insert(id, Obj::Rps(p));
         Ok(())
@@ -2122,6 +2143,8 @@ impl State {
         let mut dumps: Vec<(String, Buffer)> = Vec::new();
         let mut npass = 0u32;
         let mut sum = crate::hang::Summary::default();
+        // of the pass being encoded: which of its draws nobody sees, and the number of the next
+        let (mut hidden, mut draw): (Vec<bool>, usize) = (Vec::new(), 0);
         for _ in 0..count {
             let (kind, size) = (r.u32(), r.u32());
             let body = r.bytes(size as usize);
@@ -2181,6 +2204,7 @@ impl State {
                 }
                 C_RENDER_PASS => {
                     enc.end()?;
+                    (hidden, draw) = (self.hidden_draws(body, Rd { ..*r }), 0);
                     let pass = self.pass(&mut c)?;
                     let resolves = pass.color_attachments.iter().any(|a| a.resolve_texture.is_some());
                     let wanted =
@@ -2219,6 +2243,12 @@ impl State {
                     let Enc::Render(re) = &mut enc else {
                         return Err(format!("render command {kind} outside a render encoder"));
                     };
+                    if matches!(kind, C_RE_DRAW | C_RE_DRAW_INDEXED | C_RE_DRAW_INDIRECT | C_RE_DRAW_INDEXED_INDIRECT) {
+                        draw += 1;
+                        if hidden.get(draw - 1) == Some(&true) {
+                            continue;
+                        }
+                    }
                     self.render_command(re, kind, &mut c).map_err(|e| format!("render command {kind}: {e}"))?;
                 }
                 C_SIGNAL | C_WAIT => {
@@ -2561,6 +2591,7 @@ impl State {
         match kind {
             C_COPY_BB => {
                 let (s, so, d, dof, n) = (c.u64(), c.u64(), c.u64(), c.u64(), c.u64());
+                self.gpu_written.borrow_mut().insert(d);
                 enc.copy_from_buffer_to_buffer(self.buf(s)?, so, self.buf(d)?, dof, n).map_err(err("copy buffer"))?;
             }
             C_COPY_BT => {
@@ -2582,6 +2613,7 @@ impl State {
                 let origin = origin3(c.u64(), c.u64(), c.u64());
                 let size = origin3(c.u64(), c.u64(), c.u64());
                 let (d, dof, bpr, bpi) = (c.u64(), c.u64(), c.u64(), c.u64());
+                self.gpu_written.borrow_mut().insert(d);
                 let layout = BufferLayout { offset: dof, bytes_per_row: bpr, bytes_per_image: bpi };
                 enc.copy_from_texture_to_buffer(self.tex(s)?, place(slice, level, origin), size, self.buf(d)?, layout).map_err(err("copy texture to buffer"))?;
             }
@@ -2601,6 +2633,7 @@ impl State {
             }
             C_FILL => {
                 let (b, start, len, v) = (c.u64(), c.u64(), c.u64(), c.u32());
+                self.gpu_written.borrow_mut().insert(b);
                 enc.fill_buffer(self.buf(b)?, start..start + len, v as u8).map_err(err("fill"))?;
             }
             _ => {
@@ -2622,11 +2655,14 @@ impl State {
                 let failed = matches!(self.objs.get(&id), Some(Obj::PsoFailed));
                 self.skip_draws.set(failed);
                 if !failed {
-                    enc.set_compute_pipeline_state(self.pso(id)?).map_err(e)?;
+                    let pso = self.pso(id)?;
+                    self.writable.set([0, 0, pso.buffer_masks().1]);
+                    enc.set_compute_pipeline_state(pso).map_err(e)?;
                 }
             }
             C_CS_BUFFER => {
                 let (b, off, index) = (c.u64(), c.u64(), c.u32());
+                BOUND.with(|m| m.borrow_mut().insert((2, index), (b, off)));
                 let b = if b == 0 { None } else { Some(self.buf(b)?) };
                 enc.set_buffer(b, off, index).map_err(e)?;
             }
@@ -2673,6 +2709,7 @@ impl State {
                 enc.set_threadgroup_memory_length(len, index).map_err(e)?;
             }
             C_CS_DISPATCH => {
+                self.note_writes();
                 let (k, _) = (c.u32(), c.u32());
                 let grid = origin3(c.u64(), c.u64(), c.u64());
                 let group = origin3(c.u64(), c.u64(), c.u64());
@@ -2681,6 +2718,7 @@ impl State {
                 }
             }
             C_CS_DISPATCH_INDIRECT => {
+                self.note_writes();
                 let (ib, off) = (c.u64(), c.u64());
                 let group = origin3(c.u64(), c.u64(), c.u64());
                 if !self.skip_draws.get() {
@@ -2762,7 +2800,10 @@ impl State {
                 }
                 self.skip_draws.set(failed || SKIP_PASS.with(|c| c.get()) || skip_named || skip_pso);
                 if !failed {
-                    enc.set_render_pipeline_state(self.rps(id)?).map_err(e)?;
+                    let rps = self.rps(id)?;
+                    let (vertex, fragment) = rps.writable_buffer_masks();
+                    self.writable.set([vertex, fragment, 0]);
+                    enc.set_render_pipeline_state(rps).map_err(e)?;
                 }
             }
             C_RE_BUFFER => {
@@ -2877,6 +2918,7 @@ impl State {
                 enc.set_depth_stencil_state(s).map_err(e)?;
             }
             C_RE_DRAW => {
+                self.note_writes();
                 let (p, start, count, inst, base) = (c.u32(), c.u32(), c.u32(), c.u32(), c.u32());
                 if KNOBS.log_passes {
                     eprintln!("mtlvk:   draw {count} vertices x{inst}{}", if self.skip_draws.get() { " skipped" } else { "" });
@@ -2899,6 +2941,7 @@ impl State {
                 }
             }
             C_RE_DRAW_INDEXED => {
+                self.note_writes();
                 let (p, count, it, inst) = (c.u32(), c.u32(), c.u32(), c.u32());
                 if KNOBS.log_passes {
                     eprintln!("mtlvk:   draw indexed {count} x{inst}{}", if self.skip_draws.get() { " skipped" } else { "" });
@@ -2912,6 +2955,7 @@ impl State {
                 }
             }
             C_RE_DRAW_INDIRECT => {
+                self.note_writes();
                 let (p, _pad, ib, off) = (c.u32(), c.u32(), c.u64(), c.u64());
                 let p = PrimitiveType::try_from(p).map_err(err("primitive"))?;
                 if !self.skip_draws.get() {
@@ -2919,6 +2963,7 @@ impl State {
                 }
             }
             C_RE_DRAW_INDEXED_INDIRECT => {
+                self.note_writes();
                 let (p, it, xb, xoff, ib, off) = (c.u32(), c.u32(), c.u64(), c.u64(), c.u64(), c.u64());
                 let p = PrimitiveType::try_from(p).map_err(err("primitive"))?;
                 let it = IndexType::try_from(it).map_err(err("index type"))?;
@@ -2936,6 +2981,153 @@ impl State {
             _ => return Err(format!("unknown render command {kind}")),
         }
         Ok(())
+    }
+
+    /// Notes the buffers the draw or dispatch about to be encoded may write (`gpu_written`).
+    fn note_writes(&self) {
+        let writable = self.writable.get();
+        if writable.contains(&u32::MAX) {
+            self.gpu_writes_anywhere.set(true);
+        }
+        if writable != [0; 3] {
+            let slots = |(stage, index): (u32, u32)| writable.get(stage as usize).and_then(|w| w.checked_shr(index)).is_some_and(|w| w & 1 != 0);
+            BOUND.with(|m| self.gpu_written.borrow_mut().extend(m.borrow().iter().filter(|(k, _)| slots(**k)).map(|(_, b)| b.0)));
+        }
+    }
+
+    /// `len` bytes from byte `at` of what is bound as `b`, as they are at the commit; `None` where the GPU may change
+    /// them before the draw.
+    fn bound_bytes<'a>(&'a self, b: Bound<'a>, at: u64, len: u64) -> Option<&'a [u8]> {
+        let (id, offset) = match b {
+            Bound::Bytes(b) => return b.get(usize::try_from(at).ok()?..),
+            Bound::Buffer(id, offset) => (id, offset),
+        };
+        if self.gpu_writes_anywhere.get() || self.gpu_written.borrow().contains(&id) {
+            return None;
+        }
+        let (start, whole) = match (self.mirrors.get(&id), self.objs.get(&id)) {
+            (Some(m), _) => (m.ptr as *const u8, m.len as u64),
+            (None, Some(Obj::Buf(b))) => (b.contents()?.as_ptr().cast_const().cast(), b.length()),
+            _ => return None,
+        };
+        let at = offset.checked_add(at).filter(|&at| at < whole)?;
+        // SAFETY: inside the live mapping; Metal leaves a buffer a committed command buffer reads alone, and one the guest
+        // writes all the same gives other numbers, which `hidden` checks as any.
+        Some(unsafe { std::slice::from_raw_parts(start.add(at as usize), len.min(whole - at) as usize) })
+    }
+
+    /// Which of the draws of the pass `body` opens nobody will see (`crate::hidden`), from the commands `r` goes on
+    /// with; none where the pass has more than one plain colour attachment, or a function of it writes memory.
+    fn hidden_draws(&self, body: &[u8], mut r: Rd) -> Vec<bool> {
+        let mut c = Rd::new(body);
+        let mut attachments = (0..MAX_COLOR + 2).map(|_| {
+            let (t, level) = (c.u64(), c.u32());
+            c.bytes(5 * 4 + 4 * 8);
+            let resolve = c.u64();
+            c.bytes(2 * 4);
+            (t, level, resolve)
+        });
+        let (target, level, resolve) = attachments.next().unwrap_or_default();
+        let others = attachments.any(|(t, ..)| t != 0);
+        let [width, height, layers, samples] = [c.u64(), c.u64(), c.u64(), c.u64()];
+        let Some(Obj::Tex(t)) = self.objs.get(&target) else { return Vec::new() };
+        let d = *t.descriptor();
+        let size = [d.width, d.height].map(|v| (v >> level).max(1));
+        let whole = [width, height].iter().zip(size).all(|(&v, s)| v == 0 || v == u64::from(s));
+        if others || resolve != 0 || !whole || layers > 1 || samples > 1 || d.sample_count > 1 {
+            return Vec::new();
+        }
+        let root = |t: u64| *self.proxy_views.get(&t).unwrap_or(&t);
+        // a texture that may show the target: itself, a view of it, or another of its size over the same memory
+        let shows = |t: u64| {
+            let same = |x: &Texture| (x.descriptor().width, x.descriptor().height) == (d.width, d.height);
+            root(t) == root(target) || matches!(self.objs.get(&t), Some(Obj::Tex(x)) if same(x))
+        };
+        let (mut shape, mut window, mut plain) = (None, Some(Window::whole(size)), [true; 2]);
+        let mut buffers: HashMap<u32, Bound> = HashMap::new();
+        let mut reads: std::collections::HashSet<(u32, u32)> = Default::default();
+        let mut paints = Vec::new();
+        loop {
+            let (kind, size) = (r.u32(), r.u32());
+            let mut c = Rd::new(r.bytes(size as usize));
+            match kind {
+                _ if r.short => return Vec::new(),
+                C_RE_END => break,
+                C_RE_PIPELINE => {
+                    let id = c.u64();
+                    if self.rps(id).is_ok_and(|p| p.writes_memory()) {
+                        return Vec::new();
+                    }
+                    shape = self.shapes.get(&id);
+                }
+                C_RE_BUFFER => {
+                    let (b, offset, stage, index) = (c.u64(), c.u64(), c.u32(), c.u32());
+                    if stage == 0 {
+                        buffers.insert(index, Bound::Buffer(b, offset));
+                    }
+                }
+                C_RE_BUFFER_OFFSET => {
+                    let (offset, stage, index) = (c.u64(), c.u32(), c.u32());
+                    if let (0, Some(Bound::Buffer(_, o))) = (stage, buffers.get_mut(&index)) {
+                        *o = offset;
+                    }
+                }
+                C_RE_BYTES => {
+                    let (stage, index, len, _) = (c.u32(), c.u32(), c.u32(), c.u32());
+                    if stage == 0 {
+                        buffers.insert(index, Bound::Bytes(c.bytes(len as usize)));
+                    }
+                }
+                C_RE_TEXTURE => {
+                    let (t, stage, index) = (c.u64(), c.u32(), c.u32());
+                    if shows(t) {
+                        reads.insert((stage, index));
+                    } else {
+                        reads.remove(&(stage, index));
+                    }
+                }
+                C_RE_USE => {
+                    let (id, _, texture) = (c.u64(), c.u32(), c.u32());
+                    if texture != 0 && shows(id) {
+                        return Vec::new();
+                    }
+                }
+                C_RE_VIEWPORT => {
+                    let v = viewport(&mut c);
+                    window = window.map(|w| Window { viewport: [v.origin_x, v.origin_y, v.width, v.height], ..w });
+                }
+                C_RE_SCISSOR => {
+                    let scissor = [c.u64(), c.u64(), c.u64(), c.u64()];
+                    window = window.map(|w| Window { scissor, ..w });
+                }
+                C_RE_VIEWPORTS | C_RE_SCISSORS => window = None,
+                C_RE_CULL => plain[0] = c.u32() == CullMode::None as u32,
+                C_RE_FILL => plain[1] = c.u32() == TriangleFillMode::Fill as u32,
+                C_RE_DRAW => paints.push(Paint::unknown(!reads.is_empty())),
+                C_RE_DRAW_INDEXED => {
+                    let (p, count, it, instances) = (c.u32(), c.u32(), c.u32(), c.u32());
+                    let (ib, offset, base) = (c.u64(), c.u64(), c.i32());
+                    let quad = (p, count, instances, base, plain) == (PrimitiveType::Triangle as u32, 6, 1, 0, [true; 2]);
+                    let paint = shape.zip(window).filter(|_| quad).and_then(|(s, w): (&OpaqueShape, Window)| {
+                        let wide = it == IndexType::UInt32 as u32;
+                        let indices = self.bound_bytes(Bound::Buffer(ib, offset), 0, if wide { 24 } else { 12 })?;
+                        let mut triangles = [0; 6];
+                        for (i, b) in triangles.iter_mut().zip(indices.chunks_exact(if wide { 4 } else { 2 })) {
+                            *i = b.iter().rev().fold(0, |v, &b| v << 8 | u32::from(b));
+                        }
+                        let last = u64::from(*triangles.iter().max()?);
+                        let vertices = self.bound_bytes(*buffers.get(&s.vertices)?, 0, last * u64::from(s.stride) + u64::from(s.offset) + 16)?;
+                        let matrix = self.bound_bytes(*buffers.get(&s.matrix)?, 0, s.matrix_offset.checked_add(64)?)?;
+                        crate::hidden::rectangle(s, matrix, vertices, triangles, &w)
+                    });
+                    paints.push(paint.unwrap_or(Paint::unknown(!reads.is_empty())));
+                }
+                C_RE_DRAW_INDIRECT | C_RE_DRAW_INDEXED_INDIRECT => paints.push(Paint::unknown(!reads.is_empty())),
+                C_RE_SAMPLER | C_RE_WINDING | C_RE_DEPTH_BIAS | C_RE_STENCIL_REF | C_RE_BLEND_COLOR | C_RE_DSS | C_RE_DEPTH_CLIP => {}
+                _ => return Vec::new(),
+            }
+        }
+        crate::hidden::hidden(&paints, size[1])
     }
 
     fn pass(&self, c: &mut Rd) -> Res<RenderPassDescriptor> {
@@ -3002,6 +3194,14 @@ impl State {
         pass.default_raster_sample_count = samples as u32;
         Ok(pass)
     }
+}
+
+/// What a pass has bound at a buffer index of its vertex stage.
+#[derive(Clone, Copy)]
+enum Bound<'a> {
+    /// a buffer, from an offset
+    Buffer(u64, u64),
+    Bytes(&'a [u8]),
 }
 
 /// One attachment record of C_RENDER_PASS, its actions still raw (only an attachment with a texture reads them).

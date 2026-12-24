@@ -536,6 +536,18 @@ unimplemented.
   no Core Image context without a Metal device, see the top of this file), which is why mksimdevice always gives
   iconservicesagent Metal.
 
+### Draws nobody sees
+
+An app's screen is a stack of full-screen views, and CoreAnimation paints each of them: a dragged Settings list starts
+with six full-screen fills on top of each other, and five more that cover the last. Apple's GPUs shade no hidden opaque
+fragment; other GPUs paint them all, a quarter of that frame's GPU time on an Intel laptop (every painted pixel costs it
+the same, whatever the shader, format or layout: 25 a nanosecond at 1.95 GHz). mtlvk leaves them out: before it encodes a
+render pass it looks for the draws that a later one paints over opaquely and as wide as the target (`linux/mtlvk/src/hidden.rs`).
+metal2vulkan tells which pipelines can (`RenderPipelineDescriptor::opaque_shape`), from the functions' code and without
+looking at a name: the position is a matrix times a vertex attribute, the fragment function returns its colour and does
+nothing else. Every draw stays where a pass has depth, several attachments or samples, where one of its functions
+writes memory, where the GPU may have written the vertices, and below a draw that may read the target.
+
 ## Robustness (mtlvk missing or dying)
 
 - At boot: the boot runs in software if mtlvk doesn't start. If metalhostd starts without mtlvk, it stays in
