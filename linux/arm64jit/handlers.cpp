@@ -253,14 +253,15 @@ constexpr int kAnywhere = 1, kOverwrite = 0x4000;
 // requests are placed first-fit from a cursor in [12 GB, 63 GB), above the shared cache, below the commpage.
 static std::atomic<u64> g_low_cursor{0x300000000ull};
 constexpr u64 kLowEnd = 0xFC0000000ull;
-static u64 reserve_low(u64 len) {
+static u64 reserve_low(u64 len, int prot) {
     len = (len + 0x3fff) & ~0x3fffull;  // keep the cursor 16K-aligned (an unaligned one made every later mmap EINVAL)
     for (int wrapped = 0; wrapped < 2; wrapped++) {
         for (;;) {
             u64 at = g_low_cursor.load();
             if (at + len > kLowEnd) break;
-            void *p = mmap((void *)at, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
-            if (p == (void *)at) { u64 want = at; g_low_cursor.compare_exchange_strong(want, at + len); return at; }
+            void *p = mmap((void *)at, len, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+            // 16K stay free after each: an overrun faults instead of reaching the next one
+            if (p == (void *)at) { u64 want = at; g_low_cursor.compare_exchange_strong(want, at + len + 0x4000); return at; }
             if (p != MAP_FAILED) munmap(p, len);
             u64 want = at; g_low_cursor.compare_exchange_strong(want, at + 0x100000);  // taken: step 1 MB
         }
@@ -268,14 +269,15 @@ static u64 reserve_low(u64 len) {
     }
     return 0;
 }
-static u64 reserve_aligned_span(u64 size, u64 mask, u64 keep) {
+static u64 reserve_aligned_span(u64 size, u64 mask, u64 keep, int prot = PROT_NONE) {
     if (!size || size > kLowEnd) return 0;
     u64 align = (mask | 0x3fff) + 1;
     if (!align || align > kLowEnd - size) return 0;
     // reserve_low() rounds len up to 16 KB; use the same rounded size for `end` so the trailing 4-12 KB
     // overhang of non-16K requests is unmapped instead of leaked as a permanent PROT_NONE VMA.
-    u64 req = (size + align + 0x3fff) & ~0x3fffull;
-    u64 r = reserve_low(req);
+    // Every slot is 16K-aligned already: only a larger alignment needs room to move.
+    u64 req = (size + (align > 0x4000 ? align : 0) + 0x3fff) & ~0x3fffull;
+    u64 r = reserve_low(req, prot);
     if (!r) return 0;
     u64 a = (r + align - 1) & ~(align - 1);
     if (a > r) munmap((void *)r, a - r);
@@ -283,8 +285,8 @@ static u64 reserve_aligned_span(u64 size, u64 mask, u64 keep) {
     if (end > aend) munmap((void *)aend, end - aend);
     return a;
 }
-u64 reserve_aligned(u64 size, u64 mask) {
-    return reserve_aligned_span(size, mask, (size + 0x3fff) & ~0x3fffull);
+u64 reserve_aligned(u64 size, u64 mask, int prot) {
+    return reserve_aligned_span(size, mask, (size + 0x3fff) & ~0x3fffull, prot);
 }
 // Speed 5: guest pages are 16K, Darling's are 4K. Memory that native code maps for the guest in the host range
 // (Mach out-of-line message data, Darling's own vm_allocate) is 4K-granular, and the guest frees it in 16K pages:
