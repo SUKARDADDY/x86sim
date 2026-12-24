@@ -1,13 +1,13 @@
 //! AOT cache 1: the AOT cache manages itself. Nothing here needs a user command; it runs from the normal flows:
 //!
-//! - app install (`x86sim install`): a job in the cache dir's queue (aot/queue/, `enqueue`), and the install returns
-//!   at once (#294: each one waited for the transaction below, which rewrote the whole image under the cache dir's
+//! - app install (`x86sim install`): nothing, apps run live (docs/ARCHITECTURE.md). With `X86SIM_APP_AOT=1`: a job in
+//!   the cache dir's queue (aot/queue/, `enqueue`), and the install returns at once (#294: each one waited for the
+//!   transaction below, which rewrote the whole image under the cache dir's
 //!   lock, so installs on every phone of the runtime ran one at a time, minutes each). One drainer per cache dir
 //!   (`x86sim aot app drain`, niced, started by the install) waits until no job came for a few seconds, then runs the
 //!   jobs it found as one transaction per phone: an app and its test runner go in together; the same app queued on
 //!   several phones at once is translated for the phone with the newest remaining install (the others run it live); an
-//!   app uninstalled before its turn is skipped. `X86SIM_APP_AOT=sync` runs the transaction in the install as before,
-//!   `0` never.
+//!   app uninstalled before its turn is skipped. `X86SIM_APP_AOT=sync` runs the transaction in the install as before.
 //! - app uninstall and erase queue nothing. Each transaction writes a whole new image (the placement table is part of
 //!   the image's key: about 2.2 GB of image, 1.3 GB of its relocated copy and 0.6 GB of index, docs/ARCHITECTURE.md),
 //!   and an uninstalled app's rows need no transaction of their own: a placed file that no phone has any more is never
@@ -20,6 +20,8 @@
 //!   committed (a rename). Until that moment every phone keeps the last good table and the image named for it; if
 //!   the build fails nothing is committed. A chunk that fails twice is left out of an image that is otherwise
 //!   complete (aot::build_locked), so a failed app chunk never takes the system tier's image with it.
+//! - `x86sim aot update` / `build` without `X86SIM_APP_AOT`: drops the rows of apps that earlier installs left
+//!   (`without_apps`).
 //! - every finished `x86sim aot update` / `build`, and each boot (`x86sim aot maintain`, from the boot once the
 //!   phone is idle): `collect` below, and at boot first a heal: if the image the current table names is missing it
 //!   is assembled from the chunks that are up to date (seconds), instead of every process translating live.
@@ -93,8 +95,8 @@ pub fn app_prune(p: &Paths, cfg: &Config, data: Option<&Path>, workers: usize) -
     transact(p, cfg, Job::Prune(data), vec![], workers)
 }
 
-fn transact(p: &Paths, cfg: &Config, job: Job, only: Vec<String>, workers: usize) -> Result<String> {
-    let _lock = Lock::acquire(&aot::jc_lock_path(p), "the AOT cache")?;
+/// A copy of the placement table to edit: (its dir, the copy)
+fn stage_table(p: &Paths) -> Result<(PathBuf, PathBuf)> {
     p.ensure_table()?;
     let stage = p.aot.join("stage");
     let _ = std::fs::remove_dir_all(&stage);
@@ -103,6 +105,38 @@ fn transact(p: &Paths, cfg: &Config, job: Job, only: Vec<String>, workers: usize
     if p.placement().exists() {
         std::fs::copy(p.placement(), &staged)?;
     }
+    Ok((stage, staged))
+}
+
+/// From here on every process that starts finds the staged table and the image named for it.
+fn commit(p: &Paths, staged: &Paths, image: &str) -> Result<()> {
+    std::fs::rename(staged.placement(), p.placement()).context("committing the placement table")?;
+    aot::drop_other_images(p, image);
+    let _ = std::fs::remove_dir_all(p.aot.join("stage"));
+    Ok(())
+}
+
+/// For an update while installs leave the image alone (X86SIM_APP_AOT unset): `build` on a table without the rows that
+/// earlier installs left, which becomes the current one with its image. None: there are none.
+pub fn without_apps(p: &Paths, cfg: &Config, build: impl FnOnce(&Paths) -> Result<Progress>) -> Result<Option<Progress>> {
+    if crate::apps::app_aot_mode() != crate::apps::AppAot::Off || !discover::read_placement(&p.placement()).iter().any(|r| r.key.starts_with("Containers/")) {
+        return Ok(None);
+    }
+    let (stage, _) = stage_table(p)?;
+    let sp = Paths::staged(&p.jc, &stage);
+    let r = crate::placement::place_apps(&stage, &p.jc, Job::Clear, &mut |l| eprintln!("{l}")).map_err(Into::into).and_then(|_| build(&sp));
+    let name = image_for(cfg, &sp.placement())?;
+    if matches!(&r, Ok(b) if b.state == "done") && p.jc.join(&name).exists() {
+        commit(p, &sp, &name)?;
+    } else {
+        let _ = std::fs::remove_dir_all(&stage);
+    }
+    r.map(Some)
+}
+
+fn transact(p: &Paths, cfg: &Config, job: Job, only: Vec<String>, workers: usize) -> Result<String> {
+    let _lock = Lock::acquire(&aot::jc_lock_path(p), "the AOT cache")?;
+    let (stage, staged) = stage_table(p)?;
     let is_install = matches!(job, Job::Install(_));
     // its lines go to the install log (stdout's last line is the result)
     let placed = crate::placement::place_apps(&stage, &p.jc, job, &mut |l| eprintln!("{l}"));
@@ -147,10 +181,7 @@ fn transact(p: &Paths, cfg: &Config, job: Job, only: Vec<String>, workers: usize
     let old_rows: HashSet<String> = discover::read_placement(&p.placement()).into_iter().map(|x| format!("{:x} {}", x.addr, x.key)).collect();
     let new_rows: HashSet<String> = discover::read_placement(&staged).into_iter().map(|x| format!("{:x} {}", x.addr, x.key)).collect();
     let changed: HashSet<String> = old_rows.symmetric_difference(&new_rows).filter(|r| r.contains(" Containers/")).filter_map(|r| r.rsplit('/').next().map(String::from)).collect();
-    // commit: from here on every process that starts finds the new table and the image named for it
-    std::fs::rename(&staged, p.placement()).context("committing the placement table")?;
-    aot::drop_other_images(p, &name);
-    let _ = std::fs::remove_dir_all(&stage);
+    commit(p, &sp, &name)?;
     let r = r.unwrap();
     match collect_with(p, cfg, false, &changed) {
         Ok(c) => eprintln!("x86sim-aot: {c}"),
@@ -426,7 +457,7 @@ pub fn maintain(p: &Paths, cfg: &Config) -> Result<String> {
     }
     // this phone's app chunks that a failed install left out (or an app placed without an image): built now, into
     // the image of the current placement (its key does not change)
-    if has_local_app(&p.placement(), cfg.device.as_deref()) {
+    if crate::apps::app_aot_mode() != crate::apps::AppAot::Off && has_local_app(&p.placement(), cfg.device.as_deref()) {
         let plan = aot::plan(p, cfg)?;
         let st = plan.status(p);
         let apps: Vec<String> = st.chunks.iter().filter(|c| c.kind == crate::discover::Kind::App && !matches!(c.state.as_str(), "up-to-date" | "failed")).map(|c| c.name.clone()).collect();

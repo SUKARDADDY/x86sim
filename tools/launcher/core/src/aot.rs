@@ -1128,7 +1128,11 @@ pub fn build(p: &Paths, cfg: &Config, opts: &BuildOpts, on_progress: &mut dyn Fn
         bail!("{why}");
     }
     let _lock = Lock::acquire(&jc_lock_path(p), "the AOT cache")?;
-    let r = build_locked(p, cfg, opts, on_progress)?;
+    let without = if opts.measure { None } else { crate::appcache::without_apps(p, cfg, |sp| build_locked(sp, cfg, opts, on_progress))? };
+    let r = match without {
+        Some(r) => r,
+        None => build_locked(p, cfg, opts, on_progress)?,
+    };
     // AOT cache 1: every finished update collects what no image, placement or phone uses any more (appcache.rs)
     if r.state == "done" && !opts.measure && !p.is_staged() {
         if let Err(e) = crate::appcache::collect(p, cfg, true) {

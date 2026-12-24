@@ -129,6 +129,8 @@ pub enum Job<'a> {
     Install(&'a [PathBuf]),
     /// uninstall: drop the rows of files that exist on no phone (the uninstalling phone's data dir too)
     Prune(Option<&'a Path>),
+    /// drop every app's row
+    Clear,
 }
 
 /// Edits `<dir>/placement.txt` for an app install / uninstall; `jc` is the jitcache dir (its build names the shipped
@@ -161,7 +163,9 @@ pub fn place_apps(dir: &Path, jc: &Path, job: Job, say: &mut dyn FnMut(String)) 
             return true;
         }
         let files: Vec<PathBuf> = datas.iter().map(|d| d.join(&r.key)).filter(|p| p.is_file()).collect();
-        let why = if files.is_empty() {
+        let why = if matches!(job, Job::Clear) {
+            "app"
+        } else if files.is_empty() {
             "stale"
         } else if files.iter().all(|p| vm_span(p, true).is_none()) {
             "no-code"
@@ -251,7 +255,7 @@ pub fn place_apps(dir: &Path, jc: &Path, job: Job, say: &mut dyn FnMut(String)) 
         changed = true;
     }
     if !changed {
-        say(format!("placeapp: nothing to {}", if matches!(job, Job::Prune(_)) { "prune" } else { "place" }));
+        say(format!("placeapp: nothing to {}", if matches!(job, Job::Install(_)) { "place" } else { "prune" }));
         return Ok(false);
     }
     // rows stay in table order: existing ones keep their lines, new ones at the end
@@ -325,6 +329,22 @@ mod tests {
 
     fn row(addr: u64, slot: u64, key: &str) -> Placement {
         Placement { addr, slot, fsize: 0, mtime: 0, key: key.into() }
+    }
+
+    #[test]
+    fn clear_drops_every_app_and_nothing_else() {
+        let dir = crate::dev::testutil::tmp("placement-clear");
+        // (one app is still installed: an update drops its row too)
+        let app = dir.join("var/device-a/data/Containers/Bundle/Application/U/A.app/A");
+        std::fs::create_dir_all(app.parent().unwrap()).unwrap();
+        std::fs::write(&app, "").unwrap();
+        let system = row(LO, ALIGN, "usr/lib/dyld_sim");
+        let apps = [row(LO + 0x20000, ALIGN, "Containers/Bundle/Application/U/A.app/A"), row(LO + 0x40000, ALIGN, "Containers/Bundle/Application/V/B.app/B")];
+        write_table(&dir.join("placement.txt"), &[&[system.clone()][..], &apps].concat()).unwrap();
+        assert!(place_apps(&dir, &dir, Job::Clear, &mut |_| ()).unwrap());
+        assert_eq!(read_placement(&dir.join("placement.txt")).iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), [system.key.as_str()]);
+        assert!(!place_apps(&dir, &dir, Job::Clear, &mut |_| ()).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
