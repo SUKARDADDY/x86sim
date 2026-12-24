@@ -6,6 +6,7 @@ openurl answers given, the rest read for real). Issue #60 and its audit:
   - while a UI test's runner (<Target>-Runner.app, or any app with PlugIns/*.xctest) is alive, no app is reclaimed
   - an app LLDB attached to (its debug socket newer than the process) is not reclaimed
   - an app with the audio background mode is not reclaimed while it streams output (simaudio-out/<pid>)
+  - with memory to spare on the host, a background app is reclaimed after X86SIM_JETSAM_IDLE_HOT s
   - without a fresh openurl answer right before the kill, RunningBoard's old view alone kills nothing
   - openurl's "dump" lines are parsed per pid (`x86sim ctl jetsam --front`)
     tests/cli/jetsam-guards.py"""
@@ -43,13 +44,13 @@ START = time.time() - 600
 BG = (1, 4, 0)   # visible endowment, running, no visible scene: what #60's app read
 
 
-def sweeps(procs, answers, fresh=True, n=2, gap=11):
+def sweeps(procs, answers, fresh=True, n=2, gap=11, roomy=False):
     """n sweeps gap s apart over these processes ({dpid: (lpid, exe)}) and openurl answers ({dpid: (visible, task,
     scenes)}); returns the Linux pids killed"""
     front = {"front": None, "layout": None, "pids": {str(d): list(a) for d, a in answers.items()}, "dumps": {}}
     base = time.time()
     sc = {"sweeps": [{"now": base + i * gap, "procs": [[d, l, exe, START, 0.0] for d, (l, exe) in procs.items()],
-                      "susp": [], "jetsam": [], "front": front, "fresh": front if fresh else None} for i in range(n)]}
+                      "susp": [], "jetsam": [], "roomy": roomy, "front": front, "fresh": front if fresh else None} for i in range(n)]}
     path = os.path.join(T, "scenario.json")
     json.dump(sc, open(path, "w"))
     r = subprocess.run([X86SIM, "ctl", "jetsam", "--simulate", path], env=ENV, capture_output=True, text=True, timeout=30)
@@ -95,6 +96,9 @@ os.unlink(os.path.join(STATE, "simaudio-out", "5103"))
 check("background-audio app reclaimed once silent", sweeps({103: (5103, PLAYER)}, {103: (0, 3, 0)}) == {5103})
 open(os.path.join(STATE, "simaudio-out", "5101"), "w").close()
 check("app without the audio mode not kept by a stream", sweeps({101: (5101, UNDER_TEST)}, {101: BG}) == {5101})
+# memory to spare: the long grace
+check("app kept while the host has memory to spare", sweeps({101: (5101, UNDER_TEST)}, {101: BG}, roomy=True) == set())
+check("... and reclaimed after the long grace", sweeps({101: (5101, UNDER_TEST)}, {101: BG}, gap=601, roomy=True) == {5101})
 # 5. no fresh answer right before the kill: the old view alone kills nothing
 reset()
 check("no fresh openurl answer: not killed on the old view", sweeps({101: (5101, UNDER_TEST)}, {101: BG}, fresh=False) == set())

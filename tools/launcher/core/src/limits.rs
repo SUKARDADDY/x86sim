@@ -284,11 +284,20 @@ fn usage(lim: &Limits, claims: Claims, q: &Queue, run: &BTreeMap<String, u32>) -
     (live, counted)
 }
 
+fn meminfo_mb(key: &str) -> f64 {
+    let s = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    s.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':')?.split_whitespace().next()?.parse::<f64>().ok()).map_or(0.0, |k| k / 1024.0)
+}
+
 /// The host's MemAvailable (/proc/meminfo) in MB, 0 when unreadable; [`limits`]' gates read it through
 /// X86SIM_LIMITS_MEMAVAIL_MB (tests), a pool's sizing as it is
 pub fn mem_available_mb() -> f64 {
-    let s = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
-    s.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<f64>().ok()).map_or(0.0, |k| k / 1024.0)
+    meminfo_mb("MemAvailable")
+}
+
+/// More than half of the host's memory is available
+pub fn mem_spare() -> bool {
+    mem_avail() > meminfo_mb("MemTotal") / 2.0
 }
 
 fn mem_avail() -> f64 {

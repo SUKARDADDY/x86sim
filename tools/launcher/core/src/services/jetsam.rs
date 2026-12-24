@@ -7,6 +7,7 @@
 //!   runner lives, an app under LLDB, or an audio-mode app that streams. Going to the background touches the
 //!   memory-warning file (not on --status, nor for a UI service never seen in front);
 //! - UI services (Spotlight, DockFolderViewService) showing nothing, after UISVC s;
+//! - while the host has memory to spare (`World::roomy`), background apps and clean daemons only after IDLE_HOT s;
 //! - idle-exit daemons (tracked, clean, CPU-idle) after IDLE s, HOT ones after IDLE_HOT s while an app is in front or
 //!   the phone was touched lately; DEMAND daemons and .xpc services likewise; DIRTY_OK ones even dirty after DIRTY_IDLE s.
 //!
@@ -127,6 +128,8 @@ pub trait World {
     /// a Linux process's start (epoch s), 0 if gone
     fn start_of(&mut self, lpid: i64) -> f64;
     fn kill(&mut self, lpid: i64) -> bool;
+    /// the host has memory to spare: what an app launch would start again is kept longer
+    fn roomy(&mut self) -> bool;
 }
 
 /// X86SIM_JETSAM_<knob> and its default
@@ -169,6 +172,8 @@ pub struct Config {
     udid: Option<String>,
     /// sim.env's X86SIM_A64_DEBUG_DIR (None: this user's run dir)
     dbg_dir: Option<String>,
+    /// the phone or all phones together have a memory cap: the host's free memory says nothing then
+    capped: bool,
     /// simaudio marks each process with an output stream open
     audio_out: PathBuf,
     /// parked executables (X86SIM_A64_SLIM_PARK) hold next to no memory
@@ -218,6 +223,7 @@ impl Config {
             dirty_ok: set_of("DIRTY", DIRTY_OK),
             udid: simenv("SIMULATOR_UDID"),
             dbg_dir: simenv("X86SIM_A64_DEBUG_DIR"),
+            capped: ["X86SIM_MEM_MAX", "X86SIM_TOTAL_MEM_MAX"].iter().any(|k| cfg.get(*k).is_some_and(|v| !v.is_empty())),
             audio_out: PathBuf::from(env("X86SIM_STATE").unwrap_or_default()).join("simaudio-out"),
             parked: park.trim().split(',').filter(|k| !k.is_empty()).map(str::to_string).collect(),
             apps_need_suspension: false,
@@ -245,6 +251,7 @@ impl Config {
             dirty_ok: set_of("DIRTY", DIRTY_OK),
             udid: None,
             dbg_dir: None,
+            capped: false,
             audio_out: dir.join("audio-out"),
             parked: vec![],
             apps_need_suspension: true,
@@ -565,6 +572,10 @@ impl World for Live {
         // SAFETY: kill(2) has no memory preconditions
         i32::try_from(lpid).is_ok_and(|p| p > 0 && unsafe { libc::kill(p, libc::SIGKILL) } == 0)
     }
+
+    fn roomy(&mut self) -> bool {
+        !self.cfg.capped && crate::limits::mem_spare()
+    }
 }
 
 // ---- a retail device ----
@@ -638,6 +649,10 @@ impl World for Retail {
         // a process of this device only
         // SAFETY: kill(2) has no memory preconditions
         self.in_cgroup(lpid) && i32::try_from(lpid).is_ok_and(|p| p > 0 && unsafe { libc::kill(p, libc::SIGKILL) } == 0)
+    }
+
+    fn roomy(&mut self) -> bool {
+        false
     }
 }
 
@@ -883,7 +898,7 @@ impl Jetsam {
     /// One sweep: reclaims what is due (status: prints what would be and when). Returns the Linux pids killed.
     pub fn sweep(&mut self, w: &mut dyn World, verbose: bool, status: bool) -> Vec<i64> {
         let now = w.now();
-        let (susp, js, procs) = (w.marks(false), w.marks(true), w.procs());
+        let (susp, js, procs, roomy) = (w.marks(false), w.marks(true), w.procs(), w.roomy());
         self.came_back(&procs);
         if !status {
             for l in self.watch(&procs, now) {
@@ -956,7 +971,7 @@ impl Jetsam {
                 (_, true) => "LAST",
                 _ => "APP",
             };
-            let base = self.cfg.k(knob);
+            let base = self.cfg.k(knob).max(if roomy && !st.uisvc { self.cfg.k("IDLE_HOT") } else { 0.0 });
             let g = self.grace(&r.exe, base);
             // touched or typed while this app was in front: kept INPUT s
             let used = inp != 0.0 && now - inp < self.cfg.k("INPUT") && st.fg_seen >= inp - 2.0 * POLL;
@@ -1030,7 +1045,7 @@ impl Jetsam {
             }
             // clean since its last dirty flip and since it was seen idle
             let since = jm.0.max(*st.clean.get_or_insert(now));
-            let base = match (dirty & 4 != 0, fg_app || tests_active || (self.cfg.hot.contains(name) && warm)) {
+            let base = match (dirty & 4 != 0, fg_app || tests_active || roomy || (self.cfg.hot.contains(name) && warm)) {
                 (true, _) => self.cfg.k("DIRTY_IDLE").max(if fg_app { self.cfg.k("IDLE_HOT") } else { 0.0 }),
                 (false, true) => self.cfg.k("IDLE_HOT"),
                 (false, false) => self.cfg.k("IDLE"),
@@ -1121,6 +1136,8 @@ struct Sweep {
     #[serde(default)]
     start_of: HashMap<String, f64>,
     #[serde(default)]
+    roomy: bool,
+    #[serde(default)]
     status: bool,
     #[serde(default)]
     verbose: bool,
@@ -1166,6 +1183,10 @@ impl World for Simulated {
     fn kill(&mut self, lpid: i64) -> bool {
         self.killed.push(lpid);
         true
+    }
+
+    fn roomy(&mut self) -> bool {
+        self.s.roomy
     }
 }
 
