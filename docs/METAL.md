@@ -136,8 +136,8 @@ More mtlvk diagnostics (all in mtlvk's environment, i.e. the launcher's; off whe
   passes, the draws whose fragment function is named (exactly) in the list.
 - `MTLVK_MIRROR_CHANGED=0`: a mirror is copied whole to the GPU before a command buffer and back after it, not only the
   words the CPU or the GPU changed.
-- `MTLVK_MIRROR_THREADS=<n>` (default 4): a mirror of 2 MB or more is copied back on this many threads (a full iPhone
-  screen, 12.7 MB: 3.5 -> 1.9 ms a frame on Dozen); 1 copies on the completion thread alone.
+- `MTLVK_MIRROR_THREADS=<n>` (default 4): a mirror of 2 MB or more is looked through on this many threads for what the
+  CPU changed, before a command buffer. The copy back is made on the completion thread alone.
 - `MTLVK_OCCLUSION_HACK` (test, visionOS): pipelines whose fragment function is none, `fsOcclusion` or
   `fragmentShaderClearAll` write no colour (RealityKit's fsOcclusion writes only a sample mask; Vulkan leaves the
   attachment undefined, NVIDIA showed black).

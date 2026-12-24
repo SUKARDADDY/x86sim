@@ -687,17 +687,6 @@ static bool lazy_hold(struct disp* D, SFBSwapchainRef sc, IOSurfaceRef s, uint64
 	return true;
 }
 
-// A frame is copied into the ring in COPY_SLICES slices at once (on the global queue's threads): an iPhone 17 Pro's
-// 12.2 MB took 1.55 ms in one memcpy on a WSL 2 host, 0.95 ms in four (#693).
-#define COPY_SLICES 4
-static void copy_frame(char* dst, const char* src, size_t n) {
-	if (n < (4u << 20)) { memcpy(dst, src, n); return; }
-	size_t part = ((n / COPY_SLICES) + 4095) & ~(size_t)4095;
-	dispatch_apply(COPY_SLICES, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) {
-		size_t at = i * part;
-		if (at < n) memcpy(dst + at, src + at, at + part <= n ? part : n - at);
-	});
-}
 // synced: every command buffer committed before the present's SwapSubmit has completed, so the surface's pages hold
 // the frame and IOSurfaceLock's wait for its GPU work (host/iosurfaced, GitHub #309) has nothing to wait for. The
 // lock is then skipped: with the unlock it is two round trips to iosurfaced, 1.45 of the 3.0 ms a copy took on a WSL 2
@@ -734,7 +723,8 @@ static void dump(SFBSwapchainRef sc, IOSurfaceRef s, uint64_t submit_ns, bool sy
 		struct ring_slot* rs = &ring->slots[slot];
 		atomic_store_explicit(&rs->seq, 0, memory_order_relaxed);
 		atomic_thread_fence(memory_order_release);
-		copy_frame((char*)ring + RING_HDR + slot * ring_slot_bytes, IOSurfaceGetBaseAddress(s), (size_t)stride * h);
+		// in one piece: four threads at once have the 12 MB of an iPhone 0.4 ms sooner, for over twice the processor time
+		memcpy((char*)ring + RING_HDR + slot * ring_slot_bytes, IOSurfaceGetBaseAddress(s), (size_t)stride * h);
 		rs->time_ns = wall_ns(); rs->width = w; rs->height = h; rs->stride = stride;
 		{ uint64_t age = submit_ns ? (now_ns() - submit_ns) / 1000 : 0; rs->age_us = age > 0xffffffffu ? 0xffffffffu : (uint32_t)age; }
 		ring->width = w; ring->height = h; ring->stride = stride;
