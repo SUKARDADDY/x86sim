@@ -991,6 +991,11 @@ pub fn make(dev: &Path, jobs: &[String], env: &Env) -> Result<String> {
     // two glibc malloc arenas for libarm64jit's process (one per thread kept tens of MB of freed JIT metadata)
     sim.put("GLIBC_TUNABLES", ["glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=1048576"].into_iter().chain(env.val("A64_GLIBC_TUNABLES_EXTRA")).collect::<Vec<_>>().join(":"));
     sim.put("SIMFB_RING", ring.clone());
+    // Core Animation without its generic shaders, as a retail Mac (retail/run.rs `gpu_env`): on a first start the render
+    // server's first frame waited up to 8 s for one on Intel's Direct3D 12 driver. iOS only: not tried on the others
+    if platform == Platform::Ios {
+        sim.put("CA_DISABLE_GENERIC_SHADERS", "1".into());
+    }
     // libarm64jit's debug stub and profiler requests: the host's run dir, where the tools look
     sim.put("X86SIM_A64_DEBUG_DIR", env.val("X86SIM_A64_DEBUG_DIR").map(String::from).unwrap_or_else(|| crate::rundir::run_dir().display().to_string()));
     // launchd jobs only see Bootstrap.Child: the JIT's flags and its scratch dir go through it, and libsimshim's Metal
