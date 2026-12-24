@@ -295,9 +295,9 @@ pub fn mem_available_mb() -> f64 {
     meminfo_mb("MemAvailable")
 }
 
-/// More than half of the host's memory is available
-pub fn mem_spare() -> bool {
-    mem_avail() > meminfo_mb("MemTotal") / 2.0
+/// The host's available memory and all it has, MB
+pub fn mem_free_of_total() -> (f64, f64) {
+    (mem_avail(), meminfo_mb("MemTotal"))
 }
 
 fn mem_avail() -> f64 {

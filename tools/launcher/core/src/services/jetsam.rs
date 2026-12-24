@@ -345,12 +345,12 @@ pub fn front_state(path: &Path, newer_than: f64) -> Option<Front> {
     (now() - mt <= 3.0 * FRONT_EVERY && mt >= newer_than).then(|| parse_front(&String::from_utf8_lossy(&text)))
 }
 
-/// The memory in a cgroup that only a kill or swap frees is under half of its cap, or it has none
-fn under_half_of_cap(cg: &Path) -> bool {
-    let Ok(max) = crate::fsx::read(&cg.join("memory.max")).trim().parse::<f64>() else { return true };
+/// The memory in a cgroup that only a kill or swap frees, and its cap (None: it has none), MB
+fn used_of_cap(cg: &Path) -> Option<(f64, f64)> {
+    let max: f64 = crate::fsx::read(&cg.join("memory.max")).trim().parse().ok()?;
     let stat = crate::fsx::read(&cg.join("memory.stat"));
     let used: f64 = stat.lines().filter_map(|l| l.strip_prefix("anon ").or(l.strip_prefix("shmem "))?.parse::<f64>().ok()).sum();
-    used < max / 2.0
+    Some((used / 1048576.0, max / 1048576.0))
 }
 
 fn proc_pids() -> Vec<String> {
@@ -402,13 +402,15 @@ pub struct Live {
     full_t: f64,
     /// the container was not found past the first NS_KEEP s (logged once)
     ns_missing: bool,
+    /// `roomy`'s last answer and how many caps it saw (logged when either changes)
+    room: Option<(bool, usize)>,
 }
 
 impl Live {
     pub fn new(cfg: Config, start: f64) -> Live {
         let up: f64 = std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split_whitespace().next()?.parse().ok()).unwrap_or(0.0);
         let clk = crate::boot::proc::hz();
-        Live { cfg, boot: now() - up, clk, start, ns: None, ns_t: 0.0, cg: None, server: None, full_t: 0.0, ns_missing: false }
+        Live { cfg, boot: now() - up, clk, start, ns: None, ns_t: 0.0, cg: None, server: None, full_t: 0.0, ns_missing: false, room: None }
     }
 
     /// The pid namespace of this prefix's container (most of its darlingserver's children are in it: several phones'
@@ -580,8 +582,16 @@ impl World for Live {
     }
 
     fn roomy(&mut self) -> bool {
+        let (free, total) = crate::limits::mem_free_of_total();
         // the phone's cap (X86SIM_MEM_MAX: every phone has one) and all phones' together (X86SIM_TOTAL_MEM_MAX, their slice)
-        crate::limits::mem_spare() && self.cg.iter().flat_map(|d| d.ancestors().take(2)).all(under_half_of_cap)
+        let caps: Vec<(f64, f64)> = self.cg.iter().flat_map(|d| d.ancestors().take(2)).filter_map(used_of_cap).collect();
+        let roomy = free > total / 2.0 && caps.iter().all(|(used, cap)| *used < cap / 2.0);
+        if self.room.replace((roomy, caps.len())) != Some((roomy, caps.len())) {
+            let caps: String = caps.iter().map(|(used, cap)| format!(", phone {used:.0} of its {cap:.0} MB cap")).collect();
+            let app = self.cfg.k("APP").max(if roomy { self.cfg.k("IDLE_HOT") } else { 0.0 });
+            info!("host {free:.0} of {total:.0} MB free{caps}: background apps stay {app:.0} s");
+        }
+        roomy
     }
 }
 
@@ -1437,18 +1447,17 @@ mod tests {
     }
 
     #[test]
-    fn room_under_a_memory_cap() {
+    fn memory_used_of_a_cap() {
         let d = std::env::temp_dir().join(format!("x86sim-cap-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let room = |max: &str, anon: u64| {
+        let used = |max: &str, anon: u64| {
             std::fs::write(d.join("memory.max"), max).unwrap();
             // the page cache does not count: the kernel drops it by itself
             std::fs::write(d.join("memory.stat"), format!("anon {anon}\nfile 11000000000\nshmem 100000000\nanon_thp 9000000000\n")).unwrap();
-            under_half_of_cap(&d)
+            used_of_cap(&d).map(|(used, cap)| (used as u64, cap as u64))
         };
-        assert!(room("12884901888\n", 1_900_000_000), "a phone with three apps under the default cap");
-        assert!(!room("12884901888\n", 6_400_000_000));
-        assert!(room("max\n", 6_400_000_000));
+        assert_eq!(used("12884901888\n", 1_900_000_000), Some((1907, 12288)));
+        assert_eq!(used("max\n", 1_900_000_000), None);
         std::fs::remove_dir_all(d).unwrap();
     }
 }
