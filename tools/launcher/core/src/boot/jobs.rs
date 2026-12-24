@@ -227,6 +227,10 @@ const MIN: &str = "com.apple.cfprefsd.xpc.daemon com.apple.cfprefsd.xpc.daemon.s
 // com.apple.generativeexperiences.ExternalProviderService. Without it, opening Settings -> Siri caused Preferences'
 // GenerativePartnerService to busy-retry the lookup ~1000/s with no backoff (~115% CPU in Preferences, flooding logd).
 // modelmanagerd, modelcatalogd and dasd stay gated behind X86SIM_FM_RELAY below.
+// splashboardd (iOS; on demand, pressured exit, as on the other platforms): draws the launch screen SpringBoard shows until
+// an app has drawn. Without it every app opened as a black window until its first frame, seconds under the JIT. Photos,
+// Calendar, Maps and Safari still do, as in Apple's simulators: SplashBoard refuses their launch storyboards, which the
+// runtime's code signatures do not seal (errSecCSBadResource; hasKnownBadLaunchImage in FrontBoard's applicationState.db).
 const UI: &str = "com.apple.installcoordinationd com.apple.mobiletimerd com.apple.backboardd com.apple.SpringBoard
     com.apple.sleepd com.apple.TextInput.kbd com.apple.FileCoordination com.apple.usernotificationsd
     com.apple.InputUI com.apple.assistantd com.apple.assetsd com.apple.photos.ImageConversionService
@@ -250,7 +254,7 @@ const UI: &str = "com.apple.installcoordinationd com.apple.mobiletimerd com.appl
     com.apple.shazamd com.apple.backgroundassets.user com.apple.merchantd com.apple.itunescloudd
     com.apple.sensorkitd com.apple.biomed com.apple.WebBookmarks.webbookmarksd com.apple.intelligencecontextd
     com.apple.akd com.apple.appstored com.apple.eligibilityd com.apple.ShortcutsUI com.apple.ClockAngel
-    com.apple.audio.systemsoundserver-simd com.apple.generativeexperiencesd";
+    com.apple.audio.systemsoundserver-simd com.apple.generativeexperiencesd com.apple.splashboardd";
 // eligibilityd (iOS since xctest-parity, as visionOS below): runs at boot until it has written
 // /var/db/eligibilityd/eligibility.plist (KeepAlive PathState), then exits, as in Apple's simulators. Without the file
 // every app's (and hosted test's) os_eligibility read logged "[library] load_eligibility_plist: Failed to open
@@ -616,9 +620,9 @@ mod tests {
             }
         }
         // on every platform: system sounds, notification sounds (AudioToolbox's system sound server); #734: AppIntents'
-        // relevant entities (CascadeSets' relay in biomed)
+        // relevant entities (CascadeSets' relay in biomed); apps' launch screens (splashboardd)
         for p in ["ios", "tvos", "watchos", "xros"] {
-            for j in ["com.apple.audio.systemsoundserver-simd", "com.apple.biomed"] {
+            for j in ["com.apple.audio.systemsoundserver-simd", "com.apple.biomed", "com.apple.splashboardd"] {
                 assert!(list(p, "arm64", "std", false, false).contains(&j.into()), "{p} {j}");
             }
         }
