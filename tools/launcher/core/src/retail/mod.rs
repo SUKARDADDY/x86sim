@@ -266,6 +266,26 @@ fn installed(x86sim: &Path, name: &str) -> Option<PathBuf> {
     [x86sim.parent().map(Path::to_path_buf), payload].into_iter().flatten().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
+/// The whole retail build is here (build/retail.sh): also the guest's helpers (guest/), without which a device has no DNS, no
+/// installer and no sound. The AppImage has ikernel and fwprep only, so it offers no retail devices and fetches no firmware;
+/// a device that exists goes on working.
+pub fn complete() -> bool {
+    has_helpers(&bin("ikernel"))
+}
+
+fn has_helpers(ikernel: &Path) -> bool {
+    ikernel.is_file() && ikernel.with_file_name("guest").is_dir()
+}
+
+/// The firmwares offered for new devices
+pub fn offered() -> &'static [Firmware] {
+    if complete() {
+        FIRMWARES
+    } else {
+        &[]
+    }
+}
+
 /// Where a firmware's saved translations go (ikernel --jit-cache): the scratch, as a runtime's JIT cache
 /// (`sim::jc_for`); shared by every device of the firmware. One per rendering: ikernel patches the shared cache's code
 /// differently for the GPU than for software rendering
@@ -505,6 +525,9 @@ pub fn fetch(fw: &Firmware, out: &mut dyn std::io::Write) -> Result<()> {
         writeln!(out, "{} ({}) is already prepared: {}", fw.model, fw.os(), fw.root().display())?;
         return Ok(());
     }
+    if !complete() {
+        bail!("retail devices need the whole retail build, which this x86Sim does not have (the AppImage has a part of it): `make retail` in a checkout (docs/RETAIL.md)");
+    }
     let fwprep = bin("fwprep");
     let ikernel = bin("ikernel");
     for b in [&fwprep, &ikernel] {
@@ -586,6 +609,18 @@ pub fn delete(fw: &Firmware) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retail_is_complete_with_the_guest_helpers_only() {
+        let t = crate::dev::testutil::tmp("retail-complete");
+        let ikernel = t.join("ikernel");
+        assert!(!has_helpers(&ikernel));
+        std::fs::write(&ikernel, "").unwrap();
+        assert!(!has_helpers(&ikernel));
+        std::fs::create_dir(t.join("guest")).unwrap();
+        assert!(has_helpers(&ikernel));
+        std::fs::remove_dir_all(t).unwrap();
+    }
 
     #[test]
     fn programs_of_an_appimage_payload() {
