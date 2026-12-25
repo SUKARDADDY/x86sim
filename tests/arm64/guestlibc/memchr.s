@@ -1,39 +1,33 @@
-// void *_platform_memchr(const void *s, int c, size_t n): aligned 16-byte loads; after 256 bytes the rest -> native
-	cbz x2, 4f
-	dup v2.16b, w1
-	and x8, x0, #~15
-	ldr q0, [x8]
-	cmeq v0.16b, v0.16b, v2.16b
+// void *_platform_memchr(const void *s, int c, size_t n)
+	cbz x2, 9f
+	dup v1.16b, w1
+	bic x9, x0, #15
+	ldr q0, [x9]
+	lsl x8, x0, #2
+	cmeq v0.16b, v0.16b, v1.16b
 	shrn v0.8b, v0.8h, #4
-	fmov x9, d0
-	lsl x10, x0, #2
-	lsr x9, x9, x10
-	lsl x9, x9, x10
-	adds x11, x0, x2
-	csinv x11, x11, xzr, cc
-	mov x12, #16
-	cbnz x9, 2f
-1:	add x8, x8, #16
-	cmp x8, x11
-	b.hs 4f
-	sub x12, x12, #1
-	cbz x12, 3f
-	ldr q0, [x8]
-	cmeq v0.16b, v0.16b, v2.16b
+	fmov x10, d0
+	lsr x10, x10, x8
+	cbnz x10, 2f
+	sub x9, x9, x0
+1:	add x9, x9, #16
+	cmp x9, x2
+	b.hs 9f
+	ldr q0, [x0, x9]
+	cmeq v0.16b, v0.16b, v1.16b
 	shrn v0.8b, v0.8h, #4
-	fmov x9, d0
-	cbz x9, 1b
-2:	sub x10, x9, #1
-	bic x10, x10, x9
+	fmov x10, d0
+	cbz x10, 1b
+	rbit x10, x10
 	clz x10, x10
-	add x8, x8, #16
-	sub x0, x8, x10, lsr #2
-	cmp x0, x11
+	add x10, x9, x10, lsr #2
+	b 3f
+2:	rbit x10, x10
+	clz x10, x10
+	lsr x10, x10, #2
+3:	cmp x10, x2
+	add x0, x0, x10
 	csel x0, x0, xzr, lo
 	ret
-3:	mov x0, x8
-	sub x2, x11, x8
-	svc #0
-	ret
-4:	mov x0, #0
+9:	mov x0, #0
 	ret

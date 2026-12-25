@@ -87,6 +87,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 // Loading still checks what can be checked: the prelude size and handler layout, reloc kinds, the image UUID.
 // History (newest first):
 //   0x1xxx: our own translator (github.com/SUKARDADDY/dynarmic). The low byte is the version above it was put on.
+//   0x1357 memmove, bzero and memchr of guestlibc.cpp are ours; strcmp and strncmp look at the first byte before the rest
 //   0x1157 a block's ways out while it is not linked lie in cold areas, entries are not aligned, an image block runs on into
 //        the one behind it without a jump; A64JitState laid out anew (halt check, return table and dispatch mask are disp8)
 //   0x1057 ten pinned guest registers (r8 - r11, rdi, rsi too), values computed in them; accesses folded to
@@ -147,7 +148,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x00001157ull;
+constexpr u64 kCodegenVersion = 0x00001357ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).

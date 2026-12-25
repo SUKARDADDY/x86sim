@@ -1,5 +1,10 @@
 // int _platform_strncmp(const char *a, const char *b, size_t n): as strcmp; a difference behind n does not count
 	cbz x2, 4f
+	ldrb w3, [x0]
+	ldrb w4, [x1]
+	cmp w3, w4
+	b.ne 5f
+	cbz w3, 4f
 1:	orr x4, x0, x1
 	and x4, x4, #0xfff
 	cmp x4, #0xff0

@@ -1,4 +1,10 @@
-// int _platform_strcmp(const char *a, const char *b): 16 bytes at a time while neither load can cross a page, else one
+// int _platform_strcmp(const char *a, const char *b): the first byte (most calls end there), then 16 bytes at a time while
+// neither load can cross a page, else one
+	ldrb w2, [x0]
+	ldrb w3, [x1]
+	cmp w2, w3
+	b.ne 4f
+	cbz w2, 4f
 1:	orr x4, x0, x1
 	and x4, x4, #0xfff
 	cmp x4, #0xff0
@@ -28,5 +34,5 @@
 	cmp w2, #1
 	ccmp w2, w3, #0, hs
 	b.eq 1b
-	sub w0, w2, w3
+4:	sub w0, w2, w3
 	ret

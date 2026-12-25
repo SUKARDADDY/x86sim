@@ -1,11 +1,10 @@
 // Speed 6: arm64 versions of the hottest pure libsystem_platform exports, run as guest code under the JIT instead of
 // an svc to Darling's x86 libsystem. An svc round trip costs ~40-60 ns (leaves the JIT's run loop, X86SIM_A64_SVCBENCH);
-// these take ~5-15 ns for typical short strings. memmove/bzero hand sizes >= 256 bytes to the native function, memset (780K
-// calls of 0 to 7 bytes in a Photos launch) those above 1 KB, memchr what is
-// left after 256 (the `svc #0` in their code is patched to that thunk). Preferences calls these ~50M times in a Settings open.
+// these take ~5-15 ns for typical short strings. memmove, bzero and memset hand sizes above 1 KB to the native function (the
+// `svc #0` in their code is patched to that thunk). An app calls these 2 to 5 million times in its first 14 s: 5 to 15 ms.
 // 16 bytes at a time: cmeq + shrn #4 gives a 64-bit mask with 4 bits per byte. Its lowest set bit is found with sub / bic / clz,
-// not rbit / clz: the translator writes rbit out in shifts and masks.
-// Sources: tests/arm64/guestlibc/*.s (llvm-mc -triple=aarch64), at most 64 words each. X86SIM_A64_GUEST_LIBC=0 keeps every one
+// not rbit / clz, in the functions with short results: the translator writes rbit out in shifts and masks.
+// Sources: tests/arm64/guestlibc/*.s (llvm-mc -triple=aarch64), at most kGuestFnWords each. X86SIM_A64_GUEST_LIBC=0 keeps every one
 // native; X86SIM_A64_GUESTLIB_TEST=1 compares them with glibc and exits.
 #include "a64.h"
 #include "guest_strings.h"
@@ -22,20 +21,24 @@
 namespace a64 {
 
 static const uint32_t kMemmove[] = {
-    0x8b020024u, 0x8b020005u, 0xf100405fu, 0x54000443u, 0xf100805fu, 0x540000c8u, 0x3dc00020u, 0x3cdf0081u,
-    0x3d800000u, 0x3c9f00a1u, 0xd65f03c0u, 0xf104005fu, 0x540005c2u, 0xad400420u, 0xad7f0c82u, 0xf101005fu,
-    0x54000589u, 0xd1008042u, 0xcb010006u, 0xeb0200dfu, 0x54000123u, 0xaa0003e3u, 0xac810460u, 0xf1008042u,
-    0x54000069u, 0xadc10420u, 0x17fffffcu, 0xad3f0ca2u, 0xd65f03c0u, 0xd1008084u, 0xadbf0ca2u, 0xf1008042u,
-    0x54000069u, 0xadff0c82u, 0x17fffffcu, 0xad000400u, 0xd65f03c0u, 0x361800c2u, 0xf9400023u, 0xf85f8084u,
-    0xf9000003u, 0xf81f80a4u, 0xd65f03c0u, 0x361000c2u, 0xb9400023u, 0xb85fc084u, 0xb9000003u, 0xb81fc0a4u,
-    0xd65f03c0u, 0xb4000102u, 0xd341fc46u, 0x39400023u, 0x38666827u, 0x385ff084u, 0x39000003u, 0x38266807u,
-    0x381ff0a4u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u, 0xad000400u, 0xad3f0ca2u, 0xd65f03c0u,
+    0xf100405fu, 0x54000302u, 0x8b020029u, 0x8b02000au, 0x361800c2u, 0xf9400028u, 0xf85f8129u, 0xf9000008u,
+    0xf81f8149u, 0xd65f03c0u, 0x361000c2u, 0xb9400028u, 0xb85fc129u, 0xb9000008u, 0xb81fc149u, 0xd65f03c0u,
+    0xb4000102u, 0x39400028u, 0x385ff129u, 0x36080062u, 0x39400421u, 0x39000401u, 0x39000008u, 0x381ff149u,
+    0xd65f03c0u, 0xf100805fu, 0x54000108u, 0x8b020029u, 0x8b02000au, 0x3dc00020u, 0x3cdf0121u, 0x3d800000u,
+    0x3c9f0141u, 0xd65f03c0u, 0xf101005fu, 0x54000108u, 0x8b020029u, 0x8b02000au, 0xad400420u, 0xad7f0d22u,
+    0xad000400u, 0xad3f0d42u, 0xd65f03c0u, 0xf110005fu, 0x54000468u, 0x8b020029u, 0x8b02000au, 0xcb010008u,
+    0xeb02011fu, 0x54000203u, 0xad7e1524u, 0xad7f1d26u, 0xaa0003e9u, 0xd1010042u, 0xad400420u, 0xad410c22u,
+    0x91010021u, 0xad000520u, 0xad010d22u, 0x91010129u, 0xf1010042u, 0x54ffff28u, 0xad3e1544u, 0xad3f1d46u,
+    0xd65f03c0u, 0xad401424u, 0xad411c26u, 0xd1010042u, 0xad7f0520u, 0xad7e0d22u, 0xd1010129u, 0xad3f0540u,
+    0xad3e0d42u, 0xd101014au, 0xf1010042u, 0x54ffff28u, 0xad001404u, 0xad011c06u, 0xd65f03c0u, 0xd4000001u,
+    0xd65f03c0u,
 };
 static const uint32_t kBzero[] = {
-    0x8b010003u, 0xf100403fu, 0x54000163u, 0x6f00e400u, 0xf104003fu, 0x540002c2u, 0x3c9f0060u, 0xf1004021u,
-    0x54000240u, 0x3c810400u, 0xf100403fu, 0x54ffff68u, 0xd65f03c0u, 0x36180081u, 0xf900001fu, 0xf81f807fu,
-    0xd65f03c0u, 0x36100081u, 0xb900001fu, 0xb81fc07fu, 0xd65f03c0u, 0xb40000a1u, 0x3900001fu, 0x381ff07fu,
-    0x8b410403u, 0x3900007fu, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
+    0x8b010009u, 0xf100403fu, 0x540001e2u, 0x36180081u, 0xf900001fu, 0xf81f813fu, 0xd65f03c0u, 0x36100081u,
+    0xb900001fu, 0xb81fc13fu, 0xd65f03c0u, 0xb40000a1u, 0x3900001fu, 0x381ff13fu, 0x36080041u, 0x3900041fu,
+    0xd65f03c0u, 0xf100803fu, 0x54000082u, 0xa9007c1fu, 0xa93f7d3fu, 0xd65f03c0u, 0xf110003fu, 0x54000128u,
+    0x6f00e400u, 0xaa0003e8u, 0xd1008129u, 0xac810100u, 0xeb09011fu, 0x54ffffc3u, 0xad000120u, 0xd65f03c0u,
+    0xd4000001u, 0xd65f03c0u,
 };
 static const uint32_t kMemset[] = {
     0xf100045fu, 0x54000088u, 0x54000043u, 0x39000001u, 0xd65f03c0u, 0x4e010c20u, 0x8b020009u, 0xf100405fu,
@@ -45,10 +48,11 @@ static const uint32_t kMemset[] = {
     0xad000120u, 0xd65f03c0u, 0xd4000001u, 0xd65f03c0u,
 };
 static const uint32_t kStrcmp[] = {
-    0xaa010004u, 0x92402c84u, 0xf13fc09fu, 0x540002a8u, 0x3dc00000u, 0x3dc00021u, 0x6e218c01u, 0x4e201c21u,
-    0x4e209821u, 0x0f0c8421u, 0x9e660025u, 0xb5000085u, 0x91004000u, 0x91004021u, 0x17fffff2u, 0xd10004a4u,
-    0x8a250085u, 0xdac010a5u, 0xd2800204u, 0xcb450884u, 0x38646802u, 0x38646823u, 0x4b030040u, 0xd65f03c0u,
-    0x38401402u, 0x38401423u, 0x7100045fu, 0x7a432040u, 0x54fffc80u, 0x4b030040u, 0xd65f03c0u,
+    0x39400002u, 0x39400023u, 0x6b03005fu, 0x540003e1u, 0x340003c2u, 0xaa010004u, 0x92402c84u, 0xf13fc09fu,
+    0x540002a8u, 0x3dc00000u, 0x3dc00021u, 0x6e218c01u, 0x4e201c21u, 0x4e209821u, 0x0f0c8421u, 0x9e660025u,
+    0xb5000085u, 0x91004000u, 0x91004021u, 0x17fffff2u, 0xd10004a4u, 0x8a250085u, 0xdac010a5u, 0xd2800204u,
+    0xcb450884u, 0x38646802u, 0x38646823u, 0x4b030040u, 0xd65f03c0u, 0x38401402u, 0x38401423u, 0x7100045fu,
+    0x7a432040u, 0x54fffc80u, 0x4b030040u, 0xd65f03c0u,
 };
 
 // Perf 15: the next hottest platform calls of a cold Settings launch (strncmp ~820K, memchr ~210K, strchr ~210K;
@@ -58,18 +62,18 @@ static const uint32_t kStrcmp[] = {
 // Sources: tests/arm64/guestlibc/{strncmp,memchr,strchr,strnlen,unfair_lock,unfair_unlock}.s.
 // X86SIM_A64_GUEST_LOCKS=0 keeps the lock functions native.
 static const uint32_t kStrncmp[] = {
-    0xb4000482u, 0xaa010004u, 0x92402c84u, 0xf13fc09fu, 0x54000328u, 0x3dc00000u, 0x3dc00021u, 0x6e218c01u,
-    0x4e201c21u, 0x4e209821u, 0x0f0c8421u, 0x9e660025u, 0xb50000c5u, 0x91004000u, 0x91004021u, 0xf1004042u,
-    0x54fffe28u, 0x14000013u, 0xd10004a4u, 0x8a250085u, 0xdac010a5u, 0xd2800204u, 0xcb450884u, 0xeb02009fu,
-    0x54000182u, 0x38646803u, 0x38646824u, 0x4b040060u, 0xd65f03c0u, 0x38401403u, 0x38401424u, 0x7100047fu,
-    0x7a442060u, 0x540000a1u, 0xf1000442u, 0x54fffbc1u, 0x52800000u, 0xd65f03c0u, 0x4b040060u, 0xd65f03c0u,
+    0xb4000522u, 0x39400003u, 0x39400024u, 0x6b04007fu, 0x540004e1u, 0x34000483u, 0xaa010004u, 0x92402c84u,
+    0xf13fc09fu, 0x54000328u, 0x3dc00000u, 0x3dc00021u, 0x6e218c01u, 0x4e201c21u, 0x4e209821u, 0x0f0c8421u,
+    0x9e660025u, 0xb50000c5u, 0x91004000u, 0x91004021u, 0xf1004042u, 0x54fffe28u, 0x14000013u, 0xd10004a4u,
+    0x8a250085u, 0xdac010a5u, 0xd2800204u, 0xcb450884u, 0xeb02009fu, 0x54000182u, 0x38646803u, 0x38646824u,
+    0x4b040060u, 0xd65f03c0u, 0x38401403u, 0x38401424u, 0x7100047fu, 0x7a442060u, 0x540000a1u, 0xf1000442u,
+    0x54fffbc1u, 0x52800000u, 0xd65f03c0u, 0x4b040060u, 0xd65f03c0u,
 };
 static const uint32_t kMemchr[] = {
-    0xb4000482u, 0x4e010c22u, 0x927cec08u, 0x3dc00100u, 0x6e228c00u, 0x0f0c8400u, 0x9e660009u, 0xd37ef40au,
-    0x9aca2529u, 0x9aca2129u, 0xab02000bu, 0xda9f316bu, 0xd280020cu, 0xb5000169u, 0x91004108u, 0xeb0b011fu,
-    0x54000282u, 0xd100058cu, 0xb40001ccu, 0x3dc00100u, 0x6e228c00u, 0x0f0c8400u, 0x9e660009u, 0xb4fffee9u,
-    0xd100052au, 0x8a29014au, 0xdac0114au, 0x91004108u, 0xcb4a0900u, 0xeb0b001fu, 0x9a9f3000u, 0xd65f03c0u,
-    0xaa0803e0u, 0xcb080162u, 0xd4000001u, 0xd65f03c0u, 0xd2800000u, 0xd65f03c0u,
+    0xb40003c2u, 0x4e010c21u, 0x927cec09u, 0x3dc00120u, 0xd37ef408u, 0x6e218c00u, 0x0f0c8400u, 0x9e66000au,
+    0x9ac8254au, 0xb50001cau, 0xcb000129u, 0x91004129u, 0xeb02013fu, 0x54000222u, 0x3ce96800u, 0x6e218c00u,
+    0x0f0c8400u, 0x9e66000au, 0xb4ffff2au, 0xdac0014au, 0xdac0114au, 0x8b4a092au, 0x14000004u, 0xdac0014au,
+    0xdac0114au, 0xd342fd4au, 0xeb02015fu, 0x8b0a0000u, 0x9a9f3000u, 0xd65f03c0u, 0xd2800000u, 0xd65f03c0u,
 };
 static const uint32_t kStrchr[] = {
     0x4e010c22u, 0x927cec08u, 0x3dc00100u, 0x4e209801u, 0x6e228c00u, 0x4ea11c00u, 0x0f0c8400u, 0x9e660009u,
@@ -194,8 +198,8 @@ static int test_strings(const std::function<u64(const char *, u64, u64, u64)> &c
             }
         }
         s[len] = last;
-        // up to 300 bytes (256 and more are the native function's), overlapping in both directions
-        const size_t n = len < 100 ? len : 100 + random() % 200, off = random() % (n + 2);
+        // up to 1.2 KB (more than 1 KB is the native function's), overlapping in both directions
+        const size_t n = len < 100 ? len : 100 + random() % 1100, off = random() % (n + 2);
         uint8_t *lo = round & 1 ? a + kPage - gap - n - off : a + gap, *hi = lo + off;
         if (random() % 2) std::swap(lo, hi);
         for (size_t i = 0; i < kPage; i++) a[i] = (uint8_t)(i * 7 + i / 251 + round);
