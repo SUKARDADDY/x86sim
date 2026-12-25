@@ -91,6 +91,21 @@ pub fn read(p: impl AsRef<Path>) -> String {
     text(p).unwrap_or_default()
 }
 
+/// Reads a small virtual or status file (procfs, cgroupfs) with a 4 KiB initial buffer so zero-`st_size`
+/// files do not trigger `std::fs::read`'s 32 -> 64 -> 128 -> ... doubling read loop.
+pub(crate) fn read_small(p: impl AsRef<Path>) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(p).ok()?;
+    let mut buf = Vec::with_capacity(4096);
+    f.read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// [`read_small`] decoded as UTF-8, None when unreadable or invalid UTF-8
+pub(crate) fn read_small_text(p: impl AsRef<Path>) -> Option<String> {
+    String::from_utf8(read_small(p)?).ok()
+}
+
 /// An executable file (or a link to one)
 pub fn is_exe(p: &Path) -> bool {
     p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -144,5 +159,16 @@ mod tests {
         assert_eq!(copy_tree(&src, &h, How { hard_link: true, ..Default::default() }).unwrap(), 1);
         let (a, b) = (std::fs::metadata(src.join("sub/f")).unwrap(), std::fs::metadata(h.join("sub/f")).unwrap());
         assert_eq!((a.ino(), a.mode()), (b.ino(), b.mode()));
+    }
+
+    #[test]
+    fn read_small_reads_virtual_and_regular_files() {
+        let stat = read_small_text("/proc/self/stat").unwrap();
+        assert!(stat.starts_with(&format!("{} ", std::process::id())));
+        let t = crate::dev::tempdir(&crate::aot::scratch(), "fsx-read-small").unwrap();
+        let big = "a".repeat(8192);
+        std::fs::write(t.0.join("big"), &big).unwrap();
+        assert_eq!(read_small_text(t.0.join("big")).as_deref(), Some(big.as_str()));
+        assert_eq!(read_small(t.0.join("missing")), None);
     }
 }

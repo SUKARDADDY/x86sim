@@ -96,7 +96,7 @@ impl Proc {
     }
 
     fn file(&self, f: &str) -> Vec<u8> {
-        std::fs::read(format!("/proc/{}/{f}", self.0)).unwrap_or_default()
+        crate::fsx::read_small(format!("/proc/{}/{f}", self.0)).unwrap_or_default()
     }
 
     pub fn comm(&self) -> String {
