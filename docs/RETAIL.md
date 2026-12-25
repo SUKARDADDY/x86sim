@@ -439,7 +439,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says `iOS (retail)`, `--json` `"kind": "retail"`; `prune` not tried |
 | `firmware list`, `fetch`, `delete` | works | retail devices only |
 | `logs [label]` | works | the log files in the device's data: openurl's (the firmware's daemons log through logd, not into files: "A program's logs") |
-| `logs BUNDLEID` | not yet | group log, refused (exit 3): an app's os_log and its translator logs, which a retail device has not (see `log`) |
+| `logs BUNDLEID` | works | its os_log as on a simulator, through libsimshim's formatter (`--relaunch`, `--follow`; `launch --oslog`); its last crash from ikernel's log (the crash line, registers, frames not symbolicated, its last messages), where a simulator shows the translator's: the firmware's ReportCrash writes no report. Not: what logd stored (see `log`), and NSLog (neither in the formatter's file on a simulator: it does not go through os_log's functions) |
 | `erase`, `clone` | works | a copy of the device folder with its own UDID and, at its first boot, its own hardware identity; erase keeps both ([A device's copies](#a-devices-copies)) |
 | `ui`, `status_bar`, `pbcopy`, `pbpaste`, `keychain reset`, `locale` | works | through openurl in the device (devctl.m), the same answers; a new device's languages are `en` where the simulator's are `en-US`. A `status_bar` override outlives a reboot on a retail device (SystemStatus keeps it; `status_bar clear` ends it), not on a simulator |
 | `pbsync` | not yet | not tried: it needs the host's desktop clipboard (a display), which the test host had not; refused the same way on a simulator there |
@@ -482,7 +482,8 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `push`, `privacy`, `location`, `addmedia` | works | the same answers; `location` is the simulated location of locationd (CLSimulationManager), as on a simulator: iDroid's idroid-location hands locationd the boot's fix and is not asked again |
 | `bgtask`, `motion`, `camera`, `bluetooth`, `nfc`, `haptics`, `arkit` | not yet | group features: their libraries and host stand-ins are not built for real iOS |
 | `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
-| `log` | not yet | group log: the firmware has no `log` tool, and logd's store is not read |
+| `log stream --app` | works | the app relaunched with its os_log formatted into a file, as on a simulator |
+| `log stream`, `log show` | not yet | group log: the firmware has no `log` tool. A client of LoggingSupport (what Apple's `log` is) in the device was tried: logd's records there have no process image (UUID 0, no path) and the shared cache's format strings (`/private/var/db/uuidtext/dsc`) were never made, so every message reads `<compose failure>`; diagnosticd starts for a live stream but passes on nothing ("A program's logs") |
 | `pidof` | works | |
 | `debug`, `profile` | not yet | group debug: LLDB and the sampler work through libarm64jit; ikernel's dynarmic has its own |
 | `audio` | works | |
@@ -515,7 +516,7 @@ The firmware has no `log` tool, and launchd points daemons' and apps' stdout and
 fd 1 and 2 into ikernel's log (`var/run-a64-<device>/ikernel.log`, lines `[NAME PID fd N] ...`). With
 `OS_ACTIVITY_DT_MODE=1` in their environment their os_log and NSLog messages go there too, levels and
 categories included; ikernel adds a `--guest-env` to the programs `--only` names. `X86SIM_RETAIL_ARGS` passes the
-options to a boot:
+options to a boot (an app's own os_log needs none of this: `x86sim logs BUNDLEID --relaunch`, as on a simulator):
 
 ```sh
 X86SIM_RETAIL_ARGS="--only AppStore --guest-env OS_ACTIVITY_DT_MODE=1 --stdio-log AppStore" x86sim start <device>
@@ -525,6 +526,14 @@ X86SIM_RETAIL_ARGS="--only AppStore --guest-env OS_ACTIVITY_DT_MODE=1 --stdio-lo
 environment variable; its writes to fd 1 and 2 are copied all the same. launchd's own log is in the device's
 `volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log` (failed service lookups, spawns, exits);
 launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/disabled.plist`.
+
+What `log stream` / `log show` would need, as found with a LoggingSupport client in the device (OSLogEventStore /
+OSLogEventLiveStream, the classes Apple's `log` uses; entitlements com.apple.private.logging.diagnostic and .stream):
+logd stores every process's messages, but with no process image (its UUID all zeros, no path), so not even an app's
+own format strings are found, and the shared cache's (`/private/var/db/uuidtext/dsc/<UUID>`, which a device's
+logd makes from its cache) are not there: every message reads `<compose failure [shared UUID]>`. A live stream
+brings up diagnosticd, which passes on nothing in 10 s while an app logs every 2 s. Both are about what logd and
+diagnosticd get from ikernel (the senders' image information, the stream's notifications), not about the client.
 
 ## A Mac in use
 
