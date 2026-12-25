@@ -72,6 +72,12 @@ releases, which that xtool branch downloads) with its `llvm-project`, and dynarm
 `fmt`, `mcl`, `oaknut`, `robin-map`, `xbyak`, `zycore-c`, `zydis`): darlinghq/dynarmic is a fork of ours and its
 `.gitmodules` still names those x86sim copies, so upstream Darling's recursive clone needs them.
 
+Two more forks are not submodules. **`swift`** (swiftlang/swift): its `x86sim` branch is swift.org's release tag plus
+x86Sim's commits, and its workflow publishes the `swift-frontend` that `x86sim dev` installs (`[swift_frontend]` in
+`tools/dev/pins.toml`, release `swift-<version>-x86sim<N>`); it follows swift.org's releases, not `main`.
+**`omarchy-apple-dev`** (joshuaswarren/omarchy-apple-dev) is archived: it held the toolchain's work before
+`x86sim dev` took it over (`tools/dev/UPSTREAM.toml` records the upstream commit it was last compared with).
+
 Two forks are not submodules. **`vrooom`** (`git@github.com:x86sim/vrooom.git`, default branch `x86sim`; upstream
 `https://github.com/google/vrooom.git`, `main`) is the CPU Vulkan driver behind the GPU setting `vrooom`
 ([METAL.md](METAL.md#gpu-selection)): `build/vrooom.sh` fetches the commit it pins, so a change there takes effect here
