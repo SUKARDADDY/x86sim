@@ -1,6 +1,6 @@
 [submodule "external/darling"]
 	path = external/darling
-	url = git@github.com:x86sim/darling.git
+	url = https://github.com/SUKARDADDY/darling.git
 	branch = x86sim
 [submodule "external/metal2vulkan"]
 	path = external/metal2vulkan
@@ -9,7 +9,7 @@
 	sync = merge
 [submodule "external/dynarmic"]
 	path = external/dynarmic
-	url = git@github.com:x86sim/dynarmic.git
+	url = https://github.com/SUKARDADDY/dynarmic.git
 	branch = x86sim
 [submodule "external/idroid"]
 	path = external/idroid
