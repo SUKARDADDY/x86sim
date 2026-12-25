@@ -657,7 +657,7 @@ at a speed with updates by interval or distance, or one of the runtime's scenari
 SimulationScenarios; nanoregistryd must run), `PHPhotoLibrary` change requests for `addmedia`.
 `--console-pty` passes a Linux pty's path (`/Volumes/SystemRoot/dev/pts/N`) as the app's stdout/stderr. `log stream --app` relaunches the app with
 `X86SIM_OSLOG`, which turns on libsimshim's built-in os_log formatter (`host/simshim/diag/oslogdiag.m` compiled in):
-messages go to `data/var/log/oslog.<prog>.<pid>.log` without logd/diagnosticd. `log stream` without `--app` and `log show`
+messages, NSLog's too, go to `data/var/log/oslog.<prog>.<pid>.log` without logd/diagnosticd. `log stream` without `--app` and `log show`
 run the runtime's own `/usr/bin/log` in the device (the `spawn` request, stdout and stderr to separate files, SIGINT
 through `kill` at Ctrl-C), as `simctl spawn booted log` does on a Mac. `io recordVideo` encodes the frame ring with ffmpeg.
 

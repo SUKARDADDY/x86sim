@@ -439,7 +439,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says `iOS (retail)`, `--json` `"kind": "retail"`; `prune` not tried |
 | `firmware list`, `fetch`, `delete` | works | retail devices only |
 | `logs [label]` | works | the log files in the device's data: openurl's (the firmware's daemons log through logd, not into files: "A program's logs") |
-| `logs BUNDLEID` | works | its os_log as on a simulator, through libsimshim's formatter (`--relaunch`, `--follow`; `launch --oslog`); its last crash from ikernel's log (the crash line, registers, frames not symbolicated, its last messages), where a simulator shows the translator's: the firmware's ReportCrash writes no report. Not: what logd stored (see `log`), and NSLog (neither in the formatter's file on a simulator: it does not go through os_log's functions) |
+| `logs BUNDLEID` | works | its os_log and NSLog as on a simulator, through libsimshim's formatter (`--relaunch`, `--follow`; `launch --oslog`); its last crash from ikernel's log (the crash line, registers, frames not symbolicated, its last messages), where a simulator shows the translator's: the firmware's ReportCrash writes no report. Not: what logd stored (see `log`) |
 | `erase`, `clone` | works | a copy of the device folder with its own UDID and, at its first boot, its own hardware identity; erase keeps both ([A device's copies](#a-devices-copies)) |
 | `ui`, `status_bar`, `pbcopy`, `pbpaste`, `keychain reset`, `locale` | works | through openurl in the device (devctl.m), the same answers; a new device's languages are `en` where the simulator's are `en-US`. A `status_bar` override outlives a reboot on a retail device (SystemStatus keeps it; `status_bar clear` ends it), not on a simulator |
 | `pbsync` | not yet | not tried: it needs the host's desktop clipboard (a display), which the test host had not; refused the same way on a simulator there |
@@ -534,6 +534,10 @@ own format strings are found, and the shared cache's (`/private/var/db/uuidtext/
 logd makes from its cache) are not there: every message reads `<compose failure [shared UUID]>`. A live stream
 brings up diagnosticd, which passes on nothing in 10 s while an app logs every 2 s. Both are about what logd and
 diagnosticd get from ikernel (the senders' image information, the stream's notifications), not about the client.
+The likely call: ikernel's `proc_pidinfo` flavors `PROC_PIDUNIQIDENTIFIERINFO` (17) and `PROC_PIDT_BSDINFOWITHUNIQID`
+(18) fill in the unique ids but leave `p_uuid`, the main executable's LC_UUID, zero (`kernel/bsd_proc.cpp`), the
+field a record's process image UUID matches (all zeros in every record here); the shared cache's uuidtext is a
+second, separate gap.
 
 ## A Mac in use
 
