@@ -48,8 +48,10 @@ impl Dev {
         Dev::new(crate::devlife::configured_device())
     }
 
+    /// Its data folder: where host/openurl's queue and answers are (a retail device's openurl has them in its HOME in
+    /// the running device's root: crate::retail::guest)
     pub fn data(&self) -> PathBuf {
-        self.dir.join("data")
+        crate::retail::is_retail(&self.dir).then(|| crate::retail::guest::data(&self.dir)).flatten().unwrap_or_else(|| self.dir.join("data"))
     }
 
     /// A value of the device's sim.env (KEY=value lines)
@@ -1003,8 +1005,14 @@ fn encoder_opts(enc: &str) -> &'static [&'static str] {
 /// up in its PATH; the device path, None when there is none
 pub fn runtime_program(root: &str, prog: &str) -> Option<String> {
     let host = root.strip_prefix(DVIEW).filter(|r| r.starts_with('/'))?;
+    program_in(Path::new(host), prog).map(|c| format!("{root}{c}"))
+}
+
+/// A program in the system whose root is `host` here: `prog` itself (a path in it), or a name in its PATH; its path in
+/// that system
+fn program_in(host: &Path, prog: &str) -> Option<String> {
     let cands: Vec<String> = if prog.starts_with('/') { vec![prog.to_string()] } else { ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].iter().map(|d| format!("{d}/{prog}")).collect() };
-    cands.into_iter().find(|c| !format!("{c}/").contains("/../") && Path::new(&format!("{host}{c}")).is_file()).map(|c| format!("{root}{c}"))
+    cands.into_iter().find(|c| !format!("{c}/").contains("/../") && host.join(c.trim_start_matches('/')).is_file())
 }
 
 /// Runs a program in the device (InDevice), its stdout + stderr passed to `out` as they come. Its wait status; None
@@ -1039,6 +1047,9 @@ pub fn spawn_exit(st: Option<i32>) -> i32 {
 /// name in its PATH, e.g. `spawn log stream`). An argument that is a host path (one here, not in the runtime) is
 /// passed through that view too, as a Mac's simulator sees the Mac's files. Its wait status (run_in_device).
 pub fn spawn(dev: &Dev, prog: &str, args: &[String], env: &Map<String, Value>, timeout: f64, out: &mut dyn FnMut(&[u8]), err: &mut dyn FnMut(&str)) -> Result<Option<i32>> {
+    if crate::retail::is_retail(&dev.dir) {
+        return spawn_retail(dev, prog, args, env, timeout, out, err);
+    }
     let root = dev.sim_env("SIMULATOR_ROOT").unwrap_or_default();
     let host = |a: &str| a.starts_with('/') && !a.starts_with(DVIEW) && Path::new(a).exists() && !Path::new(&format!("{}{a}", root.strip_prefix(DVIEW).unwrap_or(&root))).exists();
     let args: &[String] = &args.iter().map(|a| if host(a) { format!("{DVIEW}{a}") } else { a.clone() }).collect::<Vec<_>>();
@@ -1050,6 +1061,27 @@ pub fn spawn(dev: &Dev, prog: &str, args: &[String], env: &Map<String, Value>, t
     }
     let host = std::fs::canonicalize(prog).with_context(|| format!("x86sim spawn: {prog}"))?;
     run_in_device(dev, &format!("{DVIEW}{}", host.display()), args, env, timeout, out, err)
+}
+
+/// spawn on a retail device: a program of its system (a path in its root, or a name in its PATH), or a file here,
+/// copied into its openurl's HOME for the run (the device sees none of the host's files, nor the host paths among the
+/// arguments)
+fn spawn_retail(dev: &Dev, prog: &str, args: &[String], env: &Map<String, Value>, timeout: f64, out: &mut dyn FnMut(&[u8]), err: &mut dyn FnMut(&str)) -> Result<Option<i32>> {
+    need_booted(dev)?;
+    let root = crate::retail::install::root_view(&crate::instance::load(&dev.dir)).with_context(|| format!("x86sim spawn: {} is not running", dev.dir.display()))?;
+    if !Path::new(prog).is_file() {
+        let p = program_in(&root, prog).ok_or_else(|| fail(2, format!("x86sim spawn: no {prog} here or in the device")))?;
+        return run_in_device(dev, &p, args, env, timeout, out, err);
+    }
+    let name = Path::new(prog).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let rel = format!("tmp/x86sim-spawn-bin-{}", rand_hex(8));
+    let dir = dev.data().join(&rel);
+    std::fs::create_dir_all(&dir)?;
+    let r = std::fs::copy(prog, dir.join(&name)).with_context(|| format!("x86sim spawn: {prog}")).and_then(|_| {
+        run_in_device(dev, &format!("{}/{rel}/{name}", crate::retail::guest::HOME), args, env, timeout, out, err)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    r
 }
 
 /// simctl's answer for a command that needs the device booted, when it is not: SimError 405, exit 149

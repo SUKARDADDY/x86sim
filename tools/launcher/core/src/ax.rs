@@ -493,8 +493,10 @@ pub(crate) struct Endpoint {
 }
 
 pub(crate) fn endpoints(inst: &Instance) -> Vec<Endpoint> {
-    let dir = inst.ring.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/tmp"));
-    let pre = format!("x86sim-ax-{}-", if inst.udid.is_empty() { "phone" } else { &inst.udid });
+    // a retail device's are in its root (crate::retail::guest), named without a SIMULATOR_UDID
+    let retail = inst.retail.is_some().then(|| crate::retail::guest::data(&inst.dir).map(|d| d.join("ax")).unwrap_or_default());
+    let dir = retail.clone().or_else(|| inst.ring.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("/tmp"));
+    let pre = format!("x86sim-ax-{}-", if inst.udid.is_empty() || retail.is_some() { "phone" } else { &inst.udid });
     let mut v = Vec::new();
     for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
@@ -514,12 +516,21 @@ fn forget(sock: &Path) {
 /// connect() that never blocks: a suspended process never accepts, and once its backlog is full a blocking connect
 /// would wait forever (EAGAIN here instead)
 pub(crate) fn connect_nb(sock: &Path) -> std::io::Result<UnixStream> {
-    use std::os::fd::FromRawFd;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
-    let b = sock.as_os_str().as_bytes();
     let mut a: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    // a path longer than a sockaddr takes (a retail device's sockets, reached through its root under /proc) through its
+    // folder's descriptor
+    let (dir, short);
+    let mut b = sock.as_os_str().as_bytes();
     if b.len() >= a.sun_path.len() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "socket path too long"));
+        let (Some(d), Some(n)) = (sock.parent(), sock.file_name()) else { return Err(std::io::ErrorKind::InvalidInput.into()) };
+        dir = std::fs::File::open(d)?;
+        short = format!("/proc/self/fd/{}/{}", dir.as_raw_fd(), n.to_string_lossy());
+        b = short.as_bytes();
+        if b.len() >= a.sun_path.len() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "socket path too long"));
+        }
     }
     a.sun_family = libc::AF_UNIX as libc::sa_family_t;
     for (d, s) in a.sun_path.iter_mut().zip(b) {
@@ -2027,7 +2038,8 @@ pub fn outcome(inst: &Instance, did: String, before: Option<Snapshot>, after: Af
 /// `outcome` waiting at most `cap` for a still screen (an app's first screens after a launch take longer)
 pub fn outcome_within(inst: &Instance, did: String, before: Option<Snapshot>, after: After, cap: Duration) -> Outcome {
     // a retail device has no reader (simax): no snapshot to answer with
-    if after == After::None || crate::retail::is_retail(&inst.dir) {
+    // (a device without the reader: no snapshot to answer with)
+    if after == After::None || crate::caps::lacks(inst, crate::caps::Cap::Ax).is_some() {
         return Outcome { did, ..Default::default() };
     }
     let t0 = Instant::now();

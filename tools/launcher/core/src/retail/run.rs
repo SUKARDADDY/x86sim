@@ -262,10 +262,18 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         if e.file_type()?.is_dir() {
             std::fs::create_dir_all(&d)?;
             copy_tree(&s, &d)?;
-        } else if std::fs::read(&s).ok() != std::fs::read(&d).ok() {
-            let _ = std::fs::remove_file(&d);
-            std::fs::copy(&s, &d)?;
+        } else {
+            copy_changed(&s, &d)?;
         }
+    }
+    Ok(())
+}
+
+/// The file `s` as `d`, where `d` differs (a new file: a running program keeps the old one)
+pub(super) fn copy_changed(s: &Path, d: &Path) -> Result<()> {
+    if std::fs::read(s).ok() != std::fs::read(d).ok() {
+        let _ = std::fs::remove_file(d);
+        std::fs::copy(s, d)?;
     }
     Ok(())
 }
@@ -283,6 +291,8 @@ fn install_guest(root: &Path, driver: super::Driver) -> Result<()> {
     if let Some(src) = from.and_then(|f| Some(super::bin("ikernel").parent()?.join(f))).filter(|d| d.is_dir()) {
         copy_tree(&src, root)?;
     }
+    // x86Sim's own (openurl's job too, which fwprep job registers)
+    super::guest::install(root, driver)?;
     if driver == super::Driver::Tv {
         // interrupted boots counted here send PreBoard into its hardware recovery
         let _ = std::fs::remove_file(root.join("private/var/mobile/Library/Caches/com.apple.PreBoard/BootCount"));
@@ -472,6 +482,7 @@ pub fn run(dir: &Path) -> Result<i32> {
     for kv in env {
         args.extend(["--system-env".into(), kv.into()]);
     }
+    args.extend(super::guest::ikernel_args(&p.root, fw.driver));
     // the shared cache's translations saved across boots (ikernel --jit-cache; X86SIM_RETAIL_JITCACHE=0: off):
     // SpringBoard's, a shared read-only image every process maps; a warm boot ~32 s instead of ~58 s, 7 GB instead of
     // 10.4 (docs/RETAIL.md)

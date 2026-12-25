@@ -4,6 +4,8 @@
 // a file written there from Linux, into the overlay's upper directory, is not seen inside.) The app commands go to
 // Apple's CoreSimulatorBridge (bridge.m) or, on a phone without it, to x86Sim's own code (own.m): the boot's choice
 // (core applesim::bridge) comes as this job's X86SIM_BRIDGE.
+// A retail device (real iOS under iDroid's ikernel: core retail/guest.rs) runs the same job, built for iOS, with own.m
+// and HOME /private/var/x86sim, which the host reaches through the device's root.
 //
 // x86Sim's own opens a URL through FrontBoard (FBSOpenApplicationService, SpringBoard's open-application
 // service, with the URL as the payload), which is what lsd itself does once it has picked the app. Going through
@@ -18,6 +20,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <errno.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <objc/runtime.h>
@@ -387,6 +391,7 @@ static NSDictionary* dispatchRequest(NSDictionary* q) {
 	return r;
 }
 
+#if TARGET_OS_SIMULATOR
 // x86Sim: a Linux system call (Darling processes are Linux processes): under libarm64jit, "svc #0xfffe" is one, with
 // x8 = the x86_64 syscall number (as in simfb)
 static long linux_syscall3(long n, long a, long b, long c) {
@@ -395,6 +400,7 @@ static long linux_syscall3(long n, long a, long b, long c) {
 	__asm__ volatile("svc #0xfffe" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x8) : "memory");
 	return x0;
 }
+#endif
 
 static volatile BOOL wake;
 
@@ -481,9 +487,15 @@ static void* watchThread(void* arg) {
 	long ifd = (long)arg;
 	char buf[4096];
 	for (;;) {
+#if TARGET_OS_SIMULATOR
 		long r = linux_syscall3(0 /* read */, ifd, (long)buf, sizeof(buf));
 		if (r == -4 /* EINTR */)
 			continue;
+#else
+		long r = read((int)ifd, buf, sizeof(buf));
+		if (r < 0 && errno == EINTR)
+			continue;
+#endif
 		if (r <= 0)
 			return NULL; // the 5 s fallback poll stays
 		wake = YES;
@@ -512,6 +524,7 @@ int main(void) {
 		// registered under Darling's libkqueue.) The run loop still runs between requests (CoreLocation
 		// delivers on the main queue); a 5 s poll stays as a fallback, 0.3 s if the watch can't be set up.
 
+#if TARGET_OS_SIMULATOR
 		int dirfd = open([home stringByAppendingString:@"/tmp"].UTF8String, O_RDONLY);
 		long ifd = dirfd >= 0 ? linux_syscall3(294 /* inotify_init1 */, 02000000 /* IN_CLOEXEC; blocking: watchThread reads it */, 0, 0) : -1;
 		if (ifd >= 0) {
@@ -520,6 +533,14 @@ int main(void) {
 			if (linux_syscall3(254 /* inotify_add_watch */, ifd, (long)fdpath, 0x80 | 0x8 /* IN_MOVED_TO|IN_CLOSE_WRITE */) < 0)
 				ifd = -1;
 		}
+#else
+		// x86Sim (retail): no inotify in a real iOS; the host writes a byte into the FIFO <queue>.wake after each request
+		// (core openurl.rs), as into idroid-installd's inbox. Opened for writing too, so that read() waits for the next
+		// byte instead of returning 0 once a writer has gone.
+		NSString* wakePath = [@(path) stringByAppendingString:@".wake"];
+		unlink(wakePath.UTF8String);
+		long ifd = mkfifo(wakePath.UTF8String, 0600) == 0 ? open(wakePath.UTF8String, O_RDWR | O_CLOEXEC) : -1;
+#endif
 		if (ifd >= 0) {
 			// x86Sim: a thread of its own blocks in read() on the inotify descriptor. A dispatch read source on it (on
 			// the main queue, later on a serial queue) delivered the first event only: libdispatch never got the next
@@ -528,7 +549,7 @@ int main(void) {
 			pthread_t th;
 			pthread_create(&th, NULL, watchThread, (void*)ifd);
 			pthread_detach(th);
-			fprintf(logf_, "openurl: watching %s/tmp (inotify)\n", home.UTF8String); fflush(logf_);
+			fprintf(logf_, "openurl: watching %s/tmp (%s)\n", home.UTF8String, TARGET_OS_SIMULATOR ? "inotify" : "FIFO"); fflush(logf_);
 		}
 		for (;;) {
 			@autoreleasepool {

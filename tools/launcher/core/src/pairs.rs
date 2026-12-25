@@ -262,8 +262,7 @@ pub fn together_partner(inst: &Instance) -> Option<Instance> {
 
 /// A watch (or iPhone) is one that can pair
 pub fn can_pair(inst: &Instance) -> bool {
-    // (a retail device has no CoreSimulator pairing: its firmware pairs with a real watch, over Bluetooth)
-    inst.retail.is_none() && (inst.platform == "watchos" || (inst.platform == "ios" && inst.model_id.starts_with("iPhone")))
+    crate::caps::lacks(inst, crate::caps::Cap::Pairing).is_none() && (inst.platform == "watchos" || (inst.platform == "ios" && inst.model_id.starts_with("iPhone")))
 }
 
 /// The watchOS runtime that goes with an iPhone's iOS (the same version, as Xcode's: iOS 27.2 with watchOS 27.2), else

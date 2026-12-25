@@ -145,6 +145,10 @@ fn dispatch(raw: Vec<std::ffi::OsString>) -> ExitCode {
             picked = true;
         }
     }
+    // a command of a group the device has not (a retail device's that are not there yet): said at once
+    if let Err(e) = x86sim_core::caps::check_command(&c, &a, &devlife::configured_device()) {
+        return ExitCode::from(exit::report(Err(e)) as u8);
+    }
     match run(&c, a, picked, ring_given) {
         Ok(Done::Code(n)) => ExitCode::from(n as u8),
         Ok(Done::Exit(e)) => e,
