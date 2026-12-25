@@ -202,7 +202,6 @@ fn holder_alive(l: &Lease) -> bool {
     }
 }
 
-/// The pool's state under its lock: `f` reads and changes it; it is saved when `f` returns Ok and changed it.
 /// What a member takes until one was measured: a retail device's estimate (crate::retail::RAM_MB), else a simulator
 /// phone's, with its watch
 fn default_cost(st: &State) -> f64 {
@@ -215,6 +214,7 @@ fn default_cost(st: &State) -> f64 {
     }
 }
 
+/// The pool's state under its lock: `f` reads and changes it; it is saved when `f` returns Ok and changed it.
 pub fn with_state<T>(pool: &str, f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
     let lock = lock_pool(pool)?;
     let path = dir().join(format!("{pool}.json"));

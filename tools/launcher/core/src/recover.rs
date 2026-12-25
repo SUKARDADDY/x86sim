@@ -223,7 +223,6 @@ fn end_stuck(inst: &Instance, service: Service) -> Result<()> {
     Ok(())
 }
 
-/// `launchctl kickstart -k -p user/foreground/<label>` in the phone: the new pid
 /// A retail device's firmware has no launchctl: the SIGKILL `kickstart -k` has launchd send is sent in the device
 /// (host/openurl's kill), and its launchd starts the job again (KeepAlive), as after any crash
 fn kill_in_device(inst: &Instance, dev: &crate::simctl::Dev, service: Service) -> Result<()> {
@@ -234,6 +233,7 @@ fn kill_in_device(inst: &Instance, dev: &crate::simctl::Dev, service: Service) -
     Ok(())
 }
 
+/// `launchctl kickstart -k -p user/foreground/<label>` in the phone: the new pid
 fn kickstart(inst: &Instance, dev: &crate::simctl::Dev, label: &str) -> Result<Option<u32>> {
     let mut out = Vec::new();
     let mut err = String::new();
