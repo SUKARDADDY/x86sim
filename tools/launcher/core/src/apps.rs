@@ -237,12 +237,22 @@ fn retail_remove(dev: &Path, bundle_id: &str) -> Result<()> {
     let app = crate::simctl::app_info(&Dev::new(dev), bundle_id)?;
     anyhow::ensure!(app["ApplicationType"] == "User", crate::exit::fail(3, format!("{bundle_id} is not an installed user app")));
     let bundle = crate::devlife::host_path(dev, app["Path"].as_str().unwrap_or(""));
-    let container = bundle.parent().filter(|c| c.parent().is_some_and(|p| p.ends_with("containers/Bundle/Application"))).context("the app's bundle container")?;
+    let container = bundle.parent().filter(|c| is_container(c, "containers/Bundle/Application")).context("the app's bundle container")?;
     std::fs::remove_dir_all(container).with_context(|| format!("{}", container.display()))?;
     if let Some(d) = app["DataContainer"].as_str().filter(|d| !d.is_empty()) {
-        let _ = std::fs::remove_dir_all(crate::devlife::host_path(dev, d.trim_start_matches("file://")));
+        let data = crate::devlife::host_path(dev, d.trim_start_matches("file://"));
+        if is_container(&data, "Containers/Data/Application") {
+            let _ = std::fs::remove_dir_all(data);
+        }
     }
     Ok(())
+}
+
+/// Whether `p`, which the device named, is a container folder right in `root` (no way up in it): only such a folder is
+/// deleted
+fn is_container(p: &Path, root: &str) -> bool {
+    use std::path::Component;
+    p.parent().is_some_and(|d| d.ends_with(root)) && matches!(p.components().next_back(), Some(Component::Normal(_))) && !p.components().any(|c| c == Component::ParentDir)
 }
 
 /// Installs an app on a running phone (install_at)
@@ -327,8 +337,17 @@ pub fn terminate(inst: &Instance, bundle_id: &str) -> Result<String> {
 }
 
 #[cfg(test)]
-mod widget_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn only_container_folders_are_deleted() {
+        let is = |p: &str| is_container(Path::new(p), "Containers/Data/Application");
+        assert!(is("/proc/1/root/private/var/mobile/Containers/Data/Application/6F1C"));
+        for p in ["/r/private/var/mobile/Containers/Data/Application", "/r/Containers/Data/Application/..", "/r/../x/Containers/Data/Application/6F1C", "/r/private/var/mobile/Documents", ""] {
+            assert!(!is(p), "{p}");
+        }
+    }
 
     /// An app with a WidgetKit extension and another extension; NAME.app under a fresh temp dir
     fn app_with_extensions(tag: &str) -> PathBuf {
