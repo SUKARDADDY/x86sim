@@ -12,7 +12,10 @@ constructor waits for `UIApplicationDidFinishLaunchingNotification`, which means
 (sharingd, mobileassetd and others) never open a socket. An app whose executable links no UIKit and loads it later
 (a Unity app: its `main` loads UnityFramework, which links UIKit) gets it too: libsimshim watches image loads and
 dlopens it from the main queue once UIKitCore arrives, and the reader, finding the application already running,
-starts at once. `X86SIM_AX_OFF=1` turns it off, and `X86SIM_AX_LOG=1` logs to stderr.
+starts at once. `X86SIM_AX_OFF=1` turns it off, and `X86SIM_AX_LOG=1` logs to stderr. On a retail device ikernel
+inserts libsimshim (its loading part alone) into every program and puts `X86SIM_AX_DYLIB` and `X86SIM_AX_DIR` in their
+environment; the sockets are in the device's `/private/var/x86sim/ax`, named `x86sim-ax-phone-<pid>`
+([RETAIL.md](../RETAIL.md#x86sims-guest-parts)).
 
 The first `tree` request in a process loads UIKit's accessibility bundles by turning accessibility automation on,
 as XCUITest does (`_AXSApplicationAccessibilitySetEnabled`, `_AXSSetAutomationEnabled`, `_UIAccessibilityInitialize`).

@@ -273,7 +273,9 @@ boots a device as one process (`x86sim ctl retail run`, comm `x86sim-retail`): a
 volume over the shared firmware root in a user and mount namespace, and ikernel as pid 1 of its own PID namespace.
 It bridges ikernel's panel link to the device's frame ring and simhid socket, so the hub, screenshots and input
 treat it as any device. `Instance::retail` marks one; the boot process stands in for launchd_sim in
-`instance::launchd_in` / `devlife::launchd_pid`.
+`instance::launchd_in` / `devlife::launchd_pid`. On an iPhone or iPad x86Sim's own guest parts (openurl, simax,
+libsimshim's loader) run in it, built for real iOS from the simulator's sources (`retail/guest.rs`), and core `caps.rs`
+says which groups of commands a device has, for the CLI, the MCP server and the hub.
 
 ## Apple TV, Apple Watch and Apple Vision Pro (tvOS / watchOS / visionOS)
 

@@ -229,7 +229,9 @@ clang + ld64.lld, `build/linux-swiftc.sh`). Two ways to fill `sdks/`:
   platform, else iOS), `--runtime runtimes/<dir>` (default: the iOS 27.2 runtime devices use, else the platform's
   newest one not limited to some models), `--mac-sdk DIR` (default `sdks/MacOSX.sdk`), `--out DIR` (default
   `sdks/<Platform>Simulator.sdk`), `--force` (replace both SDKs; without it an existing one is kept), `--list` (the
-  Command Line Tools releases in the catalog), `--catalog URL`. The code is core's `dev/setup/sdks.rs`.
+  Command Line Tools releases in the catalog), `--catalog URL`, `--firmware MODEL` (`sdks/iPhoneOS.sdk` for a retail
+  device's guest parts instead: stubs from that prepared firmware's shared cache, iOS headers from the macOS SDK's
+  `System/iOSSupport`; [RETAIL.md](RETAIL.md#x86sims-guest-parts)). The code is core's `dev/setup/sdks.rs`.
 - **From Xcode.xip** (a free Apple ID; `x86sim account download-xcode` fetches it, and it is unpacked on Linux, never
   copied from a Mac): Xcode's own `iPhoneSimulator.sdk` and `MacOSX.sdk` in `sdks/`, its watchOS and visionOS SDKs as
   `sdks/WatchSimulator-xcode.sdk` and `sdks/XRSimulator-xcode.sdk` (the test apps and simax build against those: the

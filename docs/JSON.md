@@ -3222,6 +3222,7 @@ A device's holder
 | field | type | present | meaning |
 |---|---|---|---|
 | `build` | string | always |  |
+| `caps` | [string] | always | the groups of commands it can do (core caps.rs: apps, spawn, settings, ax, network, ...): a panel shows for its group |
 | `corner` | number or null | always |  |
 | `cpu_pct` | number or null | always |  |
 | `created` | integer | always |  |
@@ -3248,7 +3249,7 @@ A device's holder
 | `paused` | boolean | always | running, frozen by a pause (core pause.rs): no CPU, its memory kept, until resumed |
 | `platform` | string | always |  |
 | `pt` | [number] | always |  |
-| `retail` | boolean | always | Apple's iPhone firmware itself (x86Sim's retail devices), not the Simulator: no simulator-only panels |
+| `retail` | boolean | always | Apple's iPhone firmware itself (x86Sim's retail devices), not the Simulator |
 | `screen` | [number] | always |  |
 | `state` | string | always |  |
 | `two_screens` | boolean | always |  |
