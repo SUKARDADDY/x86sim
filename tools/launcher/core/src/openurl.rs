@@ -143,7 +143,11 @@ pub fn request(data: &Path, cmd: &str, kw: &Value, timeout: Duration) -> std::io
 /// The environment of an app whose os_log goes to <data>/var/log/oslog.<executable>.<pid>.log: libsimshim's os_log
 /// formatter (host/simshim/diag/oslogdiag.m) turns on for X86SIM_OSLOG, without logd or diagnosticd
 pub fn oslog_env(data: &Path) -> serde_json::Map<String, Value> {
-    let dir = format!("{}{}", crate::rundir::DARLING_VIEW, data.join("var/log").display());
+    oslog_env_in(&format!("{}{}", crate::rundir::DARLING_VIEW, data.join("var/log").display()))
+}
+
+/// [`oslog_env`] with the folder as the device sees it
+pub fn oslog_env_in(dir: &str) -> serde_json::Map<String, Value> {
     [("X86SIM_OSLOG".to_string(), Value::from("all")), ("X86SIM_OSLOG_DIR".to_string(), Value::from(dir))].into_iter().collect()
 }
 

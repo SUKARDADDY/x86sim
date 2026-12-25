@@ -23,10 +23,11 @@ sources = ["host/simshim/diag/{n}.[cm]"]
 
 [[group]]
 name = "simshim-retail"
-# a retail device's libsimshim: only the part of the simulator's that loads x86Sim's libraries (core retail/guest.rs)
+# a retail device's libsimshim: the part of the simulator's that loads x86Sim's libraries (core retail/guest.rs) and
+# its os_log formatter
 build = "build/mac-build-arm64-shims.sh simshim (X86SIM_PLATFORM=iphoneos)"
 binaries = ["host/simshim/arm64-iphoneos/libsimshim.dylib"]
-sources = ["host/simshim/compat/simshim_load.c", "host/simshim/compat/simshim_log.h"]
+sources = ["host/simshim/compat/simshim_load.c", "host/simshim/compat/simshim_log.h", "host/simshim/diag/oslogdiag.m", "host/simshim/diag/diagpath.h"]
 
 [[group]]
 name = "simax"

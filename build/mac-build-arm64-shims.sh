@@ -56,9 +56,11 @@ what=${*:-simshim simfb indigohid}
 for w in $what; do case $w in
 simshim)
 	if [ "$SUF" = -iphoneos ]; then
-		# a retail device's: only the part that loads x86Sim's libraries where they are wanted (the rest is Darling's)
-		tar cf - -C "$X/host/simshim/compat" simshim_load.c simshim_log.h | build a64sh "$X/host/simshim/arm64$SUF/libsimshim.dylib" "$CC \
-			-O1 -Wall -dynamiclib -install_name /usr/lib/x86sim/libsimshim.dylib -o libsimshim.dylib simshim_load.c"
+		# a retail device's: the part that loads x86Sim's libraries where they are wanted, and the os_log formatter of
+		# `launch --oslog` / `logs --relaunch` (the rest is Darling's). In every process, launchd too: nothing more than
+		# libobjc, which libdispatch loads into each already
+		tar cf - -C "$X/host/simshim/compat" simshim_load.c simshim_log.h -C "$X/host/simshim/diag" oslogdiag.m diagpath.h | build a64sh "$X/host/simshim/arm64$SUF/libsimshim.dylib" "$CC \
+			-O1 -Wall -Wno-unused-variable -Wno-deprecated-declarations -dynamiclib -install_name /usr/lib/x86sim/libsimshim.dylib -DSIMSHIM_OSLOG -lobjc -o libsimshim.dylib simshim_load.c oslogdiag.m"
 		devsign lib "$X/host/simshim/arm64$SUF/libsimshim.dylib"
 		continue
 	fi

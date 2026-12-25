@@ -5,7 +5,7 @@
 // Apple's CoreSimulatorBridge (bridge.m) or, on a phone without it, to x86Sim's own code (own.m): the boot's choice
 // (core applesim::bridge) comes as this job's X86SIM_BRIDGE.
 // A retail device (real iOS under iDroid's ikernel: core retail/guest.rs) runs the same job, built for iOS, with own.m
-// and HOME /private/var/x86sim, which the host reaches through the device's root.
+// and HOME the mobile user's, /private/var/mobile, which the host reaches through the device's root.
 //
 // x86Sim's own opens a URL through FrontBoard (FBSOpenApplicationService, SpringBoard's open-application
 // service, with the URL as the payload), which is what lsd itself does once it has picked the app. Going through
