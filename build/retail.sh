@@ -96,6 +96,11 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	GS=${RETAIL_GPU_SRC:-$X86SIM_SCRATCH/retail/gpu-src}
 	mkdir -p "$GS"
 	IDROID_GPU_SRC=$GS "$SRC/scripts/gpu-sources.sh" reims-vgpu
+	# x86Sim's own patches to reims-vgpu, on iDroid's series for this build alone (build/retail-patches/reims-vgpu/,
+	# in name order): iDroid's series is written against iDroid's metal2vulkan, ours is newer, and iDroid's own CI checks
+	# each of its patches against its own. Each patch says until when it is needed (its Upstream-Status). They go on
+	# the working copy before the build and come off after it, so that gpu-sources.sh finds it as it left it.
+	RP=$X/build/retail-patches/reims-vgpu
 	# reims-vgpu's Cargo.toml takes metal2vulkan from ../metal2vulkan: x86Sim's, at the commit this tree pins, made anew
 	# when that changes (iDroid's own copy, an earlier build's, goes too: it has no stamp)
 	M2V=$GS/metal2vulkan
@@ -110,11 +115,15 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 		rm -rf "$M2V" && mv "$M2V.new" "$M2V"
 	fi
 	GT=$X86SIM_SCRATCH/retail/gpu-target
-	(cd "$GS/reims-vgpu" && export REIMS_VGPU_HEADLESS=1 CARGO_TARGET_DIR=$GT &&
+	rc=0
+	(cd "$GS/reims-vgpu" && for p in "$RP"/*.patch; do [ ! -e "$p" ] || git apply "$p" || exit 1; done &&
+		export REIMS_VGPU_HEADLESS=1 CARGO_TARGET_DIR=$GT &&
 		nice cargo rustc --release -p reims-vgpu-c --lib --crate-type cdylib --no-default-features \
 			-- -C link-arg=-Wl,-soname,libreims_vgpu.so &&
 		nice cargo build --release -p reims-vgpu-c -p reims-vgpu-vulkan --no-default-features \
-			--bin reims-vgpu-compile)
+			--bin reims-vgpu-compile) || rc=$?
+	git -C "$GS/reims-vgpu" checkout -q -- .
+	[ "$rc" = 0 ] || exit "$rc"
 	G=$DEST/gpu
 	mkdir -p "$G/bin" "$G/lib" "$X86SIM_SCRATCH/retail/gpu-inc/android" "$X86SIM_SCRATCH/retail/gpu-inc/media"
 	cp "$GT/release/libreims_vgpu_c.so" "$G/lib/.libreims_vgpu.so.new" && mv -f "$G/lib/.libreims_vgpu.so.new" "$G/lib/libreims_vgpu.so"
