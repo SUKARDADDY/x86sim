@@ -28,6 +28,8 @@
 	<true/>
 	<key>com.apple.lsapplicationworkspace.rebuildappdatabases</key>
 	<true/>
+	<key>com.apple.private.coreservices.can-force-database-save-for-testing</key>
+	<true/>
 	<key>com.apple.frontboard.debugapplications</key>
 	<true/>
 	<key>com.apple.backboardd.debugapplications</key>

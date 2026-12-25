@@ -93,7 +93,7 @@ Inside libarm64jit (`linux/arm64jit`):
 - `dyldsim.cpp`: native shortcuts applied to `dyld_sim` before it runs. Like every place in Apple's code that x86sim replaces
   or steps into, they are found by their code. `tests/arm64/patches.sh` prints which ones each installed runtime has: run it
   when a new runtime comes out (`X86SIM_A64_PATCHES=1` logs them for one process).
-  `X86SIM_A64_DYLD_ROUTINES=0` keeps only Apple's trie and string routines (ours: `dyldsim.s`, `guest_strings.h`);
+  `X86SIM_A64_DYLD_ROUTINES=0` keeps Apple's trie, string and code section routines (ours: `dyldsim.s`, `guest_strings.h`);
   `X86SIM_A64_DYLD_SCAN_VERIFY=1` also walks the loaded libraries that the scan index skips and logs a match among them.
 - `atlas.cpp`: the compact image info ("atlas") a Mac's host dyld keeps for every process, written for
   `task_info(TASK_DYLD_INFO)` and dyld_sim's own struct, so Dyld.framework and CoreSymbolication find the process's
@@ -409,8 +409,8 @@ publish wakes Linux readers through a futex on the ring's seq word (ring version
   is free. Without it the render server encoded frames as fast as the CPU went and a slow GPU built up a queue of about
   half a second, most of it frames that were then dropped.
 - **Pacing**: a present returns to the render server at the next refresh slot (`SIMFB_HZ`, default 60; 0 = at once), so
-  it draws no more frames than are shown; a completed one is published at the next slot, and a newer ready one replaces
-  one still waiting.
+  it draws no more frames than are shown; a completed one is published a fixed time after its present returned (as long
+  as nearly every frame needs), and a newer ready one replaces one still waiting.
 - **Repeated frames**: a present equal to the latest frame is not copied (visionOS composites a still scene at
   60 fps); the latest slot is republished at most once a second. The ring has 3 slots, and after
   `SIMFB_RING_IDLE_MS` (default 1500) without a new frame the slots other than the latest are given back to the

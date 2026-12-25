@@ -281,12 +281,14 @@ static void bridgeInstall(NSString* path) {
 	NSString* bid = [[NSBundle bundleWithPath:path] bundleIdentifier];
 	NSDictionary* r = bridgeCall(@{ @"routine": @"install_app", @"strings": @[ path ], @"object": @{}, @"timeout": @300 });
 	NSString* e = bridgeError(r);
+	saveApps();
 	fprintf(logf_, "install %s (%s): %s\n", path.UTF8String, bid.UTF8String ?: "?", e ? [@"failed " stringByAppendingString:e].UTF8String : "ok");
 	fflush(logf_);
 }
 static void bridgeUninstall(NSString* bid) {
 	NSDictionary* r = bridgeCall(@{ @"routine": @"uninstall_app", @"strings": @[ bid ], @"object": @{}, @"timeout": @120 });
 	NSString* e = bridgeError(r);
+	saveApps();
 	fprintf(logf_, "uninstall %s: %s %s\n", bid.UTF8String, e ? "failed" : "ok", e.UTF8String ?: "");
 	fflush(logf_);
 }

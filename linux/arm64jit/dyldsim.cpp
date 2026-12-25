@@ -16,7 +16,7 @@
 
 // Bump with every change to what dyld_sim_patches() writes or dyld_scan_read_code() answers: the launcher keys the AOT
 // image's dyld_sim chunk by it (tools/launcher key.rs, discover.rs), so an update translates that chunk again.
-extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 3;
+extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 4;
 
 namespace a64 {
 
@@ -52,7 +52,20 @@ constexpr uint32_t kTrieFindSig[] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa9
 constexpr uint32_t kStrlenSig[] = {0xaa0003e8u, 0xf2400809u, 0x540001c0u, 0x39400008u, 0x340004a8u, 0xcb090008u, 0x91002108u};
 constexpr uint32_t kStrnlenSig[] = {0xb4000141u, 0xaa0003e8u, 0xd2800000u, 0x38606909u, 0x340000a9u, 0x91000400u, 0xeb00003fu};
 constexpr uint32_t kMemcmpSig[] = {0xb40000e2u, 0x38401408u, 0x38401429u, 0x6b090108u, 0x54000081u, 0xf1000442u, 0x54ffff61u};
-constexpr u64 kTriePad = 0x5b100, kStringPad = 0x5b400;  // __unwind_info ends at 0x5914c, __TEXT at 0x5c000
+// mach_o::Header::addressInCodeSection, asked for every bound symbol: a walk through two levels of blocks that measures each section's name
+// (~215 ns). Ours is one loop (24 ns, source: dyldsim.s); anything but well-formed 64-bit load commands goes to Apple's, from the start.
+static const uint32_t kCodeSection[] = {
+    0xa9400c02u, 0xf100807fu, 0x54000703u, 0xb9400044u, 0x529f59e5u, 0x72bfdda5u, 0x6b05009fu, 0x54000661u, 0xb9401044u, 0x8b030043u,
+    0x91008042u, 0x340005a4u, 0x91002045u, 0xeb0300bfu, 0x54000582u, 0x29401845u, 0x720004dfu, 0x7a4808c0u, 0x54000503u, 0x8b060047u,
+    0xeb0300ffu, 0x540004a8u, 0x710004bfu, 0x54000460u, 0x710064bfu, 0x54000381u, 0xf10120dfu, 0x540003e3u, 0xb9404049u, 0x52800a08u,
+    0x9ba87d29u, 0x91012129u, 0xeb06013fu, 0x54000321u, 0xb9402c48u, 0xb9403449u, 0x2a090108u, 0x350002a8u, 0x91012042u, 0xeb07005fu,
+    0x540001a2u, 0xa9422448u, 0x8b080129u, 0xeb08003fu, 0xfa492022u, 0x91014042u, 0x54ffff22u, 0xb85f0048u, 0x52808009u, 0x72b00009u,
+    0x6a09011fu, 0x1a9f07e0u, 0xd65f03c0u, 0xaa0703e2u, 0x51000484u, 0x17ffffd4u, 0x52800000u, 0xd65f03c0u, 0xd101c3ffu, 0x00000000u,
+};
+// Apple's: the block 34 words behind the function's start
+constexpr uint32_t kCodeSectionBlockSig[] = {0xf9401c28u, 0xf9401409u, 0xeb09011fu, 0x540001e8u, 0xf940202au, 0x8b080148u, 0xeb08013fu, 0x54000162u,
+                                             0xb9402c28u, 0x52808009u, 0x72b00009u, 0x6a09011fu};
+constexpr u64 kTriePad = 0x5b100, kStringPad = 0x5b400, kSectionPad = 0x5b600;  // __unwind_info ends at 0x5914c, __TEXT at 0x5c000
 
 // Speed 28: the loaded-image scans themselves. JustInTimeLoader::loadDependents (one per dependent path) and
 // Loader::getLoader (one per path variant) walk the whole loaded-loader vector calling Loader::matchesPath on each:
@@ -571,15 +584,20 @@ static void patch_overridden(u64 slide) {
     patch_found("dyld_sim some_image_overridden", false);
 }
 
-// Puts `code` at `pad` (zero padding at the end of __TEXT) and a branch to it at the function that starts with `sig`
-template <size_t N, size_t M> static void replace_function(u64 slide, const char *what, const uint32_t (&sig)[M], const uint32_t (&code)[N], u64 pad) {
+// Puts `code` at `pad` (zero padding at the end of __TEXT) and a branch to it at the function that starts `before` words in front of `sig`.
+// Code that ends in the function's first instruction and an empty word goes on in the function there
+template <size_t N, size_t M> static void replace_function(u64 slide, const char *what, const uint32_t (&sig)[M], const uint32_t (&code)[N], u64 pad, size_t before = 0) {
     auto *to = (uint32_t *)(slide + pad);
     for (size_t i = 0; i < N; i++)
         if (to[i]) return logf("%s: __TEXT padding in use; not replaced", what);
     for (u64 a = kSearchLo; a + sizeof sig < kSearchHi; a += 4) {
         auto *q = (uint32_t *)(slide + a);
         if (memcmp(q, sig, sizeof sig)) continue;
+        q -= before, a -= 4 * before;
+        const bool on = !code[N - 1];
+        if (on && q[0] != code[N - 2]) break;
         memcpy(to, code, sizeof code);
+        if (on) to[N - 1] = 0x14000000u | ((uint32_t)(&q[1] - &to[N - 1]) & 0x3ffffffu);  // b
         q[0] = 0x14000000u | (uint32_t)((pad - a) >> 2);  // b
         patch_found(what, true);
         return;
@@ -607,6 +625,7 @@ void dyld_sim_patches(u64 slide) {
         replace_function(slide, "dyld_sim strlen", kStrlenSig, kStrlen, kStringPad);
         replace_function(slide, "dyld_sim strnlen", kStrnlenSig, kStrnlen, kStringPad + sizeof kStrlen);
         replace_function(slide, "dyld_sim memcmp", kMemcmpSig, kMemcmp, kStringPad + sizeof kStrlen + sizeof kStrnlen);
+        replace_function(slide, "dyld_sim code section lookup", kCodeSectionBlockSig, kCodeSection, kSectionPad, 34);
     }
 }
 
