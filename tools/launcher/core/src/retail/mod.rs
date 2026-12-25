@@ -6,7 +6,8 @@
 //! - **Firmware** (`x86sim firmware fetch`): the members of Apple's restore IPSW a boot needs (the System volume, the
 //!   OS cryptex, the device tree), fetched by HTTP range from Apple's CDN ([`ipsw`]), then prepared once by iDroid's
 //!   `fwprep install` into `runtimes/retail/<firmware>/root`: the System volume with a Data volume template. Shared
-//!   by every device of that firmware and never written after.
+//!   by every device of that firmware; written after only to bring its shared cache's code patches up to date
+//!   (`fwprep cache -root`, by a boot while none of its devices runs: [`run`]).
 //! - **A device** is a folder `var/device-a64-<name>` like a simulator device's, with `retail.json` naming its
 //!   firmware. Its Data volume (and whatever else it writes) is an overlay over the shared root: `volume/upper`,
 //!   mounted at `root/` in the boot's own user and mount namespace ([`run`]). `sim.env` carries the screen and the
@@ -16,6 +17,7 @@
 //!   ikernel's panel link to x86Sim's surfaces ([`panel`]): frames into the device's frame ring, the simhid text
 //!   commands from `data/simhid.sock` into touches and buttons.
 pub mod audio;
+pub mod copies;
 pub mod guest;
 pub mod install;
 pub mod ipsw;
@@ -425,30 +427,8 @@ pub fn create(fw: &Firmware, name: Option<&str>) -> Result<PathBuf> {
         for (f, v) in [("model", fw.model), ("name", name)] {
             std::fs::write(dev.join(f), format!("{v}\n"))?;
         }
-        for d in ["root", "volume/upper", "volume/work", "disks"] {
-            std::fs::create_dir_all(dev.join(d))?;
-        }
-        // the disk the Data volume's APFS container is on (fwprep's makeDisk formatted the firmware's with the
-        // firmware's own newfs_apfs); sparse, 128 GB
-        let disk = fw.dir().join("disks/disk0s1");
-        if disk.is_file() {
-            let ok = std::process::Command::new("cp").args(["--sparse=always"]).arg(&disk).arg(dev.join("disks/disk0s1")).status()?.success();
-            anyhow::ensure!(ok, "copying {} failed", disk.display());
-        }
-        let id = dev.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let ring = crate::instance::ring_for(&id);
-        let udid = new_udid();
-        let env = [
-            ("SIMULATOR_MODEL_IDENTIFIER", fw.model_id.to_string()),
-            ("SIMULATOR_MAINSCREEN_WIDTH", fw.screen.0.to_string()),
-            ("SIMULATOR_MAINSCREEN_HEIGHT", fw.screen.1.to_string()),
-            ("SIMULATOR_MAINSCREEN_SCALE", fw.scale.to_string()),
-            ("SIMULATOR_UDID", udid),
-            ("SIMFB_RING", format!("{}{}", crate::rundir::DARLING_VIEW, ring.display())),
-        ];
-        let text: String = env.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
-        std::fs::write(dev.join("sim.env"), text)?;
-        Ok(())
+        copies::new_volume(&dev, fw)?;
+        copies::write_env(&dev, fw, &new_udid())
     })();
     if let Err(e) = r {
         let _ = std::fs::remove_dir_all(&dev);

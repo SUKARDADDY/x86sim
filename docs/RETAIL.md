@@ -81,8 +81,8 @@ built for real iOS; about 1 MB) are in its `host/`, as the simulator's are.
 
 | Piece | Where | What |
 |---|---|---|
-| Firmware | `x86sim firmware`, core `retail/mod.rs`, `retail/ipsw.rs` | Only the restore IPSW's members a boot needs (System volume, OS cryptex, device tree), fetched by HTTP range from Apple's CDN (zip64 directory, resumed, CRC-checked). `fwprep install` then prepares `runtimes/retail/<model>_<version>_<build>/root`: it unpacks the System volume and cryptex, patches the shared cache, writes the IOKit registry and makes a Data volume template. Never written after |
-| A device | `var/device-a64-<name>/` with `retail.json` | `sim.env` (screen, UDID, ring) as a simulator device has it; `volume/upper` is its Data volume and every other write, an overlay over the firmware's root; `disks/disk0s1` is its own (sparse) disk image; its device identity (serial, UUIDs) is made by ikernel at its first boot |
+| Firmware | `x86sim firmware`, core `retail/mod.rs`, `retail/ipsw.rs` | Only the restore IPSW's members a boot needs (System volume, OS cryptex, device tree), fetched by HTTP range from Apple's CDN (zip64 directory, resumed, CRC-checked). `fwprep install` then prepares `runtimes/retail/<model>_<version>_<build>/root`: it unpacks the System volume and cryptex, patches the shared cache, writes the IOKit registry and makes a Data volume template. Written after only by a boot while none of its devices runs: `fwprep cache -root` brings the shared cache's code patches up to date in it (else each device's first boot copied the whole cache, 6 GB, into its overlay to patch it there) |
+| A device | `var/device-a64-<name>/` with `retail.json` | `sim.env` (screen, UDID, ring) as a simulator device has it; `volume/upper` is its Data volume and every other write, an overlay over the firmware's root; `disks/disk0s1` is its own (sparse) disk image; its device identity (serial, UUIDs) is made by ikernel at its first boot. Erase, clone, saved states and the pool's members are copies of this folder ([below](#a-devices-copies)) |
 | Its boot | `x86sim ctl retail run DIR` (comm `x86sim-retail`), core `retail/run.rs` | A user and mount namespace (no privileges) mounts the overlay at `DIR/root`. ikernel is pid 1 of a PID namespace of its own: stopping the boot ends every process of the device, never matched by name (guest processes call themselves SpringBoard, backboardd, ... as a simulator device's do). launchd's reboot() restarts it |
 | Screen and input | core `retail/panel.rs` | ikernel's panel link (a Unix socket in the run dir) is bridged into the device's frame ring, in simfb's layout ([protocols/SIMFB.md](protocols/SIMFB.md)), so screenshots, the stream and `x86sim wait` read it unchanged. simhid's text commands on `data/simhid.sock` become touches, buttons (home, side, volume) and a hardware keyboard. A Mac has a mouse instead of a touchscreen ([below](#a-macs-mouse)) |
 | Battery | `retail/run.rs` | ikernel's battery link gets a full battery on AC power |
@@ -396,11 +396,30 @@ work on it (core `retail/guest.rs`):
   entitlements: a real iOS reads them from the signature. The builds are committed, as the simulator's are
   ([LINUX-BUILD.md](LINUX-BUILD.md)); no Apple file is.
 - **What a device can do** is one table in core, `caps.rs`: a group per set of commands (apps, spawn, settings, ax,
-  network, web_inspector, features, clock, simulate, log, debug, tests, copies, pairing). A simulator device has them all; a
+  network, web_inspector, features, clock, simulate, log, debug, tests, pairing). A simulator device has them all; a
   retail device those its guest parts serve. A command or MCP tool of a group the device lacks fails at once with exit
   3 and says why (`x86sim ui: not on a retail device yet (...)`); the hub shows a panel or a toolbar button when the
   device has its group (`caps` in `GET /api/phones`: Rotate needs simulate). Its Logs panel shows a retail device's
   own logs: ikernel's, gpu-host's, launchd's in the device and openurl's.
+
+## A device's copies
+
+A retail device is its folder (core `retail/copies.rs`), so its copies are copies of the folder, as a simulator
+device's are:
+
+- **clone, saved save / restore, a pool's members**: `cp -a --reflink=auto` (reflinks where the file system has
+  them; a full copy on ext4: 2.5 GB in 16 s for an iPhone that ran for a day), in a user namespace of its own: the
+  overlay's whiteouts are character devices 0/0, which only there an unprivileged copy can make. The copy leaves the
+  last boot's run state and the `.identity` marker behind and gets a UDID of its own, so its first boot makes a
+  hardware identity of its own (serial, MLB, ECID, MAC addresses, platform UUID; ikernel drops MobileGestalt's cache of
+  the old): a clone and its source run at once as two phones.
+- **erase**: the overlay emptied and the Data volume's disk the firmware's again, as a new device's; the UDID and the
+  hardware identity stay, as a phone's do through an erase.
+- A device used to carry a copy of the firmware's whole shared cache (6.1 GB of its upper folder): `fwprep job`, run
+  on its overlay at every boot, opens every cache file for writing to bring its code patches up to date, and overlayfs
+  copies a file up for that alone, patches made or not. The boot now has `fwprep cache -root` bring them up to date
+  once in the firmware, while none of its devices runs, and drops such a copy from a device's overlay where it is the
+  firmware's (an iPhone's upper folder: 8.7 GB to 2.6 GB).
 
 ## Parity
 
@@ -421,13 +440,13 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `firmware list`, `fetch`, `delete` | works | retail devices only |
 | `logs [label]` | works | the log files in the device's data: openurl's (the firmware's daemons log through logd, not into files: "A program's logs") |
 | `logs BUNDLEID` | not yet | group log, refused (exit 3): an app's os_log and its translator logs, which a retail device has not (see `log`) |
-| `erase`, `clone` | not yet | group copies: a copy of a device's overlay over its firmware is not made yet |
+| `erase`, `clone` | works | a copy of the device folder with its own UDID and, at its first boot, its own hardware identity; erase keeps both ([A device's copies](#a-devices-copies)) |
 | `ui`, `status_bar`, `pbcopy`, `pbpaste`, `keychain reset`, `locale` | works | through openurl in the device (devctl.m), the same answers; a new device's languages are `en` where the simulator's are `en-US`. A `status_bar` override outlives a reboot on a retail device (SystemStatus keeps it; `status_bar clear` ends it), not on a simulator |
 | `pbsync` | not yet | not tried: it needs the host's desktop clipboard (a display), which the test host had not; refused the same way on a simulator there |
 | `timezone` | works | at once on a running device, as Settings > General > Date & Time sets it: Set Automatically off in timed (CoreTime), then tzlinkd points `/var/db/timezone/localtime` at the zone (libutil's `tzlink`; entitlements com.apple.timed, com.apple.tzlink.allow). A simulator takes its zone at the next boot; a retail device that is off is refused |
 | `pair`, `unpair`, `pair_activate`, `pair_set`, `list pairs` | not yet | CoreSimulator's pairing; a retail iPhone and watch would pair over IDS and Bluetooth, which nothing carries between two devices yet |
 | `env` | works | each step at once on a running device, as on a simulator (`show` too) |
-| `saved` | not yet | a retail device's overlay is not saved or restored yet (`saved save` not tried) |
+| `saved` | works | save (12 s), list, restore (8 s; the restored device is a new phone with its own UDID and hardware identity, as a simulator's restore has its own UDID), delete. `saved test` runs XCTest (`test`: not yet) |
 | `fidelity` | not yet | reads `high (... 3x)`; `fast` (drawn at 2x) is the simulator's screen scale, not tried |
 | **Agents** | | |
 | `snapshot` (`--diff`, `--all`, `--json`, `--compact`, `--ocr`) | works | the same lines and JSON; `--json` and `--compact` checked |
@@ -476,15 +495,15 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `spawn` | works | a program of the device's system (`ifconfig`; a real iOS has no shell) or a file here, copied in; runs as mobile (uid 501; a simulator's as 0); host paths among the arguments are not passed through |
 | `install_app_data`, `logverbose`, `monitor`, `diagnose`, `icloud_sync`, `darwinup` | not yet | not tried |
 | `getenv` | not yet | answers "not found": it reads launchd_sim's environment, which a retail device has not |
-| `upgrade` | not yet | group copies: another firmware under a device's overlay |
+| `upgrade` | cannot | a retail device's system is the firmware its overlay lies on, and what it wrote is only valid over that firmware: refused (exit 3) with the way there is, a new device on another firmware (`device create --retail --model ...`) |
 | `io screenshot` | works | `io recordVideo` not tried |
 | **Tests** | | |
 | `test` | not yet | group tests: XCTest runs in the simulator runtime |
 | **Limits** | | |
-| `limits`, `limits set`, `limits device`, `limits check`, `start`, `stop`, `pause`, `resume` | works | `restart` not tried |
-| `recover` | not yet | answers "nothing is stuck"; restarting backboardd or SpringBoard on a retail device not tried |
+| `limits`, `limits set`, `limits device`, `limits check`, `start`, `stop`, `restart`, `pause`, `resume` | works | |
+| `recover` | works | SpringBoard or backboardd restarted (back in 63 s / 41 s): the firmware has no launchctl, so the SIGKILL `kickstart -k` has launchd send is sent in the device (openurl), and launchd starts the job again; `via` says `kill` |
 | **Pool** | | |
-| `pool` | not yet | its members are clones (copies) |
+| `pool` | works | `pool up --model "iPhone 14 (retail)"`: its template a retail device booted once, its members copies of it (3.2 s), each a phone of its own; take, release (`--reset erase` copies it again), down. Until a member has run, it counts 9.5 GB a member |
 | **Tools** | | |
 | `mcp` | works | each tool of a group the device has not answers the same refusal |
 | `aot` | cannot | the simulator's pre-translated image; a retail device keeps ikernel's own saved translations ("Saved translations") |

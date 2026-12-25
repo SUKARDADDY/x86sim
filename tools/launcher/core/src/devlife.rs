@@ -211,6 +211,9 @@ pub fn runtime_dir(dev: &Path) -> String {
 /// sim.env, capabilities and LaunchDaemons made anew for a device (crate::mksimdevice, as device create runs it;
 /// erase, clone, saved restore), on its own runtime
 pub fn regenerate(dev: &Path, root: &Path) -> anyhow::Result<()> {
+    if crate::retail::is_retail(dev) {
+        return crate::retail::copies::renew(dev);
+    }
     let env = crate::mksimdevice::Env::process()
         .set("X86SIM_ARCH", "arm64")
         .set("X86SIM_DEVICE", dev)

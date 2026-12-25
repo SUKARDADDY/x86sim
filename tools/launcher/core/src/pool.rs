@@ -203,6 +203,18 @@ fn holder_alive(l: &Lease) -> bool {
 }
 
 /// The pool's state under its lock: `f` reads and changes it; it is saved when `f` returns Ok and changed it.
+/// What a member takes until one was measured: a retail device's estimate (crate::retail::RAM_MB), else a simulator
+/// phone's, with its watch
+fn default_cost(st: &State) -> f64 {
+    if crate::retail::firmware(&st.model).is_some() {
+        crate::retail::RAM_MB as f64
+    } else if !st.watch_model.is_empty() {
+        DEFAULT_COST_MB + DEFAULT_WATCH_MB
+    } else {
+        DEFAULT_COST_MB
+    }
+}
+
 pub fn with_state<T>(pool: &str, f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
     let lock = lock_pool(pool)?;
     let path = dir().join(format!("{pool}.json"));
@@ -789,6 +801,11 @@ pub fn clone_into(tpl: &Instance, name: &str, replace: bool) -> Result<PathBuf> 
     }
     let stage = side_dir(name, "clone");
     let made = (|| -> Result<()> {
+        if tpl.retail.is_some() {
+            crate::retail::copies::copy(&tpl.dir, &stage)?;
+            std::fs::write(stage.join("name"), format!("{name}\n"))?;
+            return Ok(());
+        }
         let out = Command::new("cp").args(["-a", "--reflink=auto"]).arg(&tpl.dir).arg(&stage).output()?;
         anyhow::ensure!(out.status.success(), "copying {}: {}", tpl.dir.display(), String::from_utf8_lossy(&out.stderr).trim());
         anyhow::ensure!(stage.join("sim.env").is_file(), "the copy of {} has no sim.env", tpl.dir.display());
@@ -908,6 +925,10 @@ fn make_own(dir: &Path, dst: &Path, tpl: &Instance, name: &str) -> Result<()> {
 /// Member `name`'s own identity in its folder `dst` (crate::mksimdevice: UDID, jobs, sim.env, as device create
 /// writes them), with its Darling prefix set up anew at its next boot
 fn identity(tpl: &Instance, name: &str, dst: &Path) -> Result<()> {
+    if tpl.retail.is_some() {
+        // (a retail device's UDID; its hardware identity its first boot makes: crate::retail::copies)
+        return crate::retail::copies::renew(dst).with_context(|| format!("giving {name} its own identity"));
+    }
     match instance::reset_prefix(&format!("device-a64-{name}")) {
         Ok(Some(left)) => tracing::warn!(component = "pool", device = %name, "its old Darling prefix could not all be removed: {}", left.display()),
         Ok(None) => {}
@@ -1128,7 +1149,9 @@ pub fn up(pool: &str, n: usize, o: &UpOpts, log: &mut dyn FnMut(&str)) -> Result
             // without --os, the runtime `device create` picks (crate::devices): the model's own build, else the default
             // iOS runtime when it is installed, else the newest that takes the model; a fixed 27.2 made no pool on a
             // host that only has a newer runtime (issue #598)
-            let d = if o.os.is_empty() {
+            let d = if let Some(fw) = crate::retail::firmware(&model) {
+                crate::retail::create(fw, Some(tname.as_str()))?
+            } else if o.os.is_empty() {
                 crate::devices::create(&model, None, Some(tname.as_str()), &mut std::io::sink())?
             } else {
                 let rt = pick_runtime(&model, &o.os)?;
@@ -1236,13 +1259,7 @@ pub fn up(pool: &str, n: usize, o: &UpOpts, log: &mut dyn FnMut(&str)) -> Result
         }
         let cost = with_state(pool, |st| {
             remeasure(st, &lv);
-            Ok(if st.cost_mb > 0.0 {
-                st.cost_mb
-            } else if !st.watch_model.is_empty() {
-                DEFAULT_COST_MB + DEFAULT_WATCH_MB
-            } else {
-                DEFAULT_COST_MB
-            })
+            Ok(if st.cost_mb > 0.0 { st.cost_mb } else { default_cost(st) })
         })?;
         // the host limits (crate::limits: devices running, free memory, load) always; --force does not pass them
         if let Err(e) = crate::limits::check(Some(&member_dir(&format!("{pool}-{i}")))) {
@@ -2115,7 +2132,7 @@ fn status_now(pool: &str) -> Result<PoolStatus> {
             }
         })
         .collect();
-    let cost = if st.cost_mb > 0.0 { st.cost_mb } else { DEFAULT_COST_MB };
+    let cost = if st.cost_mb > 0.0 { st.cost_mb } else { default_cost(&st) };
     let avail = crate::limits::mem_available_mb();
     let lim = crate::limits::status_with(Some(&report.1)).ok();
     let (floor, slots) = lim.as_ref().and_then(|l| serde_json::to_value(l).ok()).as_ref().map(crate::limits::headroom).unwrap_or((0.0, None));

@@ -603,6 +603,13 @@ impl Ctx<'_, '_> {
     }
 
     fn erase(&mut self, force: bool) -> Result<()> {
+        if crate::retail::is_retail(&self.dev) {
+            let dev = self.dev.clone();
+            let _lock = crate::devlife::Lifecycle::take(&dev, "erase")?;
+            crate::retail::copies::erase(&dev).context("x86sim erase")?;
+            self.out(&format!("erased {} (its next boot is a first boot; its UDID and hardware identity stay)", dev.display()));
+            return Ok(());
+        }
         self.own_phone("erase")?;
         anyhow::ensure!(!is_default(&self.dev) || force, "x86sim erase: this is the main device (var/device-a64); add --force to erase it anyway");
         let dev = self.dev.clone();
@@ -633,8 +640,18 @@ impl Ctx<'_, '_> {
     }
 
     fn clone_to(&mut self, name: &str) -> Result<()> {
-        self.own_phone("clone")?;
         let dev = self.dev.clone();
+        if crate::retail::is_retail(&dev) {
+            let slug = crate::devlife::slug(name);
+            anyhow::ensure!(!slug.is_empty(), fail(2, "x86sim clone: give the new device a name"));
+            let _lock = crate::devlife::Lifecycle::take(&dev, "clone")?;
+            let new = crate::devlife::realpath(&repo_root().join("var")).join(format!("device-a64-{slug}"));
+            crate::retail::copies::copy(&dev, &new).context("x86sim clone")?;
+            std::fs::write(new.join("name"), format!("{name}\n")).context("x86sim clone")?;
+            self.out(&new.display().to_string());
+            return Ok(());
+        }
+        self.own_phone("clone")?;
         // as simctl clone: not a device its runtime refuses (CoreSimulator's "unavailable")
         if let Some(why) = crate::sim::device_unavailable(&dev) {
             anyhow::bail!("{} is unavailable: {why}", dev.file_name().unwrap_or_default().to_string_lossy());
