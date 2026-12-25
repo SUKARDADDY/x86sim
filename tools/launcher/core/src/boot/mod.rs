@@ -960,7 +960,9 @@ impl Boot {
         if !f.changed.is_empty() {
             info!("features changed from the defaults: {}", f.changed.join(" "));
         }
-        if f.wallpaper_once {
+        if f.wallpaper_once && crate::setup::nonroot() {
+            info!("nonroot mode: PosterBoard draws the wallpaper (the saved snapshot shows black in this mode)");
+        } else if f.wallpaper_once {
             info!("no wallpaper snapshot for this screen: PosterBoard runs this boot to make one");
         }
         jobs.extend(f.add.iter().cloned());

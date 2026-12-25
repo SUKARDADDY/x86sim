@@ -532,7 +532,10 @@ pub fn features(dev: &Path) -> Features {
     // which PosterKit keys by the screen. A phone made from another model's data (every new phone copies the main
     // phone's) has none for its own screen and its home was black. Such a boot runs the wallpaper's jobs once:
     // PosterBoard renders and saves this screen's snapshot, later boots find it and stay without.
-    let once = on.get("wallpaper") == Some(&false) && !has_snapshot(dev);
+    // In Darling's nonroot mode SpringBoard shows that snapshot black (the guest runs as the user's uid there, not 0;
+    // the snapshot files are the same as a userns phone's, and with PosterBoard running the wallpaper draws), so there
+    // the wallpaper's jobs run at every boot until the cause is found.
+    let once = on.get("wallpaper") == Some(&false) && (!has_snapshot(dev) || crate::setup::nonroot());
     if once {
         on.insert("wallpaper", true);
     }
