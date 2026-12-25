@@ -1702,8 +1702,9 @@ pub fn delete_plan(inst: &Instance) -> Vec<PathBuf> {
     if inst.state_dir == own_state && inst.state_dir.exists() {
         v.push(inst.state_dir.clone());
     }
+    // (the GPU helper this phone started may serve others still: without its socket they could not get a new one either)
     let sockets = crate::rundir::sockets(&inst.state_dir);
-    if sockets.exists() {
+    if sockets.exists() && !crate::boot::mtlvk::serves_others(&sockets, Some(&inst.prefix)) {
         v.push(sockets);
     }
     for ring in [inst.ring.clone(), ring_for(&inst.id)] {

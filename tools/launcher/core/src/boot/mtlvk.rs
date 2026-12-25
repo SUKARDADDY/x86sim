@@ -65,6 +65,14 @@ pub fn users(sock: &Path, own_prefix: Option<&Path>) -> usize {
     prefixes.len()
 }
 
+/// Whether another phone than the one in `own_prefix` renders through a helper whose socket is in `dir` (a phone's
+/// socket dir, crate::rundir::sockets): the helper of the phone that started first serves the others, and outlives it.
+pub fn serves_others(dir: &Path, own_prefix: Option<&Path>) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
+        p.extension().is_some_and(|x| x == "sock") && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("mtlvk")) && users(&p, own_prefix) > 0
+    })
+}
+
 /// Ends the helper of `base` unless another phone uses it; its files go. `own_prefix`: the phone being stopped or
 /// rebooted (its own container does not count).
 pub fn stop(base: &Path, own_prefix: Option<&Path>) {
@@ -409,6 +417,11 @@ mod tests {
         let boot = r.boot(&owner, "/p1");
         assert_eq!(super::users(&sock, Some(std::path::Path::new("/p2"))), 1);
         assert_eq!(super::users(&sock, Some(std::path::Path::new("/p1"))), 0, "a boot does not count for its own prefix");
+        // deleting a phone keeps the socket dir another one renders through (instance.rs delete_plan)
+        let dir = crate::rundir::sockets(&owner);
+        assert!(super::serves_others(&dir, Some(std::path::Path::new("/p2"))));
+        assert!(!super::serves_others(&dir, Some(std::path::Path::new("/p1"))));
+        assert!(!super::serves_others(&r.0.join("none"), None));
         super::stop_all(&sharer, Some(std::path::Path::new("/p2")));
         assert!(super::live(&base).is_some(), "stopped while its own phone booted");
         super::proc::kill(boot, libc::SIGTERM);
