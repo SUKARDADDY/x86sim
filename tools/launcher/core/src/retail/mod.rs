@@ -347,7 +347,8 @@ pub fn gpu_for(inst: &crate::instance::Instance) -> Option<crate::gpu::Gpu> {
         return None;
     }
     let want = crate::instance::load_settings(&inst.dir).gpu;
-    let list = crate::gpu::list().ok()?;
+    // (no list, e.g. no mtlvk to ask: said, as the boot then draws on the CPU)
+    let list = crate::gpu::list().map_err(|e| eprintln!("retail: no GPU list ({e:#}): software rendering")).ok()?;
     let g = crate::gpu::resolve(&want, &list)?.clone();
     (g.kind != "cpu" || env == "1").then_some(g)
 }

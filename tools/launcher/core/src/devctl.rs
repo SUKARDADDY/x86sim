@@ -651,6 +651,8 @@ impl Ctx<'_, '_> {
 
     fn applog(&mut self, bid: &str, mut follow: bool, relaunch: bool, n: i64, tn: usize, grep: Option<&str>) -> Result<()> {
         let dev = self.dev.clone();
+        // (an app's os_log and translator logs: a retail device's are not read yet)
+        crate::caps::refuse(&crate::instance::load(&dev), "x86sim logs BUNDLEID", crate::caps::Cap::Log)?;
         let devname = dev.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let (_, exe) = app_bundle(&dev, bid).with_context(|| format!("x86sim logs: no app {bid} on {devname} (x86sim listapps)"))?;
         self.out(&format!("== {bid} ({devname}, executable {exe})"));

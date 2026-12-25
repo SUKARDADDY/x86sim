@@ -100,7 +100,7 @@ pub fn of(inst: &Instance) -> Vec<&'static str> {
     ALL.iter().filter(|&&c| lacks(inst, c).is_none()).map(|c| c.name()).collect()
 }
 
-fn refuse(inst: &Instance, what: &str, cap: Cap) -> anyhow::Result<()> {
+pub(crate) fn refuse(inst: &Instance, what: &str, cap: Cap) -> anyhow::Result<()> {
     match lacks(inst, cap) {
         None => Ok(()),
         Some(why) => Err(crate::exit::fail(3, format!("{what}: not on a retail device yet ({}: {why}; docs/RETAIL.md \"Parity\")", inst.name))),
