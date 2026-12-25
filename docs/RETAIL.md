@@ -386,7 +386,7 @@ work on it (core `retail/guest.rs`):
   entitlements: a real iOS reads them from the signature. The builds are committed, as the simulator's are
   ([LINUX-BUILD.md](LINUX-BUILD.md)); no Apple file is.
 - **What a device can do** is one table in core, `caps.rs`: a group per set of commands (apps, spawn, settings, ax,
-  network, web_inspector, features, simulate, log, debug, tests, copies, pairing). A simulator device has them all; a
+  network, web_inspector, features, clock, simulate, log, debug, tests, copies, pairing). A simulator device has them all; a
   retail device those its guest parts serve. A command or MCP tool of a group the device lacks fails at once with exit
   3 and says why (`x86sim ui: not on a retail device yet (...)`); the hub shows a panel when the device has its group
   (`caps` in `GET /api/phones`).
@@ -403,7 +403,8 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 |---|---|---|
 | **Devices** | | |
 | `check` | not yet | exits 1 on a running retail device: its checks are a simulator's (which one fails is not looked at yet) |
-| `wait home`, `wait app` | not yet | the screen part passes, then "input down: ... ping: not supported on a retail device" (the panel link has no ping) |
+| `wait home` | works | input counts as taken once the panel link to ikernel is open and its display has sent frames (the simulator's: SimulatorHID registered); then openurl's app list and simax's SpringBoard, as on a simulator |
+| `wait app` | not yet | not tried |
 | `wait still` | works | |
 | `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says `iOS (retail)`, `--json` `"kind": "retail"`; `prune` not tried |
 | `firmware list`, `fetch`, `delete` | works | retail devices only |
@@ -421,8 +422,8 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `tap TARGET`, `type TEXT`, `type --into`, `fill`, `key`, `scroll`, `scroll-to`, `swipe up\|down\|left\|right\|home\|back` | works | answer with the screen after it, as on a simulator |
 | `long-press TARGET`, `drag`, `set-value`, `ax-action` | not yet | not tried (in the survey their targets had scrolled away) |
 | `wait-for`, `expect` | works | |
-| `app-state` | not yet | says "not running" for a running app: launch's pid (FrontBoard's, ikernel's) is not the pid `ps` lists |
-| `ps` | works | its PID column is not the pid launch answers (above) |
+| `app-state` | works | the pid launch answers; front app / foreground of view services: see `open URL` |
+| `ps` | works | PIDs are the guest's own (ikernel records each process's beside its jetsam records), as launch, pidof and launchd's log give them |
 | `press BUTTON` | not yet | not tried (`home`, `button` work) |
 | `open URL` | works | the answer's front app can be a widget renderer (WidgetRenderer-Default) instead of the app |
 | `ax-inspect`, `ax-audit` | works | |
@@ -447,9 +448,10 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `terminate`, `listapps` | works | |
 | `get_app_container` | not yet | answers "has no data container" for Settings; not compared with the simulator |
 | `push`, `privacy`, `location`, `addmedia` | not yet | group settings |
-| `bgtask`, `motion`, `camera`, `bluetooth`, `nfc`, `clock`, `haptics`, `arkit` | not yet | group features: their libraries and host stand-ins are not built for real iOS |
+| `bgtask`, `motion`, `camera`, `bluetooth`, `nfc`, `haptics`, `arkit` | not yet | group features: their libraries and host stand-ins are not built for real iOS |
+| `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
 | `log` | not yet | group log: the firmware has no `log` tool, and logd's store is not read |
-| `pidof` | not yet | "not running" for a running app (the pids, as `app-state`) |
+| `pidof` | works | |
 | `debug`, `profile` | not yet | group debug: LLDB and the sampler work through libarm64jit; ikernel's dynarmic has its own |
 | `audio` | works | |
 | `gpu` | works | ("GPU"); in this survey's lab it failed for want of a linux/mtlvk build |
