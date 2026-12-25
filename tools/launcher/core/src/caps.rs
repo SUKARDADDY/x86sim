@@ -74,7 +74,7 @@ impl Cap {
             Cap::Features => Some("the features' libraries and host stand-ins are not built for real iOS yet"),
             Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
             Cap::Simulate => Some("these inputs go through the simulator's SimulatorHID, not iDroid's panel link yet"),
-            Cap::Log => Some("the firmware has no log tool and its logd store is not read yet (docs/RETAIL.md \"A program's logs\")"),
+            Cap::Log => Some("the firmware has no log tool, and logd's records there have no process images to compose messages with (an app's own os_log: log stream --app, logs --relaunch)"),
             Cap::Debug => Some("LLDB and the profiler work through the simulator's translator, not ikernel's"),
             Cap::Tests => Some("XCTest runs in the simulator runtime; a retail device has none"),
             Cap::Pairing => Some("a retail device has no CoreSimulator pairing"),
@@ -92,7 +92,7 @@ pub fn of(inst: &Instance) -> Vec<&'static str> {
     ALL.iter().filter(|&&c| lacks(inst, c).is_none()).map(|c| c.name()).collect()
 }
 
-pub(crate) fn refuse(inst: &Instance, what: &str, cap: Cap) -> anyhow::Result<()> {
+fn refuse(inst: &Instance, what: &str, cap: Cap) -> anyhow::Result<()> {
     match lacks(inst, cap) {
         None => Ok(()),
         Some(why) => Err(crate::exit::fail(3, format!("{what}: not on a retail device yet ({}: {why}; docs/RETAIL.md \"Parity\")", inst.name))),
@@ -117,7 +117,8 @@ pub fn of_command(c: &str, a: &[String]) -> Option<Cap> {
         "motion" | "camera" | "bgtask" | "nfc" | "haptics" | "arkit" | "bluetooth" => Cap::Features,
         "clock" | "catchup" => Cap::Clock,
         "shake" | "rotate" | "orientation" | "memwarn" | "biometric" | "gamepad" | "keyboard" | "appswitcher" | "standby" | "gesture" | "trackpad" => Cap::Simulate,
-        "log" => Cap::Log,
+        // (--app: the app's os_log through libsimshim's formatter, as on a simulator)
+        "log" if !a.iter().any(|x| x == "--app") => Cap::Log,
         "debug" | "profile" => Cap::Debug,
         "test" | "xcresulttool" => Cap::Tests,
         // (saved, pool and pair name their devices themselves, and check them: pairs::can_pair)
@@ -144,7 +145,6 @@ pub fn of_tool(name: &str) -> Option<Cap> {
         "web_console" | "web_dom" | "web_eval" | "web_network" | "web_targets" => Cap::WebInspector,
         "features_list" | "feature_get" | "feature_set" | "features_preset" => Cap::Features,
         "sim_shake" | "sim_orientation" | "sim_memory_warning" | "sim_biometric" | "sim_gamepad" | "sim_keyboard" => Cap::Simulate,
-        "app_logs" => Cap::Log,
         "debug_start" | "debug_command" | "debug_stop" | "profile_start" | "profile_stop" => Cap::Debug,
         "xctest_run" => Cap::Tests,
         "sim_pair" | "sim_unpair" | "sim_pair_activate" | "sim_pair_set" => Cap::Pairing,
@@ -172,6 +172,8 @@ mod tests {
         assert_eq!(of_command("tap", &v("General")), Some(Cap::Ax));
         assert_eq!(of_command("swipe", &v("up")), None);
         assert_eq!(of_command("type", &v("hello")), None);
+        assert_eq!(of_command("log", &v("stream --app com.example")), None);
+        assert_eq!(of_command("log", &v("show --last 5m")), Some(Cap::Log));
         assert_eq!(of_command("type", &v("hello --into id:name")), Some(Cap::Ax));
         assert_eq!(of_command("device", &v("list")), None);
     }

@@ -685,8 +685,6 @@ impl Ctx<'_, '_> {
 
     fn applog(&mut self, bid: &str, mut follow: bool, relaunch: bool, n: i64, tn: usize, grep: Option<&str>) -> Result<()> {
         let dev = self.dev.clone();
-        // (an app's os_log and translator logs: a retail device's are not read yet)
-        crate::caps::refuse(&crate::instance::load(&dev), "x86sim logs BUNDLEID", crate::caps::Cap::Log)?;
         let devname = dev.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let (_, exe) = app_bundle(&dev, bid).with_context(|| format!("x86sim logs: no app {bid} on {devname} (x86sim listapps)"))?;
         self.out(&format!("== {bid} ({devname}, executable {exe})"));
@@ -702,8 +700,10 @@ impl Ctx<'_, '_> {
         }
         if let Some((path, txt)) = &crash {
             let ps = path.display().to_string();
-            let pid = ps.rsplit('.').nth(1).unwrap_or("");
-            self.out(&format!("\n== crash of {exe} pid {pid}, {} (translator log {ps})", crate::capture::local_time(crate::fsx::mtime_secs(path).unwrap_or(0.0))));
+            // (a translator log is <exe>.<pid>.log; ikernel's crash line names the pid)
+            let pid = if crate::retail::is_retail(&dev) { txt.split("pid ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).unwrap_or("") } else { ps.rsplit('.').nth(1).unwrap_or("") };
+            let from = if crate::retail::is_retail(&dev) { "ikernel's log" } else { "translator log" };
+            self.out(&format!("\n== crash of {exe} pid {pid}, {} ({from} {ps})", crate::capture::local_time(crate::fsx::mtime_secs(path).unwrap_or(0.0))));
             let mut sym = Symbolizer::new(&repo_root().join("runtimes").join(crate::devlife::runtime_dir(&dev)).join("RuntimeRoot"));
             let start = txt[..crash_at(txt).unwrap_or(0)].rfind('\n').map_or(0, |i| i + 1);
             for l in txt[start..].lines().take(80) {
@@ -930,6 +930,10 @@ fn translator_dirs(dev: &Path) -> Vec<PathBuf> {
 
 /// The newest translator log of `exe` that records a crash
 fn last_crash(dev: &Path, exe: &str) -> Option<(PathBuf, String)> {
+    if crate::retail::is_retail(dev) {
+        let log = crate::instance::load(dev).state_dir.join("ikernel.log");
+        return retail_crash(&String::from_utf8_lossy(&std::fs::read(&log).ok()?), exe).map(|t| (log, t));
+    }
     newest_first(logs_of(&translator_dirs(dev), exe)).into_iter().find_map(|p| {
         let txt = String::from_utf8_lossy(&std::fs::read(&p).ok()?).into_owned();
         crash_at(&txt).map(|_| (p, txt))
@@ -974,6 +978,17 @@ fn last_abort(dev: &Path, exe: &str) -> Option<(PathBuf, String)> {
             .or_else(|| txt.lines().rev().find_map(parse_abort).map(|(ns, code, why)| if ns == "6" { format!("dyld: {why}") } else { format!("namespace {ns} code {code}: {why}") }))?;
         Some((p, why))
     })
+}
+
+/// A retail device's newest crash of `exe` this boot, from ikernel's log: its line ("ikernel: guest <why> (<path> pid N):
+/// signal ..." or "ikernel: abort_with_payload (pid N <path>) ...") and the indented ones after it (registers, frames,
+/// the process's last messages)
+fn retail_crash(log: &str, exe: &str) -> Option<String> {
+    let (a, b) = (format!("/{exe} pid "), format!("/{exe}) namespace"));
+    let lines: Vec<&str> = log.lines().collect();
+    let at = lines.iter().rposition(|l| l.starts_with("ikernel: ") && (l.contains(&a) || l.contains(&b)) && (l.starts_with("ikernel: guest ") || l.starts_with("ikernel: abort_with")))?;
+    let n = lines[at + 1..].iter().take_while(|l| l.starts_with(' ')).count();
+    Some(lines[at..=at + n].join("\n"))
 }
 
 /// The newest crash record of app `bid`: the translator's log of its newest run that crashed, else Apple's newest
@@ -1073,6 +1088,15 @@ fn frame_parts(l: &str) -> Option<(&str, &str, &str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retail_crash_is_the_newest_block_of_the_executable() {
+        let log = "ikernel: guest breakpoint (brk) (/a/Tiny.app/Tiny pid 7): signal 5 code 1\n  x0  0\n  frame  0 0x1\nikernel: other\n\
+                   ikernel: abort_with_payload (pid 9 /a/Tiny.app/Tiny) namespace 13 code 0x4: why\n  frame  0 0x2\nikernel: guest process ends on signal 6\n\
+                   ikernel: guest breakpoint (brk) (/b/Other pid 11): signal 5\n  x0  0\n";
+        assert_eq!(super::retail_crash(log, "Tiny").unwrap(), "ikernel: abort_with_payload (pid 9 /a/Tiny.app/Tiny) namespace 13 code 0x4: why\n  frame  0 0x2");
+        assert!(super::retail_crash(log, "Nope").is_none());
+    }
+
     #[test]
     fn host_clipboard_needs_a_display() {
         let all = |_: &str| true;

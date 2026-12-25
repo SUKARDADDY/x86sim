@@ -154,6 +154,10 @@ pub fn app_info(dev: &Dev, bid: &str) -> Result<Value> {
 
 /// Environment for an app whose os_log goes to <data>/var/log/oslog.<executable>.<pid>.log
 pub fn oslog_env(dev: &Dev) -> Map<String, Value> {
+    // (a retail device's data is its user's home in the device: crate::retail::guest)
+    if crate::retail::is_retail(&dev.dir) {
+        return crate::openurl::oslog_env_in(&format!("{}/var/log", crate::retail::guest::HOME));
+    }
     crate::openurl::oslog_env(&dev.data())
 }
 
