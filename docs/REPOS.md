@@ -78,6 +78,11 @@ x86Sim's commits, and its workflow publishes the `swift-frontend` that `x86sim d
 **`omarchy-apple-dev`** (joshuaswarren/omarchy-apple-dev) is archived: it held the toolchain's work before
 `x86sim dev` took it over (`tools/dev/UPSTREAM.toml` records the upstream commit it was last compared with).
 
+**`reims-vgpu`** (steelbrain/reims-vgpu) is kept as it is upstream, without changes of ours, so that the source of what the
+AppImage ships stays available: `build/retail.sh` builds from upstream at the commit in iDroid's `gpu/sources.lock` and
+takes the guest's Metal driver from an iDroid release. When either moves, sync the fork and tag the new commit in it
+(`x86sim-<date>` for what we build, `idroid-<version>` for the release's).
+
 Two forks are not submodules. **`vrooom`** (`git@github.com:x86sim/vrooom.git`, default branch `x86sim`; upstream
 `https://github.com/google/vrooom.git`, `main`) is the CPU Vulkan driver behind the GPU setting `vrooom`
 ([METAL.md](METAL.md#gpu-selection)): `build/vrooom.sh` fetches the commit it pins, so a change there takes effect here

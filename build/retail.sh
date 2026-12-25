@@ -183,7 +183,9 @@ whose commit is also in x86Sim's fork, https://github.com/x86sim/iDroid (branch 
   bin/guest-mac/usr/libexec/idroid-mac-input                                guest/panel/mac-input.c
   bin/guest*/Library/Audio/Plug-Ins/HAL/iDroidAudio.driver                  guest/audio
   bin/gpu/**/reims-graphics.bundle      reims-vgpu (https://github.com/steelbrain/reims-vgpu) at the commit of the
-                                        tag's gpu/sources.lock, with the tag's gpu/patches/reims-vgpu (scripts/build-gpu.sh)
+                                        tag's gpu/sources.lock, with the tag's gpu/patches/reims-vgpu (scripts/build-gpu.sh);
+                                        that commit is also the tag idroid-$APK_VER of x86Sim's copy,
+                                        https://github.com/x86sim/reims-vgpu
 
 iDroid's are GPL-3.0-or-later (idroid-LICENSE), reims-vgpu's GPL-2.0-or-later OR LGPL-3.0-or-later (reims-vgpu-LICENSE).
 They link Apple's system libraries of the device's own firmware at run time and contain none of them.

@@ -23,7 +23,9 @@ fwprep, gpu-host,    "iDroid" or its picture (section 7(e))    version: branch x
 guest components:                                              .gitmodules; docs/REPOS.md says what it changes)
 retail devices)
 reims-vgpu (retail   GPL-2.0-or-later OR LGPL-3.0-or-later     https://github.com/steelbrain/reims-vgpu, with the
-devices' graphics)                                             patches in external/idroid's gpu/patches/reims-vgpu
+devices' graphics)                                             patches in external/idroid's gpu/patches/reims-vgpu;
+                                                               each commit shipped is a tag of our copy,
+                                                               https://github.com/x86sim/reims-vgpu
 iDroid's guest       GPL-3.0-or-later (iDroid);                iDroid's release v0.12.0 (its APK, pinned in
 programs (retail     GPL-2.0-or-later OR LGPL-3.0-or-later     build/retail.sh), built from that tag of
 devices: daemons,    (reims-vgpu's Metal driver)               https://github.com/tiann/iDroid; licenses/
