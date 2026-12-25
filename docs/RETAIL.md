@@ -460,7 +460,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `open URL` | works | the front app is the app (ChronoKit's widget renderers, in front on a retail device, are never it now) |
 | `ax-inspect`, `ax-audit` | works | |
 | `keyboard` | not yet | group simulate. The hardware keyboard itself is there: connected from the boot on, and the hub's toolbar button connects or disconnects it (kept across boots, as on a simulator) |
-| `flow run`, `flow shrink`, `flow record` | works | as on a simulator. Settings' list on a retail iPhone still grows in the first seconds after its launch, so a flow's first tap can land on a row that moves; shrink then follows that failure |
+| `flow run`, `flow shrink`, `flow record` | works | as on a simulator. Settings' list on a retail iPhone still grows in the first seconds after its launch, so a flow's first tap can land on a row that moves; shrink then follows that failure. A crash during a step is seen as on a simulator: the crash mark is the pid and place of the app's newest crash line in ikernel's log |
 | **Display and input** | | |
 | `view`, `open`, `serve` | works | the hub shows the panels of the groups the device has (`caps`) |
 | `screenshot` (`--fresh`, `--populated`, `--json`, `--scale`, `--marks`, `--target`) | works | |

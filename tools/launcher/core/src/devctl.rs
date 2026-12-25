@@ -701,7 +701,7 @@ impl Ctx<'_, '_> {
         if let Some((path, txt)) = &crash {
             let ps = path.display().to_string();
             // (a translator log is <exe>.<pid>.log; ikernel's crash line names the pid)
-            let pid = if crate::retail::is_retail(&dev) { txt.split("pid ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).unwrap_or("") } else { ps.rsplit('.').nth(1).unwrap_or("") };
+            let pid = if crate::retail::is_retail(&dev) { crash_pid(txt) } else { ps.rsplit('.').nth(1).unwrap_or("") };
             let from = if crate::retail::is_retail(&dev) { "ikernel's log" } else { "translator log" };
             self.out(&format!("\n== crash of {exe} pid {pid}, {} ({from} {ps})", crate::capture::local_time(crate::fsx::mtime_secs(path).unwrap_or(0.0))));
             let mut sym = Symbolizer::new(&repo_root().join("runtimes").join(crate::devlife::runtime_dir(&dev)).join("RuntimeRoot"));
@@ -932,7 +932,7 @@ fn translator_dirs(dev: &Path) -> Vec<PathBuf> {
 fn last_crash(dev: &Path, exe: &str) -> Option<(PathBuf, String)> {
     if crate::retail::is_retail(dev) {
         let log = crate::instance::load(dev).state_dir.join("ikernel.log");
-        return retail_crash(&String::from_utf8_lossy(&std::fs::read(&log).ok()?), exe).map(|t| (log, t));
+        return retail_crash(&String::from_utf8_lossy(&std::fs::read(&log).ok()?), exe).map(|(_, t)| (log, t));
     }
     newest_first(logs_of(&translator_dirs(dev), exe)).into_iter().find_map(|p| {
         let txt = String::from_utf8_lossy(&std::fs::read(&p).ok()?).into_owned();
@@ -982,19 +982,37 @@ fn last_abort(dev: &Path, exe: &str) -> Option<(PathBuf, String)> {
 
 /// A retail device's newest crash of `exe` this boot, from ikernel's log: its line ("ikernel: guest <why> (<path> pid N):
 /// signal ..." or "ikernel: abort_with_payload (pid N <path>) ...") and the indented ones after it (registers, frames,
-/// the process's last messages)
-fn retail_crash(log: &str, exe: &str) -> Option<String> {
+/// the process's last messages), with the crash line's byte offset in the log
+fn retail_crash(log: &str, exe: &str) -> Option<(usize, String)> {
     let (a, b) = (format!("/{exe} pid "), format!("/{exe}) namespace"));
-    let lines: Vec<&str> = log.lines().collect();
-    let at = lines.iter().rposition(|l| l.starts_with("ikernel: ") && (l.contains(&a) || l.contains(&b)) && (l.starts_with("ikernel: guest ") || l.starts_with("ikernel: abort_with")))?;
-    let n = lines[at + 1..].iter().take_while(|l| l.starts_with(' ')).count();
-    Some(lines[at..=at + n].join("\n"))
+    let mut off = 0;
+    let lines: Vec<(usize, &str)> = log
+        .split_inclusive('\n')
+        .map(|l| {
+            off += l.len();
+            (off - l.len(), l.trim_end_matches('\n'))
+        })
+        .collect();
+    let at = lines.iter().rposition(|(_, l)| l.starts_with("ikernel: ") && (l.contains(&a) || l.contains(&b)) && (l.starts_with("ikernel: guest ") || l.starts_with("ikernel: abort_with")))?;
+    let n = lines[at + 1..].iter().take_while(|(_, l)| l.starts_with(' ')).count();
+    Some((lines[at].0, lines[at..=at + n].iter().map(|(_, l)| *l).collect::<Vec<_>>().join("\n")))
+}
+
+/// The pid an ikernel crash line names ("(<path> pid N)" or "(pid N <path>)")
+fn crash_pid(txt: &str) -> &str {
+    txt.split("pid ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).unwrap_or("")
 }
 
 /// The newest crash record of app `bid`: the translator's log of its newest run that crashed, else Apple's newest
 /// report. A different one after an action: the app crashed meanwhile (x86sim flow)
 pub fn crash_mark(dev: &Path, bid: &str) -> Option<PathBuf> {
     let (_, exe) = app_bundle(dev, bid)?;
+    // a retail device's crashes are all in ikernel's log: its line's pid and offset tell one from the next
+    if crate::retail::is_retail(dev) {
+        let log = crate::instance::load(dev).state_dir.join("ikernel.log");
+        let (at, t) = retail_crash(&String::from_utf8_lossy(&std::fs::read(&log).ok()?), &exe)?;
+        return Some(log.with_file_name(format!("ikernel.log#pid{}@{at}", crash_pid(&t))));
+    }
     last_crash(dev, &exe).map(|(p, _)| p).or_else(|| apple_reports(dev, &exe).pop())
 }
 
@@ -1093,8 +1111,14 @@ mod tests {
         let log = "ikernel: guest breakpoint (brk) (/a/Tiny.app/Tiny pid 7): signal 5 code 1\n  x0  0\n  frame  0 0x1\nikernel: other\n\
                    ikernel: abort_with_payload (pid 9 /a/Tiny.app/Tiny) namespace 13 code 0x4: why\n  frame  0 0x2\nikernel: guest process ends on signal 6\n\
                    ikernel: guest breakpoint (brk) (/b/Other pid 11): signal 5\n  x0  0\n";
-        assert_eq!(super::retail_crash(log, "Tiny").unwrap(), "ikernel: abort_with_payload (pid 9 /a/Tiny.app/Tiny) namespace 13 code 0x4: why\n  frame  0 0x2");
+        let (at, t) = super::retail_crash(log, "Tiny").unwrap();
+        assert_eq!(t, "ikernel: abort_with_payload (pid 9 /a/Tiny.app/Tiny) namespace 13 code 0x4: why\n  frame  0 0x2");
+        assert!(log[at..].starts_with("ikernel: abort_with_payload (pid 9 "));
         assert!(super::retail_crash(log, "Nope").is_none());
+        // a crash mark changes with the next crash (x86sim flow compares them)
+        let first = super::retail_crash(&log[..at], "Tiny").unwrap();
+        assert_eq!((super::crash_pid(&first.1), super::crash_pid(&t)), ("7", "9"));
+        assert_ne!(first.0, at);
     }
 
     #[test]
