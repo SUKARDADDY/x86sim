@@ -7,8 +7,8 @@
 #   tests/cli/nonroot-shell.sh APPIMAGE
 #
 # Without a PID namespace a regression here ends the whole session of the user who runs it, so this refuses to run
-# outside one. CI: sudo unshare --pid --fork --mount-proc setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups
-# --reset-env ... (.github/workflows/build.yml). By hand: unshare --user --map-current-user --pid --fork --mount-proc.
+# outside one. CI: sudo unshare --pid --fork --kill-child --mount-proc setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups
+# --reset-env ... (.github/workflows/build.yml). By hand: unshare --user --map-current-user --pid --fork --kill-child --mount-proc.
 set -u
 AI=$(readlink -f "${1:?usage: $0 APPIMAGE}")
 # (in a PID namespace of its own, process 1 is the command unshare started, not the host's init)
