@@ -282,6 +282,28 @@ pub(super) fn copy_changed(s: &Path, d: &Path) -> Result<()> {
 /// others) into the device's root where they differ, then fwprep registry and fwprep job, at every boot as in iDroid's
 /// app: the hardware this ikernel expects, their jobs in launchd's cache, and what else this fwprep prepares otherwise
 /// than the one that made the root (stamped: ms when current)
+/// The shared cache's code patches, once in the firmware every device of it shares (`fwprep cache -root`), while no
+/// other device of it runs: `fwprep job` (install_guest) brings a root's patches up to date and opens every cache file
+/// for writing to do it, which on a device's overlay copied the whole cache (6 GB) up into it at its first boot, even
+/// with every patch made already. A copy left in a device's overlay by that, of the firmware's patches now, goes.
+fn share_cache(fw: &super::Firmware, dir: &Path, upper: &Path) -> Result<()> {
+    let others = crate::instance::list().into_iter().any(|i| i.dir != dir && super::of_dir(&i.dir).is_some_and(|f| f.id() == fw.id()) && crate::devlife::running(&i.dir));
+    if !others {
+        let st = std::process::Command::new(super::bin("fwprep")).args(["cache", "-root"]).arg(fw.root()).stdout(std::process::Stdio::null()).status()?;
+        anyhow::ensure!(st.success(), "fwprep cache: {st}");
+    }
+    let stamps = ["System/Library/Caches/idroid/cache-patches.version", "System/Library/Caches/idroid/soft-pacga.version"];
+    let same = stamps.iter().all(|s| std::fs::read(fw.root().join(s)).ok() == std::fs::read(upper.join(s)).ok());
+    let copy = upper.join("private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld");
+    if same && copy.is_dir() && upper.join(stamps[0]).is_file() {
+        std::fs::remove_dir_all(&copy)?;
+        for s in stamps {
+            let _ = std::fs::remove_file(upper.join(s));
+        }
+    }
+    Ok(())
+}
+
 fn install_guest(root: &Path, driver: super::Driver) -> Result<()> {
     let from = match driver {
         super::Driver::Phone => Some("guest"),
@@ -362,6 +384,9 @@ pub fn run(dir: &Path) -> Result<i32> {
     std::env::set_var("IDROID_JETSAM_DIR", &records);
     let jetsam = (std::env::var("X86SIM_RETAIL_JETSAM").as_deref() != Ok("0") && std::env::var_os("X86SIM_RETAIL_SCOPE").is_some()).then_some(records);
     std::env::set_var("X86SIM_AUDIO_PLAYBACK", if crate::config::get("X86SIM_AUDIO").as_deref().unwrap_or("0") == "0" { "0" } else { "1" });
+    if let Err(e) = share_cache(fw, &inst.dir, &p.upper) {
+        eprintln!("retail: the firmware's shared cache: {e:#}");
+    }
     enter(&fw.root(), &p.upper, &p.work, &p.root)?;
     eprintln!("retail: {} ({} {}) on {}", inst.name, fw.model, fw.os(), fw.root().display());
     // its first boot: a device identity of its own (ikernel makes one where there is none; the firmware's root has the
