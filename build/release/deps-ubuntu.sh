@@ -59,15 +59,18 @@ apt-get install -y -q --no-install-recommends \
 	libpulse-dev libavformat-dev libavcodec-dev libswresample-dev libswscale-dev libdbus-1-dev libxkbfile-dev libssl-dev libcap-dev \
 	libxss-dev libxtst-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libwayland-dev libdecor-0-dev unzip libcap2-bin libvulkan-dev libboost-dev xz-utils file desktop-file-utils squashfs-tools zsync patchelf build-essential ccache \
 	zstd libglib2.0-bin \
-	llvm-20-dev libpolly-20-dev python3-pip python3-mako python3-yaml python3-packaging glslang-tools libdrm-dev \
+	python3-pip python3-mako python3-yaml python3-packaging glslang-tools libdrm-dev \
 	libzstd-dev zlib1g-dev libvulkan1
-# build/lavapipe.sh (Mesa wants meson 1.4 or newer; noble has 1.3): LLVM 20 is Ubuntu's, with static libraries
+# build/lavapipe.sh (Mesa wants meson 1.4 or newer; noble has 1.3). Its LLVM is apt.llvm.org's below, not Ubuntu's
+# LLVM 20, which compiles some half-float shaders wrong (x86sim#905)
 pip3 install --break-system-packages -q 'meson==1.12.1'
 if ! command -v clang-$LLVM_VERSION >/dev/null; then
 	curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh
 	bash /tmp/llvm.sh "$LLVM_VERSION"
 	apt-get install -y -q --no-install-recommends lld-$LLVM_VERSION llvm-$LLVM_VERSION-dev libclang-$LLVM_VERSION-dev
 fi
+# build/lavapipe.sh links LLVM statically: llvm-config also names Polly's static libraries
+apt-get install -y -q --no-install-recommends llvm-$LLVM_VERSION-dev libpolly-$LLVM_VERSION-dev
 for t in clang clang++ ld.lld ld64.lld llvm-ar llvm-nm llvm-ranlib llvm-strip llvm-objcopy llvm-config lld; do
 	[ -x /usr/bin/$t-$LLVM_VERSION ] && ln -sfn /usr/bin/$t-$LLVM_VERSION /usr/local/bin/$t
 done

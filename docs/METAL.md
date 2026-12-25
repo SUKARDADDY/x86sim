@@ -236,16 +236,22 @@ and the one a running device renders on.
 - **lavapipe for `cpu`**: x86Sim comes with its own lavapipe, so `cpu` is a choice on every computer: one with no GPU,
   one with no Vulkan driver or loader installed, or one whose user wants a device off the GPU. `build/lavapipe.sh`
   builds it from Mesa's pinned source release (26.2.5, sha256 checked) with only llvmpipe and lavapipe, no window
-  system, and Ubuntu 24.04's LLVM 20 linked in statically: `libvulkan_lvp.so` (about 75 MB, 18 MB compressed) needs
-  only libc, libm, zlib, zstd and libdrm, and a copy of `libdrm.so.2` and of the Vulkan loader (`libvulkan.so.1`) sit
-  beside it. One source change: lavapipe offers `VK_KHR_swapchain` only when a window system is built in, and the
-  runtime's floor asks for the extension, so the script turns it on for Mesa's headless surfaces. The result is in
-  `linux/mtlvk/target/lavapipe` (`make lavapipe` in a checkout, which needs an LLVM with static libraries; an
-  AppImage's payload has it at the same path), where mtlvk looks beside its own binary.
+  system, and LLVM 23 from apt.llvm.org linked in statically: `libvulkan_lvp.so` (about 77 MB, 18 MB compressed)
+  needs only libc, libm, zlib, zstd, libudev and libdrm, and a copy of `libdrm.so.2` and of the Vulkan loader
+  (`libvulkan.so.1`) sit beside it. One source change: lavapipe offers `VK_KHR_swapchain` only when a window system
+  is built in, and the runtime's floor asks for the extension, so the script turns it on for Mesa's headless
+  surfaces. The result is in `linux/mtlvk/target/lavapipe` (`make lavapipe` in a checkout, which needs an LLVM
+  with static libraries; an AppImage's payload has it at the same path), where mtlvk looks beside its own binary.
   Which lavapipe `cpu` uses (`gpus.rs` `lavapipe_icd`): `MTLVK_LAVAPIPE_ICD=<lvp_icd.json>`, else
-  `~/.local/share/x86sim/lavapipe/lvp_icd.json` (a user's own), else the distribution's when one is installed (the
-  loader finds it itself; adding ours would list the CPU twice), else ours, added to the loader's search with
-  `VK_ADD_DRIVER_FILES`. It is added only for `--list-gpus` and for `cpu`: `auto` and a named GPU never load it. On a
+  `~/.local/share/x86sim/lavapipe/lvp_icd.json` (a user's own), else ours, added to the loader's search with
+  `VK_ADD_DRIVER_FILES`, else the distribution's, which the loader finds itself. It is added only for `--list-gpus`
+  and for `cpu`: `auto` and a named GPU do not load it, except that when the distribution has a lavapipe too, ours
+  takes its place for every choice (`prefer_own_lavapipe`): its manifest is `x86sim_lvp_icd.json`, so
+  `VK_LOADER_DRIVERS_DISABLE=lvp_icd*` leaves the distribution's out and the CPU is listed once (loaders before 1.3.234
+  ignore that and list it twice). The distribution's may be built with LLVM 20 (Ubuntu 24.04's is), which compiles
+  some half-float shaders wrong: SwiftUI's path fills drew nothing in one winding direction (x86sim#905,
+  llvm/llvm-project#152913, fixed in LLVM 21.1). Ours is built with a newer LLVM, `build/lavapipe.sh` refuses LLVM 20
+  and older, and `build/lavapipe-check.c` runs that shader on every build before it is kept. On a
   computer without a Vulkan loader, mtlvk first loads the copy beside our lavapipe, so the runtime's own
   `dlopen("libvulkan.so.1")` finds it loaded. Checked in a container with no Vulkan and no DRM libraries
   (`mtlvk --list-gpus` lists llvmpipe as usable) and with an iPhone 17 Pro booted on it to its home screen and

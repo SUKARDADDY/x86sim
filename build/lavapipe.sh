@@ -3,21 +3,26 @@
 # <mtlvk's dir>/../lavapipe), so that choice is there on every computer: one with no GPU, one with no Vulkan driver
 # installed, or one whose user does not want a device on the GPU. Built from Mesa's pinned source release (sha256
 # checked) with only llvmpipe and lavapipe, no window system, and LLVM linked in statically: one library that needs
-# libc, libm, zlib, zstd and libdrm (a copy of libdrm goes beside it), instead of the distribution's package and its
-# 180 MB of libLLVM, ICU and X11 / Wayland libraries.
+# libc, libm, zlib, zstd, libudev and libdrm (a copy of libdrm goes beside it), instead of the distribution's package
+# and its 180 MB of libLLVM, ICU and X11 / Wayland libraries.
 #   build/lavapipe.sh [dest]   dest default linux/mtlvk/target/lavapipe (the checkout's copy; release AppImages carry
 #                              it at the same path in their payload)
 #   LAVAPIPE_DL                download and build dir (default: dest's parent/lavapipe-build)
-#   LLVM_CONFIG                an llvm-config whose LLVM has static libraries (default: llvm-config-20, llvm-config).
-#                              Ubuntu / Debian: llvm-20-dev libpolly-20-dev. Arch's llvm has shared libraries only:
+#   LLVM_CONFIG                an llvm-config whose LLVM, 21.1 or newer, has static libraries (default: llvm-config-23,
+#                              -22, -21, llvm-config). Ubuntu / Debian: llvm-23-dev from apt.llvm.org, as
+#                              build/release/deps-ubuntu.sh installs it. LLVM 20 and older are refused: their InstCombine
+#                              compiles some half-float shaders wrong (llvm/llvm-project#152913: SwiftUI's path fills
+#                              drew nothing in one winding direction, x86sim#905). Arch's llvm has shared libraries only:
 #                              run this in the release container (build/release/docker-build.sh), or install the
 #                              distribution's lavapipe instead (vulkan-swrast), which mtlvk uses when it is there.
 # Needs curl, tar, xz, meson 1.4 or newer, ninja, a C / C++ compiler, bison, flex, pkg-config, glslangValidator,
 # python3 with mako, yaml and packaging, patchelf, and the headers of zlib, zstd and libdrm.
 # The one source change: lavapipe offers VK_KHR_swapchain only when a window system is built in; here it is always on
 # (Mesa's headless surfaces are always built), because metal2vulkan's runtime asks for the extension.
-# The result: dest/libvulkan_lvp.so, dest/lvp_icd.json, dest/libdrm.so.2, dest/libvulkan.so.1 (the Vulkan loader of
-# the build machine, for a computer that has none), dest/LICENSE, dest/VERSION.
+# Before it is put in place, build/lavapipe-check.c runs on it the shader LLVM 20 got wrong; the build fails if it is wrong.
+# The result: dest/libvulkan_lvp.so, dest/x86sim_lvp_icd.json (not the distribution's lvp_icd*.json name, so that mtlvk
+# can tell the Vulkan loader to leave the distribution's out), dest/libdrm.so.2, dest/libvulkan.so.1 (the Vulkan
+# loader of the build machine, for a computer that has none), dest/LICENSE, dest/VERSION.
 set -e
 X=$(cd "$(dirname "$0")/.." && pwd)
 MESA_VER=${MESA_VER:-26.2.5}
@@ -26,14 +31,18 @@ MESA_URL=https://archive.mesa3d.org/mesa-$MESA_VER.tar.xz
 DEST=${1:-$X/linux/mtlvk/target/lavapipe}
 DL=${LAVAPIPE_DL:-$(dirname "$DEST")/lavapipe-build}
 if [ -z "$LLVM_CONFIG" ]; then
-	for c in llvm-config-20 llvm-config; do command -v $c >/dev/null && { LLVM_CONFIG=$c; break; }; done
+	for c in llvm-config-23 llvm-config-22 llvm-config-21 llvm-config; do command -v $c >/dev/null && { LLVM_CONFIG=$c; break; }; done
 fi
 for t in curl tar xz meson ninja cc c++ bison flex pkg-config glslangValidator python3 patchelf "${LLVM_CONFIG:-llvm-config}"; do
 	command -v "$t" >/dev/null || { echo "lavapipe: $t is needed (see the top of build/lavapipe.sh)" >&2; exit 1; }
 done
 LLVM_VER=$("$LLVM_CONFIG" --version)
+[ "${LLVM_VER%%.*}" -ge 21 ] 2>/dev/null || {
+	echo "lavapipe: $LLVM_CONFIG is LLVM $LLVM_VER: 21.1 or newer is needed (x86sim#905; see LLVM_CONFIG at the top of build/lavapipe.sh)" >&2
+	exit 1
+}
 WANT="mesa $MESA_VER, llvm $LLVM_VER"
-if [ -f "$DEST/VERSION" ] && [ "$(cat "$DEST/VERSION")" = "$WANT" ] && [ -f "$DEST/libvulkan_lvp.so" ]; then
+if [ -f "$DEST/VERSION" ] && [ "$(cat "$DEST/VERSION")" = "$WANT" ] && [ -f "$DEST/libvulkan_lvp.so" ] && [ -f "$DEST/x86sim_lvp_icd.json" ]; then
 	echo "  lavapipe $WANT (already there: $DEST)"
 	exit 0
 fi
@@ -84,7 +93,7 @@ for l in libdrm.so.2 libvulkan.so.1; do
 done
 patchelf --set-rpath '$ORIGIN' "$T/libvulkan_lvp.so"
 API=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ICD"]["api_version"])' "$DL"/inst/share/vulkan/icd.d/lvp_icd*.json)
-cat > "$T/lvp_icd.json" <<EOF
+cat > "$T/x86sim_lvp_icd.json" <<EOF
 {
     "ICD": {
         "api_version": "$API",
@@ -111,6 +120,10 @@ EOF
 	true
 } > "$T/LICENSE"
 echo "$WANT" > "$T/VERSION"
+# the shader LLVM 20 compiled wrong (x86sim#905), on this library alone (the loader's filters off, no shader cache)
+cc -O1 -I"$M/include" -o "$DL/lavapipe-check" "$X/build/lavapipe-check.c" -ldl -lm
+env -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE -u VK_ADD_DRIVER_FILES VK_DRIVER_FILES="$T/x86sim_lvp_icd.json" \
+	LD_LIBRARY_PATH="$T" MESA_SHADER_CACHE_DISABLE=1 "$DL/lavapipe-check" || { echo "lavapipe: $T fails build/lavapipe-check.c" >&2; exit 1; }
 rm -rf "$DEST"
 mv "$T" "$DEST"
 echo "  lavapipe $WANT: $(du -sh "$DEST" | cut -f1) in $DEST"

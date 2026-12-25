@@ -43,9 +43,9 @@ usr/share/x86sim/
                                builds)
   payload/linux/mtlvk/target/lavapipe/
                                lavapipe for a device's GPU setting "cpu" (build/lavapipe.sh: Mesa 26.2.5 from source,
-                               sha256 pinned, LLVM 20 linked in; MIT + Apache-2.0 with LLVM exceptions, its LICENSE),
-                               with libdrm.so.2 and the Vulkan loader beside it. About 76 MiB unpacked, 18 MiB of the
-                               AppImage ([METAL.md](METAL.md#gpu-selection))
+                               sha256 pinned, LLVM 23 from apt.llvm.org linked in; MIT + Apache-2.0 with LLVM
+                               exceptions, its LICENSE), with libdrm.so.2 and the Vulkan loader beside it. About 76
+                               MiB unpacked, 18 MiB of the AppImage ([METAL.md](METAL.md#gpu-selection))
   payload/linux/mtlvk/target/vrooom/
                                vrooom, the other CPU driver (build/vrooom.sh: a pinned commit of our fork; Apache-2.0,
                                its LICENSE lists the crates linked in). About 16 MiB unpacked
