@@ -25,6 +25,8 @@ pub enum Cap {
     /// the device features and their commands: motion, camera, bgtask, nfc, haptics, arkit, bluetooth (libsimshim's
     /// per-feature libraries, host stand-ins of the simulator's)
     Features,
+    /// the device's clock at another speed (clock, catchup: the simulator's translator slows every clock in it)
+    Clock,
     /// what Apple's Simulator menus do beyond touches, keys and buttons: shake, rotate, orientation, biometric,
     /// gamepad, memory warning, the software keyboard toggle (host/simhid)
     Simulate,
@@ -40,7 +42,7 @@ pub enum Cap {
     Pairing,
 }
 
-pub const ALL: [Cap; 13] = [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::WebInspector, Cap::Features, Cap::Simulate, Cap::Log, Cap::Debug, Cap::Tests, Cap::Copies, Cap::Pairing];
+pub const ALL: [Cap; 14] = [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::WebInspector, Cap::Features, Cap::Clock, Cap::Simulate, Cap::Log, Cap::Debug, Cap::Tests, Cap::Copies, Cap::Pairing];
 
 impl Cap {
     pub fn name(self) -> &'static str {
@@ -52,6 +54,7 @@ impl Cap {
             Cap::Network => "network",
             Cap::WebInspector => "web_inspector",
             Cap::Features => "features",
+            Cap::Clock => "clock",
             Cap::Simulate => "simulate",
             Cap::Log => "log",
             Cap::Debug => "debug",
@@ -73,6 +76,7 @@ impl Cap {
             Cap::Network => Some("host/simnet is not built for real iOS yet"),
             Cap::WebInspector => Some("webinspectord's socket is not brought out of a retail device yet"),
             Cap::Features => Some("the features' libraries and host stand-ins are not built for real iOS yet"),
+            Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
             Cap::Simulate => Some("these inputs go through the simulator's SimulatorHID, not iDroid's panel link yet"),
             Cap::Log => Some("the firmware has no log tool and its logd store is not read yet (docs/RETAIL.md \"A program's logs\")"),
             Cap::Debug => Some("LLDB and the profiler work through the simulator's translator, not ikernel's"),
@@ -115,7 +119,8 @@ pub fn of_command(c: &str, a: &[String]) -> Option<Cap> {
         "screenshot" if a.iter().any(|x| x.starts_with("--marks") || x == "--target") => Cap::Ax,
         "net" => Cap::Network,
         "inspect" => Cap::WebInspector,
-        "motion" | "camera" | "bgtask" | "nfc" | "haptics" | "arkit" | "bluetooth" | "clock" | "catchup" => Cap::Features,
+        "motion" | "camera" | "bgtask" | "nfc" | "haptics" | "arkit" | "bluetooth" => Cap::Features,
+        "clock" | "catchup" => Cap::Clock,
         "shake" | "rotate" | "orientation" | "memwarn" | "biometric" | "gamepad" | "keyboard" | "appswitcher" | "standby" | "gesture" | "trackpad" => Cap::Simulate,
         "log" => Cap::Log,
         "debug" | "profile" => Cap::Debug,

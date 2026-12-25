@@ -2037,7 +2037,6 @@ pub fn outcome(inst: &Instance, did: String, before: Option<Snapshot>, after: Af
 
 /// `outcome` waiting at most `cap` for a still screen (an app's first screens after a launch take longer)
 pub fn outcome_within(inst: &Instance, did: String, before: Option<Snapshot>, after: After, cap: Duration) -> Outcome {
-    // a retail device has no reader (simax): no snapshot to answer with
     // (a device without the reader: no snapshot to answer with)
     if after == After::None || crate::caps::lacks(inst, crate::caps::Cap::Ax).is_some() {
         return Outcome { did, ..Default::default() };
