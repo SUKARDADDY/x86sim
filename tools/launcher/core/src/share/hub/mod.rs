@@ -474,6 +474,10 @@ fn route(srv: &Arc<Server>, req: &mut Req, g: &Grant, seg: &[&str]) -> Answer {
         // a firmware for retail devices: downloaded and prepared in the background (crate::retail::fetch_bg)
         ("POST", ["runtimes", "fetch"]) if crate::retail::firmware(body(req)["build"].as_str().unwrap_or("")).is_some_and(|f| f.id() == body(req)["build"].as_str().unwrap_or("")) => {
             let fw = crate::retail::firmware(body(req)["build"].as_str().unwrap_or("")).unwrap();
+            // refused at once (no room, no retail build), not after the page was told it started
+            if let Err(e) = crate::retail::can_fetch(fw) {
+                return err(507, format!("{e:#}"));
+            }
             crate::retail::fetch_bg(fw);
             ok(json!({"fetching": fw.id()}))
         }
@@ -642,12 +646,16 @@ fn route(srv: &Arc<Server>, req: &mut Req, g: &Grant, seg: &[&str]) -> Answer {
                     };
                     json!({"name": name, "id": id, "platform": mp, "platform_name": sim::platform_name(mp), "runtimes": runtimes, "download": download})
                 })
-                .chain(crate::retail::offered().iter().map(|f| {
-                    // a retail model: Apple's firmware for it (crate::retail), one "runtime" a firmware
-                    let fetch = crate::retail::fetching(f).map(|phase| json!({"phase": phase}));
-                    json!({"name": format!("{} (retail)", f.model), "id": f.model_id, "platform": "ios", "platform_name": "iOS firmware", "retail": true,
+                .chain(crate::retail::offered().map(|f| {
+                    // a retail model: Apple's firmware for it (crate::retail), one "runtime" a firmware; experimental, and
+                    // what it costs, said before the download (`note`), and why the last one failed (`error`)
+                    let fetch = crate::retail::fetching(f).map(|phase| {
+                        let pct = (phase == "downloading").then(|| crate::host::dir_size(&f.download_dir()) as f64 * 100.0 / f.download_bytes().max(1) as f64);
+                        json!({"phase": phase, "pct": pct.map(|p| p.min(100.0))})
+                    });
+                    json!({"name": format!("{} (retail)", f.model), "id": f.model_id, "platform": "ios", "platform_name": format!("{} firmware", f.system), "retail": true,
                            "runtimes": [{"root": f.id(), "build": f.build, "label": format!("{} · {}", f.os(), f.build), "present": f.ready(), "fits": true, "preferred": true}],
-                           "download": if f.ready() { Value::Null } else { json!({"build": f.id(), "label": format!("{} firmware", f.os()), "fetch": fetch}) }})
+                           "download": if f.ready() { Value::Null } else { json!({"build": f.id(), "label": format!("{} firmware", f.os()), "fetch": fetch, "note": f.notice(), "error": crate::retail::fetch_error(f)}) }})
                 }))
                 .collect();
             ok(json!(models))

@@ -161,5 +161,32 @@ for d in dns installd location; do cp "$GD/assets/daemons/idroid-$d" "$DEST/gues
 cp "$GD/assets/daemons-mac/idroid-dns" "$GD/assets/daemons-mac/idroid-mac-input" "$DEST/guest-mac/usr/libexec/"
 chmod 755 "$DEST/guest/usr/libexec/"* "$DEST/guest-mac/usr/libexec/"*
 echo "retail: $DEST/guest (idroid-dns, idroid-installd, idroid-location, iDroidAudio.driver) and guest-mac (idroid-dns, idroid-mac-input, iDroidAudio.driver) from iDroid $APK_VER"
+# licenses/, which the AppImage packs: reims-vgpu's (libreims_vgpu.so, reims-vgpu-compile, the Metal drivers) and where
+# the source of what is taken from iDroid's APK is (iDroid's own LICENSE appimage.sh takes from external/idroid)
+LD=$DEST/licenses
+rm -rf "$LD" && mkdir -p "$LD"
+if [ "${RETAIL_GPU:-1}" != 0 ]; then
+	cp "$RVG/LICENSE" "$LD/reims-vgpu-LICENSE"
+	for f in "$RVG"/LICENSES/*; do cp "$f" "$LD/reims-vgpu-$(basename "$f")"; done
+fi
+cat > "$LD/idroid-guest-SOURCE" <<EOF
+The retail devices' guest programs are iOS and macOS Mach-Os that x86Sim does not build yet. They are iDroid's release
+$APK_VER, taken unchanged from its APK:
+  https://github.com/tiann/iDroid/releases/download/$APK_VER/iDroid-$APK_VER.apk (sha256 $APK_SHA)
+except bin/gpu/tv/ and bin/gpu/vision/, which fwprep makes from bin/gpu/watch/ (their platform rewritten). iDroid's CI
+built them from the tag $APK_VER of https://github.com/tiann/iDroid (.github/workflows/apk.yml, scripts/build-apk.sh),
+whose commit is also in x86Sim's fork, https://github.com/x86sim/iDroid (branch x86sim):
+
+  bin/guest/usr/libexec/idroid-dns, bin/guest-mac/usr/libexec/idroid-dns   guest/dns
+  bin/guest/usr/libexec/idroid-installd                                     guest/installer
+  bin/guest/usr/libexec/idroid-location                                     guest/location
+  bin/guest-mac/usr/libexec/idroid-mac-input                                guest/panel/mac-input.c
+  bin/guest*/Library/Audio/Plug-Ins/HAL/iDroidAudio.driver                  guest/audio
+  bin/gpu/**/reims-graphics.bundle      reims-vgpu (https://github.com/steelbrain/reims-vgpu) at the commit of the
+                                        tag's gpu/sources.lock, with the tag's gpu/patches/reims-vgpu (scripts/build-gpu.sh)
+
+iDroid's are GPL-3.0-or-later (idroid-LICENSE), reims-vgpu's GPL-2.0-or-later OR LGPL-3.0-or-later (reims-vgpu-LICENSE).
+They link Apple's system libraries of the device's own firmware at run time and contain none of them.
+EOF
 git -C "$SRC" rev-parse HEAD > "$DEST/VERSION" 2>/dev/null || true
 echo "retail: $DEST/ikernel $DEST/fwprep"

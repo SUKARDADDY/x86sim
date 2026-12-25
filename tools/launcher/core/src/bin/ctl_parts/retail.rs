@@ -12,8 +12,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Download a firmware from Apple (only the members a boot needs, about 10.8 GB) and prepare it (iDroid's fwprep:
-    /// about 22 GB in runtimes/retail)
+    /// Experimental: download a firmware from Apple (only the members a boot needs: 5-14 GB, an iPhone's 10.9) and
+    /// prepare it (iDroid's fwprep: 12-30 GB in runtimes/retail, an iPhone's 22); `firmware list` says each one's sizes
     Fetch {
         /// its model ("iPhone 14", "iPhone14,7"), build or id
         #[arg(default_value = "iPhone14,7")]
@@ -29,7 +29,7 @@ pub fn main(a: Vec<String>) -> Result<i32> {
         Cmd::List { json: true } => x86sim_core::json::print(&retail::list())?,
         Cmd::List { json: false } => {
             for f in retail::list().firmwares {
-                let state = if f.installed { format!("installed, {:.1} GB", f.size_bytes as f64 / 1e9) } else { "not downloaded".into() };
+                let state = if f.installed { format!("installed, {:.1} GB", f.size_bytes as f64 / 1e9) } else { format!("not downloaded ({:.1} GB, {} GB on disk)", f.download_bytes as f64 / 1e9, f.disk_gb) };
                 let devs = if f.devices.is_empty() { String::new() } else { format!("  devices: {}", f.devices.join(", ")) };
                 println!("{:26} {:10} {:12} {:8} {state}{devs}", f.id, f.model, f.os, f.build);
             }

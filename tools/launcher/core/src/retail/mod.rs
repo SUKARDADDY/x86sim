@@ -1,6 +1,7 @@
-//! Retail devices: Apple's unmodified iPhone firmware (not the Simulator runtime) on x86Sim, beside the simulator
-//! devices. iDroid's `ikernel` (external/idroid, x86sim's fork) stands in for XNU and runs the firmware's own processes
-//! as Linux processes; their arm64 code runs under dynarmic (external/dynarmic). docs/RETAIL.md has the whole picture.
+//! Retail devices (experimental): Apple's unmodified device firmware (iPhone, iPad, Apple Watch, Apple TV, HomeView,
+//! Mac; not the Simulator runtime) on x86Sim, beside the simulator devices. iDroid's `ikernel` (external/idroid,
+//! x86sim's fork) stands in for XNU and runs the firmware's own processes as Linux processes; their arm64 code runs
+//! under dynarmic (external/dynarmic). docs/RETAIL.md has the whole picture.
 //!
 //! - **Firmware** (`x86sim firmware fetch`): the members of Apple's restore IPSW a boot needs (the System volume, the
 //!   OS cryptex, the device tree), fetched by HTTP range from Apple's CDN ([`ipsw`]), then prepared once by iDroid's
@@ -72,10 +73,13 @@ pub struct Firmware {
     pub system: &'static str,
     pub version: &'static str,
     pub build: &'static str,
-    /// Apple's restore IPSW, or the full update of a device Apple publishes none for (Apple TV; no `members`)
+    /// Apple's restore IPSW, or the full update of a device Apple publishes none for (Apple TV: an `.aea`, fetched whole)
     pub url: &'static str,
-    /// the members a boot needs: path in the IPSW, compressed size (checked against the IPSW's directory)
+    /// the members a boot needs: path in the IPSW, compressed size (checked against the IPSW's directory); of a full
+    /// update, the update itself and its size
     pub members: &'static [(&'static str, u64)],
+    /// what it takes on disk once prepared, in GB (measured with fwprep install, 2026-12-22)
+    pub disk_gb: u32,
     /// the panel: pixels, scale
     pub screen: (u32, u32),
     pub scale: f32,
@@ -94,6 +98,7 @@ pub const FIRMWARES: &[Firmware] = &[
         build: "24C101",
         url: "https://updates.cdn-apple.com/2026FallFCS/991bb617-e029-4f55-b750-b7481b36af1e/iPhone14,7_27.3.1_24C101_Restore.ipsw",
         members: &[("Firmware/all_flash/DeviceTree.d27ap.im4p", 51588), ("141-82350-115.dmg", 9162870), ("141-81792-113.dmg.aea", 2483027968), ("141-80802-107.dmg.aea", 8455716864)],
+        disk_gb: 22,
         screen: (1170, 2532),
         scale: 3.0,
         driver: Driver::Phone,
@@ -107,6 +112,7 @@ pub const FIRMWARES: &[Firmware] = &[
         build: "24C101",
         url: "https://updates.cdn-apple.com/2026FallFCS/6c843025-0002-494a-8094-688dfca927a4/iPad_Fall_2021_27.3.1_24C101_Restore.ipsw",
         members: &[("Firmware/all_flash/DeviceTree.j310ap.im4p", 40095), ("141-82350-115.dmg", 9162870), ("141-80839-113.dmg.aea", 2483027968), ("141-81552-105.dmg.aea", 8120172544)],
+        disk_gb: 21,
         screen: (1488, 2266),
         scale: 2.0,
         driver: Driver::Phone,
@@ -120,6 +126,7 @@ pub const FIRMWARES: &[Firmware] = &[
         build: "24S320",
         url: "https://updates.cdn-apple.com/2026WinterFCS/fullrestores/142-82548/D1FC3C5C-02F6-4949-9365-72D7AB626A61/Watch7,1_27.3.1_24S320_Restore.ipsw",
         members: &[("Firmware/all_flash/DeviceTree.n207sap.im4p", 39629), ("141-82969-077.dmg.aea", 5033164800)],
+        disk_gb: 12,
         screen: (352, 430),
         scale: 2.0,
         driver: Driver::Watch,
@@ -132,7 +139,8 @@ pub const FIRMWARES: &[Firmware] = &[
         version: "27.3.1",
         build: "24K330",
         url: "https://updates.cdn-apple.com/2026FallFCS/34d43620-5439-480a-b8b6-1b97cd4690f5/com_apple_MobileAsset_SoftwareUpdate/84644fe77a035fdeb2e3631d223cffde200c96a229137a13fcbcfa386e2284ae.aea",
-        members: &[],
+        members: &[("84644fe77a035fdeb2e3631d223cffde200c96a229137a13fcbcfa386e2284ae.aea", 4966055936)],
+        disk_gb: 13,
         screen: (3840, 2160),
         scale: 2.0,
         driver: Driver::Tv,
@@ -146,6 +154,7 @@ pub const FIRMWARES: &[Firmware] = &[
         build: "24V690",
         url: "https://updates.cdn-apple.com/2026FallFCS/139a9ff9-719c-46d2-a193-1d8fcbca0154/HomeAccessory17,1,HomeAccessory17,2_27.3.1_24V690_Restore.ipsw",
         members: &[("Firmware/all_flash/DeviceTree.j490ap.im4p", 48783), ("141-74088-085.dmg.aea", 7449083904)],
+        disk_gb: 14,
         screen: (1088, 1088),
         scale: 2.0,
         driver: Driver::Tv,
@@ -159,6 +168,7 @@ pub const FIRMWARES: &[Firmware] = &[
         build: "26C91",
         url: "https://updates.cdn-apple.com/2026FallFCS/b4fd2908-58c9-4027-b19b-0a631089ba22/UniversalMac_27.3.1_26C91_Restore.ipsw",
         members: &[("Firmware/all_flash/DeviceTree.j313ap.im4p", 43148), ("141-78526-093.dmg", 33372814), ("141-78703-092.dmg.aea", 2415919104), ("141-78788-090.dmg.aea", 11274289152)],
+        disk_gb: 30,
         screen: (2560, 1600),
         scale: 2.0,
         driver: Driver::Mac,
@@ -172,6 +182,7 @@ pub const FIRMWARES: &[Firmware] = &[
         build: "24N340",
         url: "https://updates.cdn-apple.com/2026FallFCS/fe30979f-2cfd-4e84-be08-16a13cbae7a3/Apple_Vision_Pro_27.3.1_24N340_Restore.ipsw",
         members: &[("Firmware/all_flash/DeviceTree.n301ap.im4p", 47100), ("141-78498-080.dmg.aea", 12348030976)],
+        disk_gb: 21,
         screen: (2732, 2048),
         scale: 2.0,
         driver: Driver::Vision,
@@ -198,6 +209,38 @@ impl Firmware {
     /// The downloaded IPSW members (removed once prepared)
     pub fn download_dir(&self) -> PathBuf {
         self.dir().join("download")
+    }
+
+    /// Apple publishes no restore IPSW for it, only the full update, which is fetched whole (Apple TV)
+    pub fn whole_update(&self) -> bool {
+        self.url.ends_with(".aea")
+    }
+
+    /// What `fetch` downloads from Apple, in bytes
+    pub fn download_bytes(&self) -> u64 {
+        self.members.iter().map(|m| m.1).sum()
+    }
+
+    /// Free space a fetch needs: the download and the prepared system side by side, until the download goes
+    pub fn needs_bytes(&self) -> u64 {
+        self.download_bytes() + u64::from(self.disk_gb) * 1_000_000_000
+    }
+
+    /// Offered for new devices where the whole retail build is ([`offered`]). A Vision Pro does not reach its home
+    /// screen yet (it waits for the headset's motors and cameras: docs/RETAIL.md), so it is kept, but not offered
+    pub fn offerable(&self) -> bool {
+        self.driver != Driver::Vision
+    }
+
+    /// What is said before a download starts (the hub's Add device, `x86sim firmware fetch`): experimental, and how much
+    pub fn notice(&self) -> String {
+        format!(
+            "Experimental: Apple's own {} firmware, run by iDroid's ikernel. It downloads {:.1} GB from Apple and takes about {} GB on disk ({:.0} GB free while it is prepared).",
+            self.system,
+            self.download_bytes() as f64 / 1e9,
+            self.disk_gb,
+            self.needs_bytes() as f64 / 1e9
+        )
     }
 
     /// Prepared: fwprep install finished (its own markers) and x86Sim's `.ready` after it
@@ -266,9 +309,9 @@ fn installed(x86sim: &Path, name: &str) -> Option<PathBuf> {
     [x86sim.parent().map(Path::to_path_buf), payload].into_iter().flatten().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
-/// The whole retail build is here (build/retail.sh): also the guest's helpers (guest/), without which a device has no DNS, no
-/// installer and no sound. The AppImage has ikernel and fwprep only, so it offers no retail devices and fetches no firmware;
-/// a device that exists goes on working.
+/// The whole retail build is here (build/retail.sh, and the AppImage's bin/ beside x86sim): also the guest's helpers
+/// (guest/), without which a device has no DNS, no installer and no sound. Where they are missing no retail device is
+/// offered and no firmware fetched; a device that exists goes on working.
 pub fn complete() -> bool {
     has_helpers(&bin("ikernel"))
 }
@@ -277,13 +320,9 @@ fn has_helpers(ikernel: &Path) -> bool {
     ikernel.is_file() && ikernel.with_file_name("guest").is_dir()
 }
 
-/// The firmwares offered for new devices
-pub fn offered() -> &'static [Firmware] {
-    if complete() {
-        FIRMWARES
-    } else {
-        &[]
-    }
+/// The firmwares offered for new devices ([`Firmware::offerable`])
+pub fn offered() -> impl Iterator<Item = &'static Firmware> {
+    FIRMWARES.iter().filter(|f| f.offerable() && complete())
 }
 
 /// Where a firmware's saved translations go (ikernel --jit-cache): the scratch, as a runtime's JIT cache
@@ -495,6 +534,11 @@ pub struct FirmwareRow {
     pub devices: Vec<String>,
     /// Apple's restore IPSW it comes from
     pub url: String,
+    /// what a fetch downloads from Apple, and what it takes on disk once prepared (GB)
+    pub download_bytes: u64,
+    pub disk_gb: u32,
+    /// offered for new devices (a Vision Pro is not: it does not reach its home screen)
+    pub offered: bool,
 }
 
 pub fn list() -> FirmwareList {
@@ -512,6 +556,9 @@ pub fn list() -> FirmwareList {
                 size_bytes: if f.dir().exists() { crate::host::dir_size(&f.dir()) } else { 0 },
                 devices: devs.iter().filter(|i| i.retail.as_deref() == Some(f.id().as_str())).map(|i| i.name.clone()).collect(),
                 url: f.url.into(),
+                download_bytes: f.download_bytes(),
+                disk_gb: f.disk_gb,
+                offered: f.offerable() && complete(),
             })
             .collect(),
         ..Default::default()
@@ -525,19 +572,16 @@ pub fn fetch(fw: &Firmware, out: &mut dyn std::io::Write) -> Result<()> {
         writeln!(out, "{} ({}) is already prepared: {}", fw.model, fw.os(), fw.root().display())?;
         return Ok(());
     }
-    if !complete() {
-        bail!("retail devices need the whole retail build, which this x86Sim does not have (the AppImage has a part of it): `make retail` in a checkout (docs/RETAIL.md)");
+    writeln!(out, "{}", fw.notice())?;
+    can_fetch(fw)?;
+    let (fwprep, ikernel, dl) = (bin("fwprep"), bin("ikernel"), fw.download_dir());
+    writeln!(out, "downloading {} ({}, {}) from Apple: {:.1} GB", fw.model, fw.os(), fw.build, fw.download_bytes() as f64 / 1e9)?;
+    if fw.whole_update() {
+        let &[(name, size)] = fw.members else { bail!("{}: a full update is one file", fw.model) };
+        fetch_whole(fw.url, &dl.join(name), size, out)?;
+    } else {
+        ipsw::fetch(fw.url, fw.members, &dl, out)?;
     }
-    let fwprep = bin("fwprep");
-    let ikernel = bin("ikernel");
-    for b in [&fwprep, &ikernel] {
-        anyhow::ensure!(b.is_file(), "{} is missing: make retail (build/retail.sh)", b.display());
-    }
-    let dl = fw.download_dir();
-    std::fs::create_dir_all(&dl)?;
-    writeln!(out, "downloading {} ({}, {}) from Apple: {} GB", fw.model, fw.os(), fw.build, fw.members.iter().map(|m| m.1).sum::<u64>() / 1_000_000_000)?;
-    anyhow::ensure!(!fw.members.is_empty(), "{}: Apple publishes only its full update, which x86Sim does not fetch yet", fw.model);
-    ipsw::fetch(fw.url, fw.members, &dl, out)?;
     writeln!(out, "preparing {} (fwprep install)", fw.root().display())?;
     // fwprep install removes the root it makes first: a half-prepared one from an earlier try goes
     let st = std::process::Command::new(&fwprep)
@@ -556,6 +600,63 @@ pub fn fetch(fw: &Firmware, out: &mut dyn std::io::Write) -> Result<()> {
     // the members are not needed once prepared (fwprep removes the big images; the device tree stays small)
     let _ = std::fs::remove_dir_all(&dl);
     writeln!(out, "ready: {}", fw.root().display())?;
+    Ok(())
+}
+
+/// Whether [`fetch`] can go ahead: the whole retail build is here, and room for the download and the prepared system
+/// (less what an earlier try downloaded already)
+pub fn can_fetch(fw: &Firmware) -> Result<()> {
+    if !complete() {
+        bail!("retail devices need the whole retail build (ikernel, fwprep and the guest's helpers), which this x86Sim does not have: `make retail` in a checkout (docs/RETAIL.md)");
+    }
+    for b in [bin("fwprep"), bin("ikernel")] {
+        anyhow::ensure!(b.is_file(), "{} is missing: make retail (build/retail.sh)", b.display());
+    }
+    let dl = fw.download_dir();
+    std::fs::create_dir_all(&dl)?;
+    let want = fw.needs_bytes().saturating_sub(crate::host::dir_size(&dl));
+    if let Some(free) = free_bytes(&dl).filter(|&f| f < want) {
+        bail!("{} needs {:.0} GB free in {}, which has {:.0} GB", fw.model, want as f64 / 1e9, firmware_root().display(), free as f64 / 1e9);
+    }
+    Ok(())
+}
+
+/// Free bytes of the file system `p` is on, for an unprivileged user
+fn free_bytes(p: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs on a NUL-terminated path into a zeroed struct of its own
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+}
+
+/// A full update (one `.aea`, no IPSW): fetched whole into `to`, resumed where an earlier try stopped, its size checked
+/// (fwprep install checks it again, and reads the device tree from it)
+fn fetch_whole(url: &str, to: &Path, size: u64, out: &mut dyn std::io::Write) -> Result<()> {
+    if to.metadata().is_ok_and(|m| m.len() == size) {
+        return Ok(());
+    }
+    let part = to.with_extension("aea.part");
+    if part.metadata().is_ok_and(|m| m.len() > size) {
+        std::fs::remove_file(&part)?;
+    }
+    writeln!(out, "  {}: {} MB", to.file_name().unwrap_or_default().to_string_lossy(), size / 1_000_000)?;
+    for _ in 0..5 {
+        let st = std::process::Command::new("curl")
+            .args(["-fL", "--connect-timeout", "30", "--progress-bar", "-C", "-", "-o"])
+            .arg(&part)
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .context("curl")?;
+        if st.success() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
+    let got = part.metadata().map(|m| m.len()).unwrap_or(0);
+    anyhow::ensure!(got == size, "{}: {got} of {size} bytes downloaded", url);
+    std::fs::rename(&part, to)?;
     Ok(())
 }
 
@@ -588,11 +689,23 @@ pub fn fetch_bg(fw: &'static Firmware) {
                 Ok(())
             }
         }
+        failures().lock().unwrap().remove(&fw.id());
         if let Err(e) = fetch(fw, &mut Phase(fw)) {
             tracing::warn!("firmware {}: {e:#}", fw.id());
+            failures().lock().unwrap().insert(fw.id(), format!("{e:#}"));
         }
         fetches().lock().unwrap().remove(&fw.id());
     });
+}
+
+fn failures() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static F: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+/// Why this process's last [`fetch_bg`] of a firmware failed (the hub's Add device says it)
+pub fn fetch_error(fw: &Firmware) -> Option<String> {
+    failures().lock().unwrap().get(&fw.id()).cloned()
 }
 
 /// Removes a prepared firmware (`x86sim firmware delete`); refused while a device uses it
@@ -647,6 +760,17 @@ mod tests {
         }
         assert!(firmware("iPhone 99").is_none());
         assert_eq!(firmware("iPhone 14 (retail)").map(|f| f.model_id), Some("iPhone14,7"));
+    }
+
+    #[test]
+    fn every_firmware_can_be_fetched_and_says_its_size() {
+        for f in FIRMWARES {
+            assert!(f.download_bytes() > 1_000_000_000 && f.disk_gb > 0, "{}", f.id());
+            // fetch takes a full update as one file named as in its URL
+            assert!(!f.whole_update() || matches!(f.members, [(name, _)] if f.url.ends_with(name)), "{}", f.id());
+        }
+        assert!(!firmware("RealityDevice14,1").unwrap().offerable());
+        assert!(firmware("iPhone14,7").unwrap().notice().contains("10.9 GB from Apple and takes about 22 GB on disk (33 GB free"));
     }
 
     #[test]

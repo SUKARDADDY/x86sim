@@ -1105,10 +1105,13 @@ An angels folder of a runtime (crate::mksimdevice::angels_dir) and the device it
 |---|---|---|---|
 | `build` | string | always |  |
 | `devices` | [string] | always | the retail devices made of it |
+| `disk_gb` | integer | always |  |
+| `download_bytes` | integer | always | what a fetch downloads from Apple, and what it takes on disk once prepared (GB) |
 | `id` | string | always | its id: the folder under runtimes/retail, what `device create --retail --firmware` takes |
 | `installed` | boolean | always | downloaded and prepared |
 | `model` | string | always | the model's name ("iPhone 14") |
 | `model_id` | string | always | the model's identifier ("iPhone14,7") |
+| `offered` | boolean | always | offered for new devices (a Vision Pro is not: it does not reach its home screen) |
 | `os` | string | always | "iOS 27.2.1" |
 | `size_bytes` | integer | always | bytes on disk (0 when not installed) |
 | `url` | string | always | Apple's restore IPSW it comes from |

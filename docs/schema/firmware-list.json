@@ -12,6 +12,17 @@
           },
           "type": "array"
         },
+        "disk_gb": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "download_bytes": {
+          "description": "what a fetch downloads from Apple, and what it takes on disk once prepared (GB)",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "id": {
           "description": "its id: the folder under runtimes/retail, what `device create --retail --firmware` takes",
           "type": "string"
@@ -27,6 +38,10 @@
         "model_id": {
           "description": "the model's identifier (\"iPhone14,7\")",
           "type": "string"
+        },
+        "offered": {
+          "description": "offered for new devices (a Vision Pro is not: it does not reach its home screen)",
+          "type": "boolean"
         },
         "os": {
           "description": "\"iOS 27.2.1\"",
@@ -52,7 +67,10 @@
         "installed",
         "size_bytes",
         "devices",
-        "url"
+        "url",
+        "download_bytes",
+        "disk_gb",
+        "offered"
       ],
       "type": "object"
     }

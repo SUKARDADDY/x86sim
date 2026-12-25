@@ -1,8 +1,14 @@
-# Retail devices: Apple's iPhone firmware
+# Retail devices: Apple's device firmware (experimental)
 
-A retail device runs Apple's unmodified iPhone firmware, iOS 27.2.1 for the iPhone 14 (`iPhone14,7`), not the
-Simulator runtime. It sits beside the simulator devices. The launcher, the hub and the CLI list, start, stop, show and
-delete it as they do any device, and it is drawn and driven through the same frame ring and input socket.
+A retail device runs Apple's unmodified firmware for a real device, not the Simulator runtime: iOS on an iPhone 14,
+macOS on a MacBook Air, watchOS, tvOS and the others below, all 27.3.1. It sits beside the simulator devices. The
+launcher, the hub and the CLI list, start, stop, show and delete it as they do any device, and it is drawn and driven
+through the same frame ring and input socket.
+
+**It is experimental.** It is newer and less tested than the simulators, a device takes far more disk and memory than a
+simulator device, and much of what a simulator device has (accessibility, simctl app commands, erase, clone) it has not
+([Not done yet](#not-done-yet)). Each firmware is downloaded from Apple on your computer, by you, as a simulator runtime
+is; x86Sim ships no file of it.
 
 What runs it is iDroid's `ikernel` (`external/idroid`, x86sim's fork, branch `x86sim`), a clean-room stand-in for
 XNU. It runs the firmware's own processes (launchd, SpringBoard, backboardd and about 200 daemons) as Linux processes
@@ -10,13 +16,31 @@ and answers their system calls. Their arm64 code runs under dynarmic (`external/
 does under libarm64jit. The x86-64 port is iDroid's `kernel/jit.cpp`. Apple's simulator has nothing like this, so it
 is recorded as "differs" in [PARITY.md](PARITY.md).
 
+## The firmwares
+
+| Device | Firmware | Download from Apple | On disk, prepared | Offered |
+|---|---|---|---|---|
+| iPhone 14 (`iPhone14,7`) | iOS 27.3.1 (24C101) | 10.9 GB | about 22 GB | yes |
+| iPad mini, 6th generation (`iPad14,1`) | iPadOS 27.3.1 (24C101) | 10.6 GB | about 21 GB | yes |
+| Apple Watch Series 9 (`Watch7,1`) | watchOS 27.3.1 (24S320) | 5.0 GB | about 12 GB | yes |
+| Apple TV 4K, 3rd generation (`AppleTV14,1`) | tvOS 27.3.1 (24K330) | 5.0 GB (the whole update: Apple publishes no restore IPSW for it) | about 13 GB | yes |
+| HomeView (`HomeAccessory17,1`) | 27.3.1 (24V690) | 7.4 GB | about 14 GB | yes |
+| MacBook Air, M1 (`MacBookAir10,1`) | macOS 27.3.1 (26C91) | 13.7 GB | about 30 GB | yes |
+| Apple Vision Pro, M2 (`RealityDevice14,1`) | visionOS 27.3.1 (24N340) | 12.3 GB | about 21 GB | no: it does not reach its home screen (it waits for the headset's motors and cameras); `x86sim firmware fetch` still takes it |
+
+While a firmware is prepared its download and the prepared system are on disk together, so a fetch needs both free
+(the iPhone's: 33 GB); it says so and stops before it downloads when there is not that much room. The download goes
+once the system is prepared. Every device of a firmware shares that system; a device itself takes what it writes
+(a few GB after some use).
+
 ## Using one
 
-Retail devices need a checkout: the AppImage has only a part of the retail build, so it offers none and fetches no firmware.
+From the AppImage, or from a checkout after `make retail` (which builds what the AppImage packs: `ikernel`, `fwprep`,
+`gpu/` and the guest's helpers, build/retail.sh). The hub's **Add device** has a Retail family whose versions are the
+firmwares; it says that they are experimental and how large each is before you press Download.
 
 ```sh
-make retail                                   # build/retail/target/{ikernel,fwprep} (build/retail.sh)
-x86sim firmware fetch iPhone14,7              # ~10.8 GB from Apple's CDN, prepared into runtimes/retail (~22 GB)
+x86sim firmware fetch iPhone14,7              # says it is experimental and the sizes, then 10.9 GB from Apple's CDN, prepared into runtimes/retail (~22 GB)
 x86sim device create --retail phone1          # or --model "iPhone 14 (retail)"
 x86sim start phone1                           # Home Screen in ~55-65 s (a new device's first boot: ~155 s)
 x86sim --phone phone1 screenshot shot.png
@@ -28,11 +52,21 @@ x86sim device delete phone1
 x86sim firmware list [--json] | delete iPhone14,7
 ```
 
-In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.2.1"). Its screen and sound
+In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.3.1"). Its screen and sound
 stream, and touches, buttons and keys from the page reach it. Its page leaves out what only a simulator device has
-(network capture, Accessibility, Web Inspector, Features, Simulate, Location, watch pairing). **Add device** has a
-Retail family whose versions are the firmwares; Download fetches one. `x86sim device list --json` (MCP `phones_list`) gives it
-`"kind": "retail"`.
+(network capture, Accessibility, Web Inspector, Features, Simulate, Location, watch pairing). `x86sim device list
+--json` (MCP `phones_list`) gives it `"kind": "retail"`.
+
+**What the AppImage carries for it** (build/release/appimage.sh, in its `bin/`): `ikernel` and `fwprep`, built from
+x86sim's fork of iDroid; `gpu/`: `gpu-host`, its compile helper `reims-vgpu-compile` and `libreims_vgpu.so`, built from
+reims-vgpu and iDroid's patches on x86Sim's metal2vulkan, and the guest's Metal driver for each platform
+(`reims-graphics.bundle`); `guest/` and `guest-mac/`: the guest's daemons (`idroid-dns`, `idroid-installd`,
+`idroid-location`, the Mac's `idroid-mac-input`) and its sound driver (`iDroidAudio.driver`). The Metal drivers, the
+daemons and the sound driver are iOS and macOS programs that x86Sim does not build yet (that needs an Apple SDK): they
+are taken from iDroid's release APK, pinned by its sha256 in build/retail.sh, and built by iDroid's CI from the tag of
+that release (`licenses/idroid-guest-SOURCE` says where). All of it is GPL-3.0-or-later (iDroid) or GPL-2.0-or-later
+OR LGPL-3.0-or-later (reims-vgpu); `licenses/` has the texts, [NOTICE](../NOTICE) the sources. Together about 16 MB
+more in the download.
 
 ## How it fits
 
@@ -385,4 +419,8 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
 - **Simulator-only features:** simctl app commands (launch, terminate, listapps), the accessibility reader, the
   pools, erase and clone.
 - **Host limits:** a retail boot is not in the limits queue; it only checks available memory.
-- **Firmwares:** one, the iPhone 14's iOS 27.2.1.
+- **Firmwares:** one of each device ([The firmwares](#the-firmwares)), 27.3.1. A Vision Pro boots as far as RealityKit's
+  render server, then waits for headset hardware (cvcalibrationd for the IPD motor and its factory calibration,
+  realitycamerad for the cameras), so it is not offered.
+- **The guest's own programs** (Metal driver, daemons, sound driver) are iDroid's v0.12.0 release builds while ikernel and
+  fwprep follow iDroid's main branch; a new iDroid release with other guest parts is a new pin in build/retail.sh.

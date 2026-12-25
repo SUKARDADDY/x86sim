@@ -24,6 +24,13 @@ guest components:                                              .gitmodules; docs
 retail devices)
 reims-vgpu (retail   GPL-2.0-or-later OR LGPL-3.0-or-later     https://github.com/steelbrain/reims-vgpu, with the
 devices' graphics)                                             patches in external/idroid's gpu/patches/reims-vgpu
+iDroid's guest       GPL-3.0-or-later (iDroid);                iDroid's release v0.12.0 (its APK, pinned in
+programs (retail     GPL-2.0-or-later OR LGPL-3.0-or-later     build/retail.sh), built from that tag of
+devices: daemons,    (reims-vgpu's Metal driver)               https://github.com/tiann/iDroid; licenses/
+sound and Metal                                                idroid-guest-SOURCE says which file comes from
+drivers)                                                       where
+SDL3 (in             Zlib                                      https://github.com/libsdl-org/SDL (3.4.22, built
+libreims_vgpu.so)                                              by the sdl3-sys crate of reims-vgpu's Cargo.lock)
 astcenc              Apache-2.0                                linux/arm64jit/third_party/astcenc
 lzfse                BSD-3-Clause (Apple Inc.)                 linux/arm64jit/third_party/lzfse
 ipsw (tool)          MIT                                       https://github.com/blacktop/ipsw
@@ -56,11 +63,12 @@ openusd (adapted:    MIT                                       https://github.co
 the USD crate-file                                             (the license text is in the file's header)
 decoding in core
 devicemodel/usd.rs)
-Rust crates          MIT / Apache-2.0 and others: see each     tools/launcher/Cargo.lock, linux/mtlvk/Cargo.lock
-                     crate (crates.io)
+Rust crates          MIT / Apache-2.0 and others: see each     tools/launcher/Cargo.lock, linux/mtlvk/Cargo.lock,
+                     crate (crates.io)                         reims-vgpu's Cargo.lock (retail devices)
 
-Not included, never redistributed: Apple's iOS simulator runtimes, Xcode SDKs and macOS host data. x86Sim downloads
-the iOS runtime from Apple on the user's machine; pre-translated (AOT) images and caches made from it stay there.
+Not included, never redistributed: Apple's iOS simulator runtimes, Apple's device firmware, Xcode SDKs and macOS host
+data. x86Sim downloads the iOS runtime and a retail device's firmware from Apple on the user's machine; pre-translated
+(AOT) images, prepared firmware and caches made from them stay there.
 
 The name "iDroid" and the iDroid picture belong to the iDroid project. x86Sim is not iDroid, and the iDroid project
 neither made, tested nor endorses x86Sim or the changed parts of iDroid in it: report problems with them to x86Sim.
