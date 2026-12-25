@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: designgears <bobby@designgears.com>
+Date: Fri, 25 Dec 2026 11:54:20 -0800
+Subject: [PATCH] graphics: x86Sim's gpu-host gives the device no host-memory
+ limit
+
+The graphics device told its platform the guest's RAM as the most host
+memory the GPU's device may hold for the guest: the sum of the memory
+map's ranges. In x86Sim's gpu-host that map is the guest's surface
+window, 1 GiB, not the guest's RAM; a retail iPhone has several GB.
+
+metal2vulkan-runtime now counts all of a device's memory against that
+limit where the device's memory is the host's (an integrated GPU, as
+Dozen's on an Intel iGPU under WSL 2), not only the Shared pool and
+spilled Private memory as this library's documentation of the limit
+still says. Its own tests hold that rule. With 1 GiB for the whole GPU,
+a retail iPhone's Safari ran into it within seconds: textures refused
+("the runtime holds 1070465024 bytes of host memory") and about 120
+command buffers failed for internal reasons and 115 out of memory in
+one tour, where the earlier library failed none.
+
+gpu-host now gives no limit, as x86Sim's simulator helper (mtlvk) does.
+The memory map still bounds the pool's range.
+
+Upstream-Status: Pending
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/reims-vgpu/src/graphics.rs | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
+index a359d4db8e54bc492a9c796cd89a9e630043242c..98a797c754678e8835e829a102e16d415bdd08f9 100644
+--- a/crates/reims-vgpu/src/graphics.rs
++++ b/crates/reims-vgpu/src/graphics.rs
+@@ -1046,8 +1046,11 @@ impl<P: ApiPlatform> GraphicsDevice<P> {
+             let guest_ram = (config.memory_map.as_ref())
+                 .map(|map| map.ranges().iter().map(|r| r.physical_length).sum::<u64>())
+                 .filter(|&bytes| bytes > 0);
+-            // Before the device is made, which takes the limit as it is made.
+-            platform.limit_host_memory(guest_ram);
++            // Before the device is made, which takes the limit as it is made. x86Sim gives none:
++            // its map is the guest's surface window (1 GiB), not the guest's RAM, and
++            // metal2vulkan-runtime counts an integrated GPU's own memory against the limit too
++            // (`DeviceOptions::host_memory_limit`), which that window cannot hold.
++            platform.limit_host_memory(None);
+             // The device the decoder drives, and its caps blob, which the guest bundle reads
+             // before it makes any queue. A host with no GPU device cannot run the lane.
+             let gpu_device = platform.metal_device(None).ok_or(Error::HostResources)?;

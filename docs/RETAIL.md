@@ -121,7 +121,12 @@ own-input reads, tiling) are what render Safari's pages whole, and x86Sim's floo
 promoted extensions, tessellation, layered output, large points, Bresenham lines, maintenance4, cache control and the
 swapchain enabled where reported) is what takes Dozen, by default, with no switch. It also holds `BGR10_XR` in
 `A2B10G10R10_UNORM_PACK32` where `A2R10G10B10` does not render (Dozen), and stores nowhere a masked-out color beside
-a blended second output. The Metal driver is taken from iDroid's release, pinned by its sha256 and checked against
+a blended second output, its own or one an extended-range blend needs. The library's patches of x86Sim's own
+(`build/retail-patches/reims-vgpu/`) read metal2vulkan's newer counters, and give the device no host-memory limit:
+gpu-host's memory map is the guest's surface window (1 GiB), which metal2vulkan would otherwise hold all of an
+integrated GPU's memory to. gpu-host runs in the device's own scope, so a device's cap (`X86SIM_MEM_MAX`,
+`x86sim limits device NAME mem_max=...`) and the slice's (`X86SIM_TOTAL_MEM_MAX`) bound it, not the whole computer;
+with neither set nothing does, as for a simulator phone's mtlvk. The Metal driver is taken from iDroid's release, pinned by its sha256 and checked against
 the library's wire version ([WORKAROUNDS.md](WORKAROUNDS.md)). `X86SIM_RETAIL_GPU=0` boots with software
 rendering.
 
@@ -253,7 +258,12 @@ phone and retail boot) is built from x86sim/mesa `4221a1365f` plus one commit, `
 one dual-source attachment; Direct3D 12 blends a second output on render target 0 alone), with the same meson
 options; `SOURCE` beside it says so. It is no package: nothing updates it but a hand build. The retail library no
 longer needs it (iDroid's series blends a second output in the shader where the device has none); a simulator
-phone's mtlvk takes it at its next start. Before it (sha256 `3efb0b4b...a155451`):
+phone's mtlvk takes it at its next start. With it, from 2026-12-21 (x86sim/mesa#5) until x86sim/metal2vulkan#18,
+Safari's pages on a retail iPhone ended in "A problem repeatedly occurred": Core Animation's `path_blit_frag_lph`,
+`buffer_image_blit_frag_lph` and `radial_2ep_frag_lph` in WebKit's GPU process blend into `BGRA10_XR` beside two other
+colors, and the second output that blend took on a device with `dualSrcBlend` does not fit Direct3D 12's one
+dual-source attachment, so they were refused. The library now blends them within that attachment. Before it, this
+Dozen without dual-source blending (below) was the way around it; no setting hides the feature. Before it (sha256 `3efb0b4b...a155451`):
 `libvulkan_dzn.so.pre-dualsrc` and `SOURCE.pre-dualsrc`. To go back, in one step that leaves running processes
 their library:
 
@@ -452,7 +462,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `snapshot` (`--diff`, `--all`, `--json`, `--compact`, `--ocr`) | works | the same lines and JSON; `--json` and `--compact` checked |
 | `find` | works | |
 | `tap TARGET`, `type TEXT`, `type --into`, `fill`, `key`, `scroll`, `scroll-to`, `swipe up\|down\|left\|right\|home\|back` | works | answer with the screen after it, as on a simulator. A hardware keyboard is connected from the boot on, as on a simulator, so no software keyboard covers a field (`fill` took the keyboard's search key for Settings' search bar while one did) |
-| `long-press TARGET`, `drag`, `set-value`, `ax-action` | works | Settings (a switch set and checked, activate and escape), SpringBoard (an icon's menu, Control Center dragged down). In Safari a long press on a page's text ends its web content ("A problem repeatedly occurred"): WebKit's GPU process aborts with "Metal failed to build render pipeline" on Dozen, with or without x86Sim's guest parts (without them, in that boot, at the page's load already): the GPU path's ("GPU"), not the command's |
+| `long-press TARGET`, `drag`, `set-value`, `ax-action` | works | Settings (a switch set and checked, activate and escape), SpringBoard (an icon's menu, Control Center dragged down). In Safari a long press on a page's text selects it (Copy, Look Up, Translate, Find) and the page stays (2026-12-25, Dozen; before x86sim/metal2vulkan#18 WebKit's GPU process aborted there with "Metal failed to build render pipeline", the Dozen section's cause) |
 | `wait-for`, `expect` | works | |
 | `app-state` | works | the pid launch answers; front app / foreground of view services: see `open URL` |
 | `ps` | works | PIDs are the guest's own (ikernel records each process's beside its jetsam records), as launch, pidof and launchd's log give them |
@@ -561,7 +571,9 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
 
 ## Not done yet
 
-- **Web pages, what is left:** WebKit's GPU process has a buffer-to-texture copy into a two-plane `RGB10A8_2P_XR10`
+- **Web pages, what is left:** apple.com, en.wikipedia.org and github.com draw on Dozen with no pipeline refused
+  (2026-12-25; before x86sim/metal2vulkan#18 they ended in "A problem repeatedly occurred", the Dozen section's
+  cause). WebKit's GPU process has a buffer-to-texture copy into a two-plane `RGB10A8_2P_XR10`
   texture refused (`TexelPitch`) and an `ASTC4x4LDR` texture (Dozen samples no ASTC). JavaScript-heavy pages load:
   apple.com, tv.apple.com, wikipedia.org's search, github.com and nytimes.com (2-5 cores for the whole device for
   about 50 s while nytimes.com loads cold). They ended with "A problem repeatedly occurred" until ikernel applied a
