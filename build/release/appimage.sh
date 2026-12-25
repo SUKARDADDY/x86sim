@@ -102,7 +102,7 @@ cp "$OUT/dscbuilder/x86sim-dsc-builder-1323" "$S/bin/x86sim-dsc-builder-1323"
 cp "$OUT/retail/ikernel" "$OUT/retail/fwprep" "$S/bin/"
 cp -a "$OUT/retail/gpu" "$OUT/retail/guest" "$OUT/retail/guest-mac" "$S/bin/"
 # their debug info (ikernel keeps its symbols for its own backtraces; its build ID, which keys the saved translations,
-# stays): 0.9 GB less in the AppDir. fwprep is Go, built -trimpath, with no DWARF worth stripping
+# stays): 210 MB less in the AppDir. fwprep is Go, built -trimpath
 strip --strip-debug "$S/bin/ikernel" "$S/bin/gpu/bin/gpu-host" "$S/bin/gpu/bin/reims-vgpu-compile" "$S/bin/gpu/lib/libreims_vgpu.so"
 # x86sim inspect's frontend (share/inspect.rs), so the AppImage needs no WebKitGTK; AppRun copies it next to the payload
 WEBINSPECTOR_DL=$DL "$X/build/webinspector.sh" "$OUT/webinspector"

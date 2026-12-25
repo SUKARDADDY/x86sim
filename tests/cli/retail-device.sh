@@ -12,7 +12,7 @@ W=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/x86sim-test.XXXXXX"); trap 'rm -r
 mkdir -p "$W/cli/lib" "$W/var"
 cp "$X/cli/lib/config.sh" "$W/cli/lib/"
 cp "$X"/cli/lib/devicetype*.json "$W/cli/lib/" 2>/dev/null
-F=$W/runtimes/retail/iPhone14-7_27.2.1_24B156
+F=$W/runtimes/retail/iPhone14-7_27.3.1_24C101
 mkdir -p "$F/root" "$F/disks"
 touch "$F/root/.system-volume" && echo ok > "$F/.ready"
 truncate -s 1G "$F/disks/disk0s1"
@@ -23,13 +23,13 @@ check() { if eval "$2"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi; }
 
 dev=$(x device create --retail "QA Retail" 2>&1)
 check "create prints the folder" '[ "$dev" = "$W/var/device-a64-qa-retail" ]'
-check "retail.json names the firmware" 'grep -q "\"firmware\": \"iPhone14-7_27.2.1_24B156\"" "$dev/retail.json"'
+check "retail.json names the firmware" 'grep -q "\"firmware\": \"iPhone14-7_27.3.1_24C101\"" "$dev/retail.json"'
 check "sim.env has the screen and ring" 'grep -q "^SIMULATOR_MAINSCREEN_WIDTH=1170$" "$dev/sim.env" && grep -q "^SIMFB_RING=/Volumes/SystemRoot.*x86sim-a64-qa-retail-simfb.ring$" "$dev/sim.env"'
 check "its own sparse disk image" '[ "$(stat -c %s "$dev/disks/disk0s1")" = 1073741824 ]'
 check "a second one by the same name is refused" '! x device create --retail "QA Retail" >/dev/null 2>&1'
 check "the model name device models lists works too" 'x device create --model "iPhone 14 (retail)" qa2 >/dev/null 2>&1 && [ -f "$W/var/device-a64-qa2/retail.json" ]'
 j=$(x device list --json 2>/dev/null)
-check "device list --json: kind retail, off, iOS 27.2.1" 'python3 -c "import json,sys; p=[p for p in json.loads(sys.argv[1])[\"phones\"] if p[\"id\"]==\"device-a64-qa-retail\"][0]; assert p[\"kind\"]==\"retail\" and p[\"state\"]==\"off\" and p[\"os\"]==\"iOS 27.2.1\" and p[\"model\"]==\"iPhone 14 (retail)\" and p[\"installed\"], p" "$j"'
+check "device list --json: kind retail, off, iOS 27.3.1" 'python3 -c "import json,sys; p=[p for p in json.loads(sys.argv[1])[\"phones\"] if p[\"id\"]==\"device-a64-qa-retail\"][0]; assert p[\"kind\"]==\"retail\" and p[\"state\"]==\"off\" and p[\"os\"]==\"iOS 27.3.1\" and p[\"model\"]==\"iPhone 14 (retail)\" and p[\"installed\"], p" "$j"'
 f=$(x firmware list --json 2>/dev/null)
 check "firmware list --json: installed, with its devices" 'python3 -c "import json,sys; f=json.loads(sys.argv[1])[\"firmwares\"][0]; assert f[\"installed\"] and sorted(f[\"devices\"])==[\"QA Retail\",\"qa2\"], f" "$f"'
 check "firmware delete is refused while devices use it" '! x firmware delete iPhone14,7 >/dev/null 2>&1 && [ -d "$F/root" ]'
