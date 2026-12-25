@@ -573,7 +573,7 @@ fn screenshot(a: &[String], ring_given: bool, filled: Option<x86sim_core::popula
 
 /// logs [LABEL]: the device's job logs, or one followed; logs BUNDLEID: an app's os_log and its last crash
 fn logs(a: Vec<String>) -> Result<Done> {
-    let d = devlife::configured_device().join("data/var/log");
+    let d = devlife::data(&devlife::configured_device()).join("var/log");
     let Some(first) = a.first() else {
         let mut v: Vec<_> = std::fs::read_dir(&d).with_context(|| format!("x86sim logs: {}", d.display()))?.flatten().collect();
         v.sort_by_key(|e| std::cmp::Reverse(e.metadata().and_then(|m| m.modified()).ok()));

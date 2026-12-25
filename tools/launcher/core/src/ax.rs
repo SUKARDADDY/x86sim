@@ -36,7 +36,14 @@ const XR_HUD: &str = "com.apple.RealityHUD";
 const TV_SYSTEM_UI: &str = "com.apple.TVSystemUIService";
 
 fn is_shell(bundle: &str) -> bool {
-    SHELLS.contains(&bundle) || [TV_HOME, TV_SYSTEM_UI, WATCH_FACE, XR_HOME, XR_HUD].contains(&bundle) || is_wallpaper(bundle)
+    SHELLS.contains(&bundle) || [TV_HOME, TV_SYSTEM_UI, WATCH_FACE, XR_HOME, XR_HUD].contains(&bundle) || is_wallpaper(bundle) || is_widgets(bundle)
+}
+
+/// ChronoKit's widget renderers (WidgetRenderer-Default, -Snapshots: the home screen's and Lock Screen's widgets) draw
+/// in foreground scenes of their own that SpringBoard shows; never the app in front (a retail iPhone's answered as
+/// the front app after an `open URL`)
+fn is_widgets(bundle: &str) -> bool {
+    bundle.starts_with("com.apple.chrono.WidgetRenderer")
 }
 
 /// A wallpaper's process: iOS 27's home and lock screen poster extensions (com.apple.MercuryPoster, PosterBoard, the
@@ -494,7 +501,7 @@ pub(crate) struct Endpoint {
 
 pub(crate) fn endpoints(inst: &Instance) -> Vec<Endpoint> {
     // a retail device's are in its root (crate::retail::guest), named without a SIMULATOR_UDID
-    let retail = inst.retail.is_some().then(|| crate::retail::guest::data(&inst.dir).map(|d| d.join("ax")).unwrap_or_default());
+    let retail = inst.retail.is_some().then(|| crate::retail::guest::at_root(&inst.dir, crate::retail::guest::AX));
     let dir = retail.clone().or_else(|| inst.ring.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("/tmp"));
     let pre = format!("x86sim-ax-{}-", if inst.udid.is_empty() || retail.is_some() { "phone" } else { &inst.udid });
     let mut v = Vec::new();

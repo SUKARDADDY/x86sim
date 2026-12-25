@@ -538,8 +538,11 @@ int main(void) {
 		// (core openurl.rs), as into idroid-installd's inbox. Opened for writing too, so that read() waits for the next
 		// byte instead of returning 0 once a writer has gone.
 		NSString* wakePath = [@(path) stringByAppendingString:@".wake"];
-		unlink(wakePath.UTF8String);
-		long ifd = mkfifo(wakePath.UTF8String, 0600) == 0 ? open(wakePath.UTF8String, O_RDWR | O_CLOEXEC) : -1;
+		long (^makeWake)(void) = ^long {
+			unlink(wakePath.UTF8String);
+			return mkfifo(wakePath.UTF8String, 0600) == 0 ? open(wakePath.UTF8String, O_RDWR | O_CLOEXEC) : -1;
+		};
+		long ifd = makeWake();
 #endif
 		if (ifd >= 0) {
 			// x86Sim: a thread of its own blocks in read() on the inotify descriptor. A dispatch read source on it (on
@@ -558,6 +561,14 @@ int main(void) {
 					[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
 						beforeDate:[NSDate dateWithTimeIntervalSinceNow:ifd >= 0 ? 5.0 : 0.3]];
 				wake = NO;
+#if !TARGET_OS_SIMULATOR
+				// (iOS empties this tmp early in a boot, perhaps after this job started: the FIFO again, a reader with it)
+				if (ifd >= 0 && access(wakePath.UTF8String, F_OK) != 0 && (ifd = makeWake()) >= 0) {
+					pthread_t th;
+					pthread_create(&th, NULL, watchThread, (void*)ifd);
+					pthread_detach(th);
+				}
+#endif
 				NSString* freq = [home stringByAppendingString:@"/tmp/x86sim-frontmost.req"];
 				NSString* fr = [NSString stringWithContentsOfFile:freq encoding:NSUTF8StringEncoding error:nil];
 				if (unlink(freq.UTF8String) == 0)

@@ -49,10 +49,9 @@ impl Dev {
         Dev::new(crate::devlife::configured_device())
     }
 
-    /// Its data folder: where host/openurl's queue and answers are (a retail device's openurl has them in its HOME in
-    /// the running device's root: crate::retail::guest)
+    /// Its data (crate::devlife::data): where host/openurl's queue and answers are
     pub fn data(&self) -> PathBuf {
-        crate::retail::is_retail(&self.dir).then(|| crate::retail::guest::data(&self.dir)).flatten().unwrap_or_else(|| self.dir.join("data"))
+        crate::devlife::data(&self.dir)
     }
 
     /// A value of the device's sim.env (KEY=value lines)
@@ -404,7 +403,7 @@ pub fn terminate(dev: &Dev, bid: &str) -> Result<()> {
 /// get_app_container's lines: app, data, groups (id <tab> path each) or one group's
 pub fn container(dev: &Dev, bid: &str, kind: &str) -> Result<Vec<String>> {
     let info = app_info(dev, bid)?;
-    let s = |v: &Value| linux_path(v.as_str().unwrap_or(""));
+    let s = |v: &Value| host(dev, v.as_str().unwrap_or(""));
     let groups = info["GroupContainers"].as_object().cloned().unwrap_or_default();
     Ok(match kind {
         "app" => vec![s(&info["Path"])],
@@ -412,6 +411,11 @@ pub fn container(dev: &Dev, bid: &str, kind: &str) -> Result<Vec<String>> {
         "groups" => groups.iter().map(|(k, p)| format!("{k}\t{}", s(p))).collect(),
         g => vec![s(groups.get(g).with_context(|| format!("x86sim get_app_container: no group container {g} for {bid}"))?)],
     })
+}
+
+/// A path the device answered with as a path here (crate::devlife::host_path)
+fn host(dev: &Dev, p: &str) -> String {
+    crate::devlife::host_path(&dev.dir, p).display().to_string()
 }
 
 /// `x86sim listapps --json`: the installed apps
@@ -1208,7 +1212,7 @@ pub fn bundle_strings(app: &Path, suffix: &str) -> plist::Dictionary {
 /// simctl appinfo's dictionary for an app, from host/openurl's LSApplicationProxy answer and the bundle's files
 /// (CFBundleName, SBAppTags, App Clip). Paths are this computer's, as get_app_container prints them.
 pub fn appinfo_dict(dev: &Dev, info: &Value) -> Value {
-    let path = linux_path(info["Path"].as_str().unwrap_or(""));
+    let path = host(dev, info["Path"].as_str().unwrap_or(""));
     let plist = crate::mksimdevice::read_dict(&Path::new(&path).join("Info.plist")).unwrap_or_default();
     let suffix = dev.sim_env("SIMULATOR_LEGACY_ASSET_SUFFIX").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "iphone".into());
     let loc = bundle_strings(Path::new(&path), &suffix);
@@ -1217,7 +1221,7 @@ pub fn appinfo_dict(dev: &Dev, info: &Value) -> Value {
     let bid = info["CFBundleIdentifier"].as_str().unwrap_or("");
     let tags: Vec<&str> = plist.get("SBAppTags").and_then(|t| t.as_array()).into_iter().flatten().filter_map(|t| t.as_string()).collect();
     let name = s(&loc, "CFBundleName").or_else(|| s(&plist, "CFBundleName")).map(Value::from).or_else(|| info.get("CFBundleExecutable").cloned());
-    let groups: Map<String, Value> = info["GroupContainers"].as_object().into_iter().flatten().map(|(g, p)| (g.clone(), json!(file_url(&linux_path(p.as_str().unwrap_or("")))))).collect();
+    let groups: Map<String, Value> = info["GroupContainers"].as_object().into_iter().flatten().map(|(g, p)| (g.clone(), json!(file_url(&host(dev, p.as_str().unwrap_or("")))))).collect();
     let user = kind == "User";
     let mut d = json!({
         "ApplicationType": kind, "Bundle": file_url(&path), "CFBundleIdentifier": bid, "GroupContainers": groups, "Path": path, "SBAppTags": tags,
@@ -1237,7 +1241,7 @@ pub fn appinfo_dict(dev: &Dev, info: &Value) -> Value {
         d["BundleContainer"] = json!(file_url(&Path::new(&path).parent().unwrap_or(Path::new("/")).to_string_lossy()));
     }
     if let Some(dc) = info["DataContainer"].as_str().filter(|s| !s.is_empty()) {
-        d["DataContainer"] = json!(file_url(&linux_path(dc)));
+        d["DataContainer"] = json!(file_url(&host(dev, dc)));
     }
     d
 }
@@ -1288,7 +1292,7 @@ pub fn install_app_data(dev: &Dev, pkg: &str) -> Result<()> {
             None,
         ));
     };
-    let dc = PathBuf::from(linux_path(dc));
+    let dc = PathBuf::from(host(dev, dc));
     if pidof(dev, &bid, 0.0)?.is_some() {
         let _ = request(dev, "terminate", json!({"bundle": bid}), 60);
         let end = Instant::now() + Duration::from_secs(10);

@@ -13,8 +13,12 @@
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
-/// openurl's HOME in the guest: tmp/x86sim-openurl (the queue), var/log/x86sim-openurl.log (its answers), ax/ (simax)
-pub const HOME: &str = "/private/var/x86sim";
+/// openurl's HOME in the guest, the mobile user's: tmp/x86sim-openurl (the queue), var/log/x86sim-openurl.log (its
+/// answers); core's crate::devlife::data, as a simulator device's data/ is its user's home
+pub const HOME: &str = "/private/var/mobile";
+
+/// simax's sockets: not in HOME's tmp, which iOS empties early in its boot
+pub const AX: &str = "/private/var/x86sim/ax";
 
 /// (the build, relative to the checkout; where it goes in the guest)
 const PARTS: [(&str, &str); 3] = [
@@ -55,8 +59,9 @@ pub fn install(root: &Path, driver: super::Driver) -> Result<()> {
         }
     }
     // (simax's sockets of the last boot's processes: none of them is there any more)
-    let _ = std::fs::remove_dir_all(at(root, HOME).join("ax"));
-    for d in ["tmp", "var/log", "ax"] {
+    let _ = std::fs::remove_dir_all(at(root, AX));
+    std::fs::create_dir_all(at(root, AX))?;
+    for d in ["tmp", "var/log"] {
         std::fs::create_dir_all(at(root, HOME).join(d))?;
     }
     let mut env = plist::Dictionary::new();
@@ -89,13 +94,21 @@ pub fn ikernel_args(root: &Path, driver: super::Driver) -> Vec<String> {
     }
     let mut a = vec!["--insert-library".into(), loader.into()];
     if at(root, ax).is_file() {
-        a.extend(["--system-env".into(), format!("X86SIM_AX_DYLIB={ax}"), "--system-env".into(), format!("X86SIM_AX_DIR={HOME}/ax")]);
+        a.extend(["--system-env".into(), format!("X86SIM_AX_DYLIB={ax}"), "--system-env".into(), format!("X86SIM_AX_DIR={AX}")]);
     }
     a
 }
 
-/// openurl's HOME as the host reaches it, the device running (else None): what a simulator device's data folder is to
-/// crate::openurl and crate::simctl
-pub fn data(dir: &Path) -> Option<PathBuf> {
-    Some(at(&super::install::root_view(&crate::instance::load(dir))?, HOME))
+/// A path in the device's root as the host reaches it: through the running device's root, or in its overlay's upper
+/// folder while it is off (what is written there is in the device at its next boot)
+pub fn at_root(dir: &Path, guest: &str) -> PathBuf {
+    match super::install::root_view(&crate::instance::load(dir)) {
+        Some(root) => at(&root, guest),
+        None => at(&dir.join("volume/upper"), guest),
+    }
+}
+
+/// openurl's HOME as the host reaches it (crate::devlife::data)
+pub fn data(dir: &Path) -> PathBuf {
+    at_root(dir, HOME)
 }

@@ -21,6 +21,36 @@ pub fn realpath(p: &Path) -> PathBuf {
     norm.ancestors().find_map(resolved).unwrap_or(norm)
 }
 
+/// The device's data, where core reads and writes what is in it (preferences, logs, openurl's queue, staged files): a
+/// simulator device's `data/` (its user's home, and /private/var, in Darling); a retail device's user's home,
+/// /private/var/mobile (crate::retail::guest)
+pub fn data(dev: &Path) -> PathBuf {
+    if crate::retail::is_retail(dev) {
+        return crate::retail::guest::data(dev);
+    }
+    dev.join("data")
+}
+
+/// The folder of the apps installed on the device, one container folder each (a simulator's in its data, a real iOS's
+/// /private/var/containers/Bundle/Application)
+pub fn installed_apps(dev: &Path) -> PathBuf {
+    if crate::retail::is_retail(dev) {
+        return crate::retail::guest::at_root(dev, "/private/var/containers/Bundle/Application");
+    }
+    dev.join("data/Containers/Bundle/Application")
+}
+
+/// A path in the device as a path here: a simulator's are Darling's view of the host's (/Volumes/SystemRoot/...); a
+/// retail device's are in its root (crate::retail::guest)
+pub fn host_path(dev: &Path, p: &str) -> PathBuf {
+    if crate::retail::is_retail(dev) && p.starts_with('/') {
+        // (iOS answers /var/...: /var is a link to private/var)
+        let p = if p.starts_with("/var/") { format!("/private{p}") } else { p.to_string() };
+        return crate::retail::guest::at_root(dev, &p);
+    }
+    PathBuf::from(crate::appstate::linux_path(p))
+}
+
 /// The device's launchd_sim is alive (as the launcher's Monitor finds it)
 pub fn running(dev: &Path) -> bool {
     launchd_pid(dev).is_some()

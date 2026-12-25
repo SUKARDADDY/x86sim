@@ -27,6 +27,8 @@ pub enum Cap {
     Features,
     /// the device's clock at another speed (clock, catchup: the simulator's translator slows every clock in it)
     Clock,
+    /// the device's time zone (timezone: the simulator's processes take it from their environment at the boot)
+    TimeZone,
     /// what Apple's Simulator menus do beyond touches, keys and buttons: shake, rotate, orientation, biometric,
     /// gamepad, memory warning, the software keyboard toggle (host/simhid)
     Simulate,
@@ -42,7 +44,7 @@ pub enum Cap {
     Pairing,
 }
 
-pub const ALL: [Cap; 14] = [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::WebInspector, Cap::Features, Cap::Clock, Cap::Simulate, Cap::Log, Cap::Debug, Cap::Tests, Cap::Copies, Cap::Pairing];
+pub const ALL: [Cap; 15] = [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::WebInspector, Cap::Features, Cap::Clock, Cap::TimeZone, Cap::Simulate, Cap::Log, Cap::Debug, Cap::Tests, Cap::Copies, Cap::Pairing];
 
 impl Cap {
     pub fn name(self) -> &'static str {
@@ -55,6 +57,7 @@ impl Cap {
             Cap::WebInspector => "web_inspector",
             Cap::Features => "features",
             Cap::Clock => "clock",
+            Cap::TimeZone => "time_zone",
             Cap::Simulate => "simulate",
             Cap::Log => "log",
             Cap::Debug => "debug",
@@ -68,15 +71,15 @@ impl Cap {
     fn retail_lacks(self) -> Option<&'static str> {
         let built = |p: &str| crate::aot::repo_root().join(p).is_file();
         match self {
-            Cap::Apps | Cap::Spawn if built("host/openurl/arm64-iphoneos/openurl") => None,
-            Cap::Apps | Cap::Spawn => Some("host/openurl is not built for real iOS (host/openurl/arm64-iphoneos)"),
+            Cap::Apps | Cap::Spawn | Cap::Settings if built("host/openurl/arm64-iphoneos/openurl") => None,
+            Cap::Apps | Cap::Spawn | Cap::Settings => Some("host/openurl is not built for real iOS (host/openurl/arm64-iphoneos)"),
             Cap::Ax if built("host/simax/arm64-iphoneos/libsimax.dylib") && built("host/simshim/arm64-iphoneos/libsimshim.dylib") => None,
             Cap::Ax => Some("host/simax is not built for real iOS (host/simax/arm64-iphoneos)"),
-            Cap::Settings => Some("not tried on real iOS yet (host/openurl's devctl.m)"),
             Cap::Network => Some("host/simnet is not built for real iOS yet"),
             Cap::WebInspector => Some("webinspectord's socket is not brought out of a retail device yet"),
             Cap::Features => Some("the features' libraries and host stand-ins are not built for real iOS yet"),
             Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
+            Cap::TimeZone => Some("iOS keeps its zone where a boot's write of /var/db/timezone/localtime is taken only at the next boot"),
             Cap::Simulate => Some("these inputs go through the simulator's SimulatorHID, not iDroid's panel link yet"),
             Cap::Log => Some("the firmware has no log tool and its logd store is not read yet (docs/RETAIL.md \"A program's logs\")"),
             Cap::Debug => Some("LLDB and the profiler work through the simulator's translator, not ikernel's"),
@@ -111,7 +114,8 @@ pub fn of_command(c: &str, a: &[String]) -> Option<Cap> {
     Some(match c {
         "launch" | "terminate" | "openurl" | "listapps" | "appinfo" | "get_app_container" | "uninstall" | "pidof" | "app" | "install_app_data" => Cap::Apps,
         "spawn" => Cap::Spawn,
-        "ui" | "status_bar" | "pbcopy" | "pbpaste" | "pbsync" | "keychain" | "locale" | "timezone" | "privacy" | "push" | "location" | "addmedia" | "env" | "documents" => Cap::Settings,
+        "ui" | "status_bar" | "pbcopy" | "pbpaste" | "pbsync" | "keychain" | "locale" | "privacy" | "push" | "location" | "addmedia" | "env" | "documents" => Cap::Settings,
+        "timezone" => Cap::TimeZone,
         "snapshot" | "find" | "long-press" | "fill" | "drag" | "set-value" | "scroll" | "scroll-to" | "wait-for" | "expect" | "app-state" | "ax-inspect" | "ax-audit" | "ax-action" | "flow" => Cap::Ax,
         // with plain numbers: framebuffer pixels, the panel link's; else elements or snapshot points
         "tap" | "swipe" if !(a.len() >= 2 && num(first) && num(&a[1])) && !(c == "swipe" && matches!(first, "up" | "down" | "left" | "right" | "home" | "back")) => Cap::Ax,
@@ -144,7 +148,8 @@ pub fn check_command(c: &str, a: &[String], dev: &std::path::Path) -> anyhow::Re
 pub fn of_tool(name: &str) -> Option<Cap> {
     Some(match name {
         "app_launch" | "app_terminate" | "app_list" | "app_uninstall" | "open_url" | "sim_appinfo" | "sim_install_app_data" => Cap::Apps,
-        "sim_ui" | "sim_status_bar" | "sim_pasteboard" | "sim_keychain_reset" | "sim_locale" | "sim_timezone" | "sim_privacy" | "sim_push" | "sim_location" | "sim_addmedia" | "sim_env" | "sim_documents" => Cap::Settings,
+        "sim_timezone" => Cap::TimeZone,
+        "sim_ui" | "sim_status_bar" | "sim_pasteboard" | "sim_keychain_reset" | "sim_locale" | "sim_privacy" | "sim_push" | "sim_location" | "sim_addmedia" | "sim_env" | "sim_documents" => Cap::Settings,
         "snapshot" | "tap" | "long_press" | "type" | "fill" | "drag" | "set_value" | "scroll" | "scroll_to" | "wait_for" | "expect" | "app_state" | "ax_inspect" | "ax_audit" | "ax_action" | "flow_run" | "flow_record" | "flow_shrink" => Cap::Ax,
         "net_capture" | "net_log" | "net_mock" | "net_request" => Cap::Network,
         "web_console" | "web_dom" | "web_eval" | "web_network" | "web_targets" => Cap::WebInspector,
