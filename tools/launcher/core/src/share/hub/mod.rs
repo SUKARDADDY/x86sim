@@ -642,7 +642,7 @@ fn route(srv: &Arc<Server>, req: &mut Req, g: &Grant, seg: &[&str]) -> Answer {
                     };
                     json!({"name": name, "id": id, "platform": mp, "platform_name": sim::platform_name(mp), "runtimes": runtimes, "download": download})
                 })
-                .chain(crate::retail::FIRMWARES.iter().map(|f| {
+                .chain(crate::retail::offered().iter().map(|f| {
                     // a retail model: Apple's firmware for it (crate::retail), one "runtime" a firmware
                     let fetch = crate::retail::fetching(f).map(|phase| json!({"phase": phase}));
                     json!({"name": format!("{} (retail)", f.model), "id": f.model_id, "platform": "ios", "platform_name": "iOS firmware", "retail": true,

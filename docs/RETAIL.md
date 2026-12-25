@@ -12,6 +12,8 @@ is recorded as "differs" in [PARITY.md](PARITY.md).
 
 ## Using one
 
+Retail devices need a checkout: the AppImage has only a part of the retail build, so it offers none and fetches no firmware.
+
 ```sh
 make retail                                   # build/retail/target/{ikernel,fwprep} (build/retail.sh)
 x86sim firmware fetch iPhone14,7              # ~10.8 GB from Apple's CDN, prepared into runtimes/retail (~22 GB)

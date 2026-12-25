@@ -76,7 +76,7 @@ pub fn main(a: Vec<String>) -> Result<i32> {
                 println!("{:34} {:12} {}x{} @{scale}x{plat}", m.name, m.model, m.w, m.h);
             }
             // retail devices (device create --retail): Apple's firmware itself
-            for f in x86sim_core::retail::FIRMWARES {
+            for f in x86sim_core::retail::offered() {
                 let state = if f.ready() { "" } else { ", not downloaded: x86sim firmware fetch" };
                 println!("{:34} {:12} {}x{} @{}x  retail, {}{state}", format!("{} (retail)", f.model), f.model_id, f.screen.0, f.screen.1, f.scale, f.os());
             }
