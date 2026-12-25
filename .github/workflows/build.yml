@@ -317,3 +317,13 @@ jobs:
             build/release/out/SHA256SUMS
           retention-days: 14
           compression-level: 0
+
+      # after the upload: a failure here still leaves the AppImage to look at
+      - name: Darling's non-root mode (tests/cli/nonroot-shell.sh)
+        if: inputs.pack
+        timeout-minutes: 10
+        run: |
+          # in a PID namespace of its own and as the runner's user: a regression there signals every process of the
+          # user, which here would be the runner itself
+          sudo unshare --pid --fork --mount-proc setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --reset-env \
+            env HOME="$HOME" PATH="$PATH" TMPDIR="$RUNNER_TEMP" tests/cli/nonroot-shell.sh build/release/out/x86sim-*.AppImage
