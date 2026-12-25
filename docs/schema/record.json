@@ -20,6 +20,24 @@
         "null"
       ]
     },
+    "frames": {
+      "description": "the finished video's frames",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "lost_frames": {
+      "description": "how many frames the phone showed that are not in the video",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "max_ms": {
       "description": "when it stops by itself",
       "format": "uint64",

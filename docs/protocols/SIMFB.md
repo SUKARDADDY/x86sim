@@ -51,7 +51,8 @@ The boot links it from `/dev/shm/<same name>`, and `$SIMFB_RING_LINUX` (default
 `tools/launcher/core/src/ring.rs`: the hub and the launcher (which read a booted device's ring path from its
 `sim.env`), and `x86sim ctl` `fb2png` (`x86sim screenshot`), `framecheck` (`x86sim wait`), `fpsmeter` (`x86sim fps`)
 and `fbring` (the ring's state; `size`, `follow` and `capture` for the measuring tools in tests/: `tests/perf.py`,
-`tests/arm64/gate/simrecord.py`, `kblat.py`).
+`tests/arm64/gate/simrecord.py`, `kblat.py`). `io recordVideo` needs every frame: it asks for the oldest one after the last
+it had (`Ring::next`). The ring keeps a frame for two more, and a jump in seq is what the reader lost.
 
 ```
 Layout (little-endian), written by simfb in SFBSwapchainSwapSubmit's copy:

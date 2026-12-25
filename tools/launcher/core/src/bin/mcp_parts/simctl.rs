@@ -35,7 +35,7 @@ pub fn tools(phone: &Value) -> Vec<Value> {
                "inputSchema": {"type": "object", "properties": {"phone": phone, "zone": {"type": "string"}}}}),
         json!({"name": "sim_fidelity", "description": "Speed vs looks per device: fast = a 3x iPhone drawn at 2x (same layout, 4/9 of the pixels) plus Reduce Transparency and Reduce Motion; high = native scale and every effect. Effects change at once on a running device, the scale at its next boot (sim_restart). Without preset: reads it.",
                "inputSchema": {"type": "object", "properties": {"phone": phone, "preset": {"type": "string", "enum": ["fast", "high"]}}}}),
-        json!({"name": "sim_record_video", "description": "Record the running device's screen to an MP4 (simctl io recordVideo). action=start begins recording into path and returns at once (it ends by itself after max_secs, default 300); action=stop finishes the file and answers its path, length (duration_ms) and size; action=status says whether it is recording and for how long. Without action: records for secs seconds (default 5, max 300) and answers when done.",
+        json!({"name": "sim_record_video", "description": "Record the running device's screen to an MP4 (simctl io recordVideo): each frame it showed once, at the time it was shown (a variable rate), so an animation can be looked at frame by frame. action=start begins recording into path and returns at once (it ends by itself after max_secs, default 300); action=stop finishes the file and answers its path, length (duration_ms), size, frames and how many the device showed that are not in it (lost_frames); action=status says whether it is recording and for how long. Without action: records for secs seconds (default 5, max 300) and answers when done.",
                "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["start", "stop", "status"]}, "path": {"type": "string"}, "secs": {"type": "number"}, "max_secs": {"type": "number"}, "codec": {"type": "string", "enum": ["h264", "hevc"]}}}}),
         json!({"name": "sim_record_audio", "description": "Record what the running device plays (every output stream of its apps and the system, mixed) into a 16-bit 48 kHz stereo WAV (x86sim audio record; Apple's simulator has no audio recording). action=start begins recording into path and returns at once (it ends by itself after max_secs, default 300, at most 3600): make the sound (tap, app_launch, ...), then action=stop ends it and answers the file; action=status says whether it is recording and for how long. Without action: records for secs seconds (default 10, at most 3600) and answers when done. The file's answer: path and size, duration_ms, streams (the output streams open while it recorded; 0: nothing played), peak_dbfs and rms_dbfs (-120: silence) and sound, the stretches with sound ({start, end} in seconds; empty: silent).",
                "inputSchema": {"type": "object", "properties": {"phone": phone, "action": {"type": "string", "enum": ["start", "stop", "status"]}, "path": {"type": "string", "description": "the .wav to write (start, or without action)"}, "secs": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600, "description": "without action: how long (default 10)"}, "max_secs": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600, "description": "start: when it stops by itself (default 300)"}}}}),
@@ -255,14 +255,16 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
                     if let Err(e) = positional("path", path.clone()) {
                         return Some(Err(e));
                     }
-                    let o = x86sim_core::simctl::Record { codec: opt("codec").unwrap_or_else(|| "h264".into()), secs: Some(secs), fps: 60 };
-                    x86sim_core::simctl::record(&x86sim_core::ax::screen_ring(&inst), std::path::Path::new(&path), &o, &x86sim_core::cancel::requested, &mut |_| {}).and_then(|_| {
+                    let o = x86sim_core::simctl::Record { codec: opt("codec").unwrap_or_else(|| "h264".into()), secs: Some(secs) };
+                    x86sim_core::simctl::record(&x86sim_core::ax::screen_ring(&inst), std::path::Path::new(&path), &o, &x86sim_core::cancel::requested, &mut |_| {}).and_then(|w| {
                         x86sim_core::json::value(&x86sim_core::record::Recording {
                             phone: inst.name.clone(),
                             stopped: true,
                             bytes: Some(std::fs::metadata(&path)?.len()),
                             path: Some(path.into()),
                             duration_ms: Some((secs * 1000.0) as u64),
+                            frames: Some(w.frames),
+                            lost_frames: Some(w.lost),
                             ..Default::default()
                         })
                     })

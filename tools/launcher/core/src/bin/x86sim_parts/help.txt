@@ -358,7 +358,8 @@ Apps (as xcrun simctl install/uninstall/launch)
                        as simctl: no iCloud account on a device (BRCloudDocsErrorDomain 153, Apple's answer then); no
                        darwinup here (-n prints what it would get)
   io screenshot [out.png] | io recordVideo [--codec h264|hevc] [--secs N] OUT.mp4
-                       as simctl io: newest frame / MP4 from the frame ring until Ctrl-C
+                       as simctl io: newest frame / MP4 from the frame ring until Ctrl-C (each frame once, at its own
+                       time; it says how many were lost)
 
 Tests (as xcodebuild test-without-building; `x86sim test --help`)
   test [PHONE] --xctestrun FILE.xctestrun [--only-testing T] [--skip-testing T] [--json F] [--junit F]
