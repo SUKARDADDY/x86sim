@@ -31,6 +31,8 @@ struct DarwinApi {
 };
 extern const DarwinApi *g_darwin;
 void *dsym(const char *name);       // native Darwin symbol (no leading underscore), searched in the three host libraries
+std::optional<void *> native_export(const char *name);  // dsym's table (stubdylib.cpp); nullopt: ask dyld
+void native_exports_done();  // drops that table (end of process setup)
 bool is_fast_fill(const void *fn);  // dsym's replacements for Darling's bzero/memset/memset_pattern (host.cpp)
 
 // Native results of a guest->native call: rax, rdx, xmm0, xmm1.

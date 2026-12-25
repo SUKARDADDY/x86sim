@@ -73,8 +73,10 @@ bool is_fast_fill(const void *fn) {
     return false;
 }
 void *dsym(const char *name) {
-    if (!(getenv("X86SIM_A64_FASTFILL") && atoi(getenv("X86SIM_A64_FASTFILL")) == 0))
+    static const bool fast_fill = !(getenv("X86SIM_A64_FASTFILL") && atoi(getenv("X86SIM_A64_FASTFILL")) == 0);
+    if (fast_fill)
         for (const auto &f : kFast) if (!strcmp(name, f.n)) return f.f;
+    if (const auto p = native_export(name)) return *p;
     return g_darwin->dlsym((void *)-2 /* RTLD_DEFAULT */, name);
 }
 
@@ -2003,6 +2005,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     dbg_init_from_env();  // x86sim debug: X86SIM_A64_DEBUG=1|wait (gdbstub.cpp)
     gsample_start(&t);
     install_fault_report();
+    native_exports_done();
     double t_setup = ms_since(g_t0);
     svc_bench(t);
     u64 glue = 0;

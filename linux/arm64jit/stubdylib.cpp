@@ -10,6 +10,9 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <map>
+#include <mutex>
+#include <optional>
+#include <string_view>
 #include "macho.h"
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -186,6 +189,143 @@ std::string stub_real_copy(const std::string &install, const std::vector<uint8_t
 }
 
 }  // namespace
+
+// ---- native exports for dsym, as dyld's flat lookup finds them --------------------------------------------------
+// dlsym(RTLD_DEFAULT) (Darling's dyld, dyld2.cpp findExportedSymbol) looks a name up in each image's export trie in
+// load order and returns its first non-weak definition, else its first weak one. The stub dylibs look up every export
+// of the guest's libsystem_kernel, _platform and _pthread that way at every process start (~1,500 names): each lookup
+// went through the tries of ~45 images, and each of the ~210 names no image has also formatted dyld's error message in
+// a page it mapped and unmapped; in a phone's boot that was ~11 ms of CPU of each process start (2026-12-25). The table
+// holds the same answers from one walk of those tries: a name no image exports is nullptr at once. Names whose first
+// definition is no plain address (a re-export, a resolver, thread-local or absolute) are still asked of dyld, and so is
+// every name once the image list changed or the table is dropped (native_exports_done, at the end of process setup).
+namespace {
+// One buffer of names, one of rows and an open-addressed index into them: three allocations, no small ones (~12,000
+// strings or nodes, freed at the end of setup, left the heap to fault in again later)
+struct NativeExport { uint32_t off, len; u64 addr; bool weak, plain; };
+struct NativeExports {
+    std::string names;
+    std::vector<NativeExport> rows;
+    std::vector<uint32_t> index;  // row + 1, 0: empty; a power of two, at most half full
+    static u64 hash(std::string_view n) {
+        u64 h = 0xcbf29ce484222325ull;
+        for (char c : n) h = (h ^ (uint8_t)c) * 0x100000001b3ull;
+        return h;
+    }
+    std::string_view name(const NativeExport &r) const { return {names.data() + r.off, r.len}; }
+    uint32_t *slot(std::string_view n) {
+        for (u64 i = hash(n);; i++) {
+            uint32_t &x = index[i & (index.size() - 1)];
+            if (!x || name(rows[x - 1]) == n) return &x;
+        }
+    }
+    bool add(std::string_view n, u64 addr, bool weak, bool plain) {
+        if (rows.size() * 2 >= index.size()) return false;
+        uint32_t *x = slot(n);
+        if (*x) {  // the first non-weak definition wins, else the first weak one
+            NativeExport &r = rows[*x - 1];
+            if (r.weak && !weak) r.addr = addr, r.weak = false, r.plain = plain;
+            return true;
+        }
+        rows.push_back({(uint32_t)names.size(), (uint32_t)n.size(), addr, weak, plain});
+        names.append(n);
+        *x = (uint32_t)rows.size();
+        return true;
+    }
+};
+std::mutex g_nx_mu;
+NativeExports *g_nx;
+bool g_nx_done;
+uint32_t (*g_nx_count)();
+uint32_t g_nx_images;
+bool nx_walk(NativeExports &m, u64 mh, const uint8_t *start, const uint8_t *end, const uint8_t *p, std::string &prefix,
+             int depth) {
+    if (p >= end || depth > 512) return false;
+    const u64 ts = uleb(p);
+    if (ts) {
+        const uint8_t *q = p;
+        const u64 fl = uleb(q);
+        // a plain address: no re-export (8), no stub and resolver (0x10), regular kind
+        const bool plain = !(fl & (8 | 0x10)) && (fl & 3) == 0;
+        const u64 addr = plain ? mh + uleb(q) : 0;
+        if (prefix.size() > 1 && prefix[0] == '_' && !m.add(std::string_view(prefix).substr(1), addr, fl & 4 /* weak */, plain))
+            return false;
+    }
+    p += ts;
+    if (p >= end) return false;
+    const uint8_t n = *p++;
+    for (uint8_t i = 0; i < n; i++) {
+        const char *edge = (const char *)p;
+        const size_t len = strnlen(edge, end - p);
+        p += len + 1;
+        if (p > end) return false;
+        const u64 off = uleb(p);
+        const size_t keep = prefix.size();
+        prefix.append(edge, len);
+        if (!nx_walk(m, mh, start, end, start + off, prefix, depth + 1)) return false;
+        prefix.resize(keep);
+    }
+    return true;
+}
+// false: an image the table cannot stand for (no export trie: dyld would read its symbol table), or more exports
+// than it has room for
+bool nx_build(NativeExports &m) {
+    g_nx_count = (uint32_t (*)())g_darwin->dlsym((void *)-2, "_dyld_image_count");
+    auto *header = (const mach_header_64 *(*)(uint32_t))g_darwin->dlsym((void *)-2, "_dyld_get_image_header");
+    if (!g_nx_count || !header) return false;
+    g_nx_images = g_nx_count();
+    m.names.reserve(512 << 10);
+    m.rows.reserve(16384);
+    m.index.assign(32768, 0);
+    std::string prefix;
+    for (uint32_t i = 0; i < g_nx_images; i++) {
+        const mach_header_64 *mh = header(i);
+        if (!mh || mh->magic != MH_MAGIC_64) return false;
+        const uint8_t *lc = (const uint8_t *)(mh + 1);
+        u64 text = ~0ull, le_vm = ~0ull, le_off = 0;
+        uint32_t toff = 0, tsize = 0;
+        bool info = false;
+        for (uint32_t k = 0; k < mh->ncmds; k++, lc += ((const load_command *)lc)->cmdsize) {
+            const auto *sg = (const segment_command_64 *)lc;
+            if (sg->cmd == LC_SEGMENT_64 && !strcmp(sg->segname, "__TEXT")) text = sg->vmaddr;
+            if (sg->cmd == LC_SEGMENT_64 && !strcmp(sg->segname, "__LINKEDIT")) le_vm = sg->vmaddr, le_off = sg->fileoff;
+            if (sg->cmd == 0x22 || sg->cmd == 0x80000022) {  // LC_DYLD_INFO(_ONLY): export_off, export_size
+                memcpy(&toff, lc + 40, 4), memcpy(&tsize, lc + 44, 4), info = true;
+            }
+            if (sg->cmd == LC_DYLD_EXPORTS_TRIE) toff = ((const linkedit_data_command *)lc)->dataoff, tsize = ((const linkedit_data_command *)lc)->datasize, info = true;
+        }
+        if (!info || text == ~0ull || le_vm == ~0ull) return false;
+        if (!tsize) continue;
+        const uint8_t *t = (const uint8_t *)mh - text + le_vm - le_off + toff;
+        prefix.clear();
+        if (!nx_walk(m, (u64)mh, t, t + tsize, t, prefix, 0)) return false;
+    }
+    return true;
+}
+}  // namespace
+
+std::optional<void *> native_export(const char *name) {
+    std::lock_guard<std::mutex> l(g_nx_mu);
+    if (g_nx_done) return std::nullopt;
+    if (!g_nx) {
+        g_nx = new NativeExports;
+        if (!nx_build(*g_nx)) {
+            delete g_nx, g_nx = nullptr, g_nx_done = true;
+            return std::nullopt;
+        }
+    }
+    if (g_nx_count() != g_nx_images) return std::nullopt;
+    const uint32_t x = *g_nx->slot(name);
+    if (!x) return nullptr;
+    const NativeExport &r = g_nx->rows[x - 1];
+    if (!r.plain) return std::nullopt;
+    return (void *)r.addr;
+}
+
+void native_exports_done() {
+    std::lock_guard<std::mutex> l(g_nx_mu);
+    delete g_nx, g_nx = nullptr, g_nx_done = true;
+}
 
 // The dyld cache's files, mapped by the first cache_exports of process setup and dropped after its last (about ten
 // lookups, which each opened and mapped all of them).
