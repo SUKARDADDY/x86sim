@@ -29,14 +29,15 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 timeout 300 "$AI" shell -c true > "$W/setup.log" 2>&1
 check "the AppImage sets up non-root mode" '[ -x "$D" ] || { tail -20 "$W/setup.log"; false; }'
 s=$SECONDS
-out=$(timeout -k 5 180 "$D" shell echo HELLO-FROM-DARLING 2>&1); rc=$?
-check "darling shell echo prints and returns ($((SECONDS - s)) s, the first one makes the prefix)" '[ $rc = 0 ] && grep -q HELLO-FROM-DARLING <<<"$out" || { echo "exit $rc: $out" | tail -5; false; }'
+# into files, not $(...): a container that hangs keeps the pipe open, and the test would wait for it
+timeout -k 5 180 "$D" shell echo HELLO-FROM-DARLING > "$W/shell1.log" 2>&1; rc=$?
+check "darling shell echo prints and returns ($((SECONDS - s)) s, the first one makes the prefix)" '[ $rc = 0 ] && grep -q HELLO-FROM-DARLING "$W/shell1.log" || { echo "exit $rc:"; tail -5 "$W/shell1.log"; false; }'
 s=$SECONDS
-out=$(timeout -k 5 60 "$D" shell echo AGAIN 2>&1); rc=$?
-check "a second darling shell returns ($((SECONDS - s)) s)" '[ $rc = 0 ] && grep -q AGAIN <<<"$out"'
+timeout -k 5 60 "$D" shell echo AGAIN > "$W/shell2.log" 2>&1; rc=$?
+check "a second darling shell returns ($((SECONDS - s)) s)" '[ $rc = 0 ] && grep -q AGAIN "$W/shell2.log"'
 timeout -k 5 60 "$D" shell sh -c 'kill -9 -1' > /dev/null 2>&1
 check "a bystander survives the guest's kill -9 -1" 'kill -0 $bystander 2>/dev/null'
-out=$(timeout -k 5 60 "$D" shell echo AFTER 2>&1)
+timeout -k 5 60 "$D" shell echo AFTER > "$W/shell3.log" 2>&1
 timeout 30 "$D" shutdown > "$W/shutdown.log" 2>&1; rc=$?
 check "darling shutdown ($rc)" '[ $rc = 0 ] || { cat "$W/shutdown.log"; false; }'
 check "a bystander survives darling shutdown" 'kill -0 $bystander 2>/dev/null'
