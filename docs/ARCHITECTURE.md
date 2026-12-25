@@ -78,7 +78,9 @@ When `mldr` is asked to run an arm64-only Mach-O, it re-executes itself on `arm6
 macOS program installed next to mldr) with `X86SIM_A64_EXE` naming the arm64 program, and renames `DYLD_*` to
 `X86SIM_A64_DYLD_*`. arm64host starts like any Darling process (native libSystem, TSD, darlingserver), loads the ELF
 library `libarm64jit.so` through Darling's elfcalls and hands over: dynarmic runs the arm64 `dyld_sim` and the program,
-while `libsystem_kernel`/`platform`/`pthread` stay the process's native x86 libraries.
+while `libsystem_kernel`/`platform`/`pthread` stay the process's native x86 libraries. launchd_sim's trampoline `xpcproxy_sim`,
+which every job starts as, runs without the injected libraries (`DYLD_INSERT_LIBRARIES`); the program it becomes has them
+(`X86SIM_A64_PROXY_INSERT=1`: both).
 
 Inside libarm64jit (`linux/arm64jit`):
 

@@ -77,6 +77,8 @@ $SIM -Wall -o "$O/sigctxgc.sim" "$S/sigctxgc.c"
 $SIM -Wall -o "$O/cpufreqprobe.sim" "$S/cpufreqprobe.c"
 # proc_pidinfo's platform and UUID of an arm64 program: its own, not arm64host's (installs failed with platform 1)
 $SIM -Wall -o "$O/procident.sim" "$S/procident.c"
+# xpcproxy_sim runs without the injected libraries, the program it becomes has them
+$SIM -Wall -o "$O/proxyinsert.sim" "$S/proxyinsert.c"
 xcrun -sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=17.0 -mcpu=apple-m1 -O1 -o "$O/fp16x.sim" "$S/fp16x.c"
 for k in sim mac; do
   if [ $k = sim ]; then sdk=iphonesimulator; tgt=arm64-apple-ios17.0-simulator; else sdk=macosx; tgt=arm64-apple-macos14.0; fi
