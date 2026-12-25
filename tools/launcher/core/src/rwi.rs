@@ -323,7 +323,7 @@ pub fn socket_path(inst: &Instance) -> PathBuf {
 /// "req <id> <json>" in <data>/tmp/x86sim-openurl, the answer a line "result <id> <json>" in its log
 pub fn helper_request(inst: &Instance, req: &Value, timeout: Duration) -> Result<Value> {
     let cmd = req["cmd"].as_str().unwrap_or_default().to_string();
-    match crate::openurl::request(&inst.dir.join("data"), &cmd, req, timeout)? {
+    match crate::openurl::request(&crate::devlife::data(&inst.dir), &cmd, req, timeout)? {
         Some(v) => Ok(v),
         None => bail!("{}: no answer from the device's helper in {} s (is it running?)", inst.name, timeout.as_secs()),
     }

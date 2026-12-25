@@ -223,7 +223,7 @@ struct Ctx<'a, 'b> {
 
 impl Ctx<'_, '_> {
     fn data(&self) -> PathBuf {
-        self.dev.join("data")
+        crate::devlife::data(&self.dev)
     }
 
     fn out(&mut self, s: &str) {
@@ -698,7 +698,7 @@ impl Ctx<'_, '_> {
                 None => self.out(&format!("\n== no translator log for {exe} (this boot or the last)")),
             }
         }
-        let mut logs: Vec<PathBuf> = logs_of(&[dev.join("data/var/log")], &format!("oslog.{exe}"));
+        let mut logs: Vec<PathBuf> = logs_of(&[crate::devlife::data(&dev).join("var/log")], &format!("oslog.{exe}"));
         logs.sort_by_key(|p| crate::fsx::mtime(p));
         if relaunch {
             self.need_running("logs --relaunch")?;
@@ -844,7 +844,7 @@ pub fn is_default(dev: &Path) -> bool {
 pub fn app_bundle(dev: &Path, bid: &str) -> Option<(PathBuf, String)> {
     let rr = repo_root().join("runtimes").join(crate::devlife::runtime_dir(dev)).join("RuntimeRoot");
     let ls = |d: PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path());
-    let installed = ls(dev.join("data/Containers/Bundle/Application")).flat_map(ls);
+    let installed = ls(crate::devlife::installed_apps(dev)).flat_map(ls);
     let apps = installed.chain(ls(rr.join("Applications"))).chain(ls(rr.join("System/Library/CoreServices")));
     apps.filter(|p| p.extension().is_some_and(|x| x == "app") && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).find_map(|app| {
         let info = crate::mksimdevice::read_dict(&app.join("Info.plist"))?;
@@ -948,7 +948,7 @@ pub fn crash_mark(dev: &Path, bid: &str) -> Option<PathBuf> {
 }
 
 fn apple_reports(dev: &Path, exe: &str) -> Vec<PathBuf> {
-    let d = dev.join("data/Library/Logs");
+    let d = crate::devlife::data(dev).join("Library/Logs");
     let mut out: Vec<PathBuf> = [("DiagnosticReports", ".ips"), ("DiagnosticReports", ".crash"), ("CrashReporter", "")]
         .iter()
         .flat_map(|(dir, sfx)| std::fs::read_dir(d.join(dir)).into_iter().flatten().flatten().filter(move |e| e.file_name().to_str().is_some_and(|n| n.starts_with(exe) && n.ends_with(sfx))))

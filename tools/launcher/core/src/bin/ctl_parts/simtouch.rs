@@ -59,7 +59,9 @@ fn run(a: &[String]) -> Result<i32> {
             return Ok(0);
         }
         "app" => {
-            openurl::enqueue(&data, &format!("app {}", a[1..].join(" "))).with_context(|| verb.to_string())?;
+            // (the device's data: a retail device's openurl has its queue in the device, crate::devlife::data)
+            let dev = data.parent().unwrap_or(Path::new("."));
+            openurl::enqueue(&x86sim_core::devlife::data(dev), &format!("app {}", a[1..].join(" "))).with_context(|| verb.to_string())?;
             return Ok(0);
         }
         "memwarn" => {

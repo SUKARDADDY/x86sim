@@ -224,7 +224,7 @@ pub fn install_at(dev: &Path, input: &str) -> Result<Installed> {
 /// so an uninstall writes no new image.
 pub fn uninstall_at(dev: &Path, bundle_id: &str) -> Result<String> {
     crate::simctl::need_booted(&Dev::new(dev))?;
-    line_request(&dev.join("data"), &format!("uninstall {bundle_id}"), |l| l.starts_with(&format!("uninstall {bundle_id}:")), 60)
+    line_request(&crate::devlife::data(dev), &format!("uninstall {bundle_id}"), |l| l.starts_with(&format!("uninstall {bundle_id}:")), 60)
 }
 
 /// Installs an app on a running phone (install_at)
@@ -270,7 +270,7 @@ pub struct AppEntry {
 /// list by name
 pub fn on_disk(inst: &Instance) -> Vec<AppEntry> {
     let mut plists = vec![];
-    let user_root = inst.dir.join("data/Containers/Bundle/Application");
+    let user_root = crate::devlife::installed_apps(&inst.dir);
     let apps_in = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|a| a.path()).filter(|p| p.extension().is_some_and(|e| e == "app"));
     for c in std::fs::read_dir(&user_root).into_iter().flatten().flatten() {
         plists.extend(apps_in(&c.path()).map(|a| (true, a.join("Info.plist"))));

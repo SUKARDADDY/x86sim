@@ -34,7 +34,7 @@ pub const KEYS: [(&str, &str); 5] = [
 ];
 
 fn prefs(dev: &Path) -> PathBuf {
-    dev.join("data/Library/Preferences").join(format!("{DOMAIN}.plist"))
+    crate::devlife::data(dev).join("Library/Preferences").join(format!("{DOMAIN}.plist"))
 }
 
 fn on(v: &plist::Value) -> bool {
