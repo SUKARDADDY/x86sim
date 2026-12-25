@@ -111,9 +111,9 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	fi
 	GT=$X86SIM_SCRATCH/retail/gpu-target
 	(cd "$GS/reims-vgpu" && export REIMS_VGPU_HEADLESS=1 CARGO_TARGET_DIR=$GT &&
-		nice cargo rustc --release -p reims-vgpu-c --lib --crate-type cdylib --no-default-features --features vulkan \
+		nice cargo rustc --release -p reims-vgpu-c --lib --crate-type cdylib --no-default-features \
 			-- -C link-arg=-Wl,-soname,libreims_vgpu.so &&
-		nice cargo build --release -p reims-vgpu-c -p reims-vgpu-vulkan --no-default-features --features reims-vgpu-c/vulkan \
+		nice cargo build --release -p reims-vgpu-c -p reims-vgpu-vulkan --no-default-features \
 			--bin reims-vgpu-compile)
 	G=$DEST/gpu
 	mkdir -p "$G/bin" "$G/lib" "$X86SIM_SCRATCH/retail/gpu-inc/android" "$X86SIM_SCRATCH/retail/gpu-inc/media"
