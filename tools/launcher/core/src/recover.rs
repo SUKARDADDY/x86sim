@@ -66,8 +66,9 @@ pub struct Recovered {
     pub why: String,
     /// the restarted job's pid in the phone (launchctl kickstart -p)
     pub pid: Option<u32>,
-    /// how it was ended for launchd to start again: "launchctl" (kickstart -k in the phone), "pid" (its launchctl did
-    /// not answer: the stand-in, `end_stuck`); None when nothing was restarted
+    /// how it was ended for launchd to start again: "launchctl" (kickstart -k in the phone), "kill" (a retail device,
+    /// which has no launchctl: SIGKILL in the device), "pid" (its launchctl did not answer: the stand-in, `end_stuck`);
+    /// None when nothing was restarted
     pub via: Option<String>,
     /// from the restart until a shell answered and the input was up
     pub back_in_ms: u64,
@@ -148,8 +149,22 @@ pub fn recover(inst: &Instance, want: Option<Service>, wait: Duration) -> Result
     let r = restart_job(inst, service, label, wait);
     let _ = std::fs::remove_file(&m);
     let (pid, kicked, back) = r?;
-    tracing::info!(device = %inst.name, "{label} restarted by its launchd ({why}; ended {}); back in {:.1} s", if kicked { "with launchctl kickstart -k" } else { "by its pid: its launchctl did not answer" }, back.as_secs_f64());
-    Ok(Recovered { phone: inst.name.clone(), restarted: Some(label.into()), why, pid, via: Some(if kicked { "launchctl" } else { "pid" }.into()), back_in_ms: back.as_millis() as u64 })
+    let via = match (kicked, inst.retail.is_some()) {
+        (true, true) => "kill",
+        (true, false) => "launchctl",
+        _ => "pid",
+    };
+    tracing::info!(device = %inst.name, "{label} restarted by its launchd ({why}; {}); back in {:.1} s", ended_how(via), back.as_secs_f64());
+    Ok(Recovered { phone: inst.name.clone(), restarted: Some(label.into()), why, pid, via: Some(via.into()), back_in_ms: back.as_millis() as u64 })
+}
+
+/// What `Recovered::via` says, in words
+pub fn ended_how(via: &str) -> &'static str {
+    match via {
+        "launchctl" => "launchctl kickstart -k",
+        "kill" => "ended by a SIGKILL in the device (it has no launchctl)",
+        _ => "ended by its pid: its launchctl did not answer",
+    }
 }
 
 /// The job restarted (kicked: with the phone's launchctl, else by the stand-in), then the wait for a shell that
@@ -162,7 +177,10 @@ fn restart_job(inst: &Instance, service: Service, label: &str, wait: Duration) -
     // request): with SpringBoard stuck that loop waits on it and takes no other request. Seen by a request that needs
     // nothing of anyone (kill of pid 0, answered at once with an error); the stand-in then (`end_stuck`)
     let kicked = crate::simctl::request(&dev, "kill", serde_json::json!({"pid": 0}), 5).is_ok();
-    let pid = if kicked {
+    let pid = if kicked && inst.retail.is_some() {
+        kill_in_device(inst, &dev, service)?;
+        None
+    } else if kicked {
         kickstart(inst, &dev, label)?
     } else {
         end_stuck(inst, service)?;
@@ -206,6 +224,16 @@ fn end_stuck(inst: &Instance, service: Service) -> Result<()> {
 }
 
 /// `launchctl kickstart -k -p user/foreground/<label>` in the phone: the new pid
+/// A retail device's firmware has no launchctl: the SIGKILL `kickstart -k` has launchd send is sent in the device
+/// (host/openurl's kill), and its launchd starts the job again (KeepAlive), as after any crash
+fn kill_in_device(inst: &Instance, dev: &crate::simctl::Dev, service: Service) -> Result<()> {
+    let names = comms(service, &inst.platform);
+    let procs = crate::procs::list(inst, None, None)?;
+    let p = procs.iter().find(|p| names.contains(&p.name.as_str())).with_context(|| format!("{}: no {} runs in it", inst.name, names.join("/")))?;
+    crate::simctl::check(crate::simctl::request(dev, "kill", serde_json::json!({"pid": p.pid, "signal": 9}), 10)?, "kill")?;
+    Ok(())
+}
+
 fn kickstart(inst: &Instance, dev: &crate::simctl::Dev, label: &str) -> Result<Option<u32>> {
     let mut out = Vec::new();
     let mut err = String::new();

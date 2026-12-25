@@ -491,7 +491,7 @@ fn sim(c: &str, a: &[String], picked: bool) -> Result<Done> {
                 Some(job) => println!(
                     "{job} restarted ({}; {}): back in {:.1} s",
                     r.why,
-                    if r.via.as_deref() == Some("pid") { "ended by its pid: its launchctl did not answer" } else { "launchctl kickstart -k" },
+                    x86sim_core::recover::ended_how(r.via.as_deref().unwrap_or_default()),
                     r.back_in_ms as f64 / 1000.0
                 ),
                 None => println!("{}: {}", r.phone, r.why),
