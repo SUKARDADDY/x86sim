@@ -225,7 +225,7 @@ For motion that x86Sim does not show whole in real time, or that is too fast to 
 most of a frame's work is on one thread, the app's main thread. Where that takes longer than a frame, frames are missing,
 on a fast computer with many cores too. `x86sim clock [PHONE] 0.5` makes every clock and timer in the device go at half
 speed (0.05 to 1): animations, scrolling, an app's own timers and its JavaScript, all together. The device then has twice
-as long for each frame, and a recording played at twice the speed shows the motion as it is. Off by default (the hub's
+as long for each frame, and a recording (its times are the device's) shows the motion as it is. Off by default (the hub's
 features, `x86sim aot features set clock on`, then `x86sim restart`): Apple's simulator has no such clock. Its Slow
 Animations slows animations and leaves timers as they are.
 

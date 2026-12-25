@@ -899,11 +899,12 @@ pub struct Recorded {
 }
 
 /// An MP4 from the frame ring (simctl io recordVideo): each frame the phone showed once, at the time it was shown, as
-/// Apple's; until `stop()` or `secs`. ffmpeg runs in a session of its own and finishes the file after its input closes,
+/// Apple's; until `stop()` or `secs`. `dir`: the device's folder, whose clock the times are on (a slowed phone's file
+/// plays at the speed its motion has). ffmpeg runs in a session of its own and finishes the file after its input closes,
 /// whatever ends the recording. `say`: the progress lines. The caller ignores SIGPIPE: an ffmpeg that gives up (an
 /// encoder that fails) closes its input, and the next frame must fail the write rather than end the process before it
 /// can say the recording failed.
-pub fn record(ring: &Path, out: &Path, o: &Record, stop: &dyn Fn() -> bool, say: &mut dyn FnMut(&str)) -> Result<Recorded> {
+pub fn record(ring: &Path, dir: &Path, out: &Path, o: &Record, stop: &dyn Fn() -> bool, say: &mut dyn FnMut(&str)) -> Result<Recorded> {
     let (sw, hw) = match o.codec.as_str() {
         "h264" => ("libx264", "h264_nvenc"),
         "hevc" => ("libx265", "hevc_nvenc"),
@@ -951,7 +952,7 @@ pub fn record(ring: &Path, out: &Path, o: &Record, stop: &dyn Fn() -> bool, say:
     let t0 = Instant::now();
     // (an ffmpeg that gave up at once: a still screen has no next frame that would fail the write)
     let mut done = || stop() || o.secs.is_some_and(|s| t0.elapsed().as_secs_f64() >= s) || !matches!(ff.try_wait(), Ok(None));
-    let fed = feed(&mut r, f, &mut stdin, &mut done);
+    let fed = feed(&mut r, f, &mut stdin, &|| (crate::clock::date(dir) * 1e9) as u64, &mut done);
     drop(stdin);
     let status = ff.wait().context("x86sim io recordVideo: ffmpeg")?;
     // a failed encode leaves an empty file: say so instead of "wrote" (#371)
@@ -971,12 +972,12 @@ pub fn record(ring: &Path, out: &Path, o: &Record, stop: &dyn Fn() -> bool, say:
 /// and the frames that fall out of it are counted as lost.
 const RECORD_AHEAD: usize = 32;
 
-/// `record`'s frames: what is on screen now, then each frame of `first`'s size the ring publishes, until `done()`. The
-/// ring keeps a frame for two more, about 33 ms, so a thread of its own writes them to ffmpeg. An error: ffmpeg gave up.
-fn feed(r: &mut crate::ring::Ring, first: crate::ring::Frame, pipe: &mut (impl std::io::Write + Send), done: &mut dyn FnMut() -> bool) -> Result<Recorded> {
+/// `record`'s frames: what is on screen now, then each frame of `first`'s size the ring publishes, until `done()`.
+/// `now_ns`: the clock of the ring's times. The ring keeps a frame for two more, about 33 ms, so a thread of its own
+/// writes them to ffmpeg. An error: ffmpeg gave up.
+fn feed(r: &mut crate::ring::Ring, first: crate::ring::Frame, pipe: &mut (impl std::io::Write + Send), now_ns: &dyn Fn() -> u64, done: &mut dyn FnMut() -> bool) -> Result<Recorded> {
     use crate::mkv::FRAME_US;
     let size = (first.h, first.stride);
-    let now_ns = || (crate::now() * 1e9) as u64;
     let asked = now_ns();
     let first = r.latest().filter(|f| (f.h, f.stride) == size).unwrap_or(first);
     // (shown while it was read: the file starts with it, so that the next one is not before the start)
@@ -1337,7 +1338,8 @@ mod tests {
     #[test]
     fn record_keeps_each_frame_at_its_time() {
         use std::os::unix::fs::FileExt;
-        let (d, now) = (tmp("recordframes"), || (crate::now() * 1e9) as u64);
+        // (the clock of a phone that was slowed: 10 s behind)
+        let (d, now) = (tmp("recordframes"), || ((crate::now() - 10.0) * 1e9) as u64);
         let path = d.join("ring");
         let f = std::fs::File::create_new(&path).unwrap();
         f.set_len(4096 * 4).unwrap();
@@ -1366,7 +1368,7 @@ mod tests {
             asked.get() == 6
         };
         let mut out = vec![];
-        let r = feed(&mut crate::ring::Ring::new(&path), first, &mut out, &mut done).unwrap();
+        let r = feed(&mut crate::ring::Ring::new(&path), first, &mut out, &now, &mut done).unwrap();
         assert_eq!((r.frames, r.lost), (6, 1));
         // the clusters, 58 bytes each: the time at 21, the 16 bytes of pixels last
         let c: Vec<(u8, u64)> = out[out.len() - 6 * 58..].chunks(58).map(|c| (c[57], u64::from_be_bytes(c[21..29].try_into().unwrap()))).collect();

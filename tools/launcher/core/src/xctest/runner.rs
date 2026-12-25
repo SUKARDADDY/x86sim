@@ -80,6 +80,7 @@ impl<W: std::io::Write> Unmarked<W> {
 /// its lifetime says so)
 struct Recorder {
     ring: PathBuf,
+    dir: PathBuf,
     folder: PathBuf,
     /// the recording going on: its stop flag, its thread, its test, its file
     cur: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>, TestKey, PathBuf)>,
@@ -93,11 +94,11 @@ impl Recorder {
     fn start(&mut self, key: TestKey) {
         self.stop();
         let path = self.folder.join(format!("{}.mp4", self.done.len()));
-        let (stop, ring, out) = (Arc::new(AtomicBool::new(false)), self.ring.clone(), path.clone());
+        let (stop, ring, dir, out) = (Arc::new(AtomicBool::new(false)), self.ring.clone(), self.dir.clone(), path.clone());
         let s2 = stop.clone();
         let h = std::thread::spawn(move || {
             let o = crate::simctl::Record { codec: "h264".into(), secs: None };
-            let _ = crate::simctl::record(&ring, &out, &o, &|| s2.load(Relaxed), &mut |_| {});
+            let _ = crate::simctl::record(&ring, &dir, &out, &o, &|| s2.load(Relaxed), &mut |_| {});
         });
         self.cur = Some((stop, h, key, path));
     }
@@ -1104,7 +1105,7 @@ impl<'c> Runner<'c> {
             eprintln!("x86sim test: {name}: no screen recordings: {m}");
             record = false;
         }
-        let mut rec = record.then(|| Recorder { ring: crate::simctl::device_ring(&self.d), folder: self.work.join(format!("rec-{stem}")), cur: None, done: vec![] });
+        let mut rec = record.then(|| Recorder { ring: crate::simctl::device_ring(&self.d), dir: self.d.dir.clone(), folder: self.work.join(format!("rec-{stem}")), cur: None, done: vec![] });
         if let Some(rc) = &rec {
             let _ = std::fs::create_dir_all(&rc.folder);
             // SAFETY: signal() with SIG_IGN, for the rest of the run (simctl::record)
