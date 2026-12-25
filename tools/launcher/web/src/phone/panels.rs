@@ -88,9 +88,8 @@ pub fn SidePanels() -> Element {
     let platform = hl["platform"].as_str().map(String::from).or(phone.as_ref().map(|p| p.platform.clone())).unwrap_or_default();
     let two = hl["two_screens"] == true;
     let link_one = h.me.read().phone.is_some();
-    // a retail device runs Apple's firmware: no simulator services (network capture, accessibility reader, Web
-    // Inspector's simulator relay, feature toggles, CoreSimulator pairing)
-    let sim = !phone.as_ref().is_some_and(|p| p.retail);
+    // what the device can do (core caps.rs): a retail device has the groups its guest parts serve so far
+    let has = |c: &str| phone.as_ref().is_some_and(|p| p.caps.iter().any(|x| x == c));
     let owner = h.owner();
     rsx! {
         Overview {}
@@ -98,17 +97,17 @@ pub fn SidePanels() -> Element {
         if control && platform == "ios" && two { Fold { id: "hinge", title: "Hinge", default_open: true, HingePanel {} } }
         Group { title: "Inspect",
             if control { Logs {} }
-            if control && platform == "ios" && sim { Network {} }
-            if sim { Fold { id: "ax", title: "Accessibility", AxPanel {} } }
-            if control && platform != "watchos" && sim { Fold { id: "web", title: "Web Inspector", WebPanel {} } }
+            if control && platform == "ios" && has("network") { Network {} }
+            if has("ax") { Fold { id: "ax", title: "Accessibility", AxPanel {} } }
+            if control && platform != "watchos" && has("web_inspector") { Fold { id: "web", title: "Web Inspector", WebPanel {} } }
             Fold { id: "perf", title: "Performance", Perf {} }
         }
         if control {
             Group { title: "Device",
-                if platform == "ios" && sim { Features {} }
+                if platform == "ios" && has("features") { Features {} }
                 Gpu {}
-                if sim { Simulate {} }
-                if (platform == "ios" || platform == "watchos") && sim { Location {} }
+                if has("simulate") { Simulate {} }
+                if (platform == "ios" || platform == "watchos") && has("settings") { Location {} }
                 crate::pages::limits::DeviceLimits {}
                 if owner { Advanced { phone: phone.clone() } }
                 if !link_one && phone.as_ref().is_some_and(|p| p.pairable) { PairFold { phone: phone.clone().unwrap_or_default() } }

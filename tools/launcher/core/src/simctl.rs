@@ -49,8 +49,10 @@ impl Dev {
         Dev::new(crate::devlife::configured_device())
     }
 
+    /// Its data folder: where host/openurl's queue and answers are (a retail device's openurl has them in its HOME in
+    /// the running device's root: crate::retail::guest)
     pub fn data(&self) -> PathBuf {
-        self.dir.join("data")
+        crate::retail::is_retail(&self.dir).then(|| crate::retail::guest::data(&self.dir)).flatten().unwrap_or_else(|| self.dir.join("data"))
     }
 
     /// A value of the device's sim.env (KEY=value lines)
@@ -171,14 +173,29 @@ pub fn simctl_child_env(env: &mut Map<String, Value>) {
 struct Guest {
     ns: PathBuf,
     scope: Option<PathBuf>,
+    inst: Instance,
 }
 
 impl Guest {
     fn of(dev: &Dev) -> Option<Self> {
+        let inst = crate::instance::load(&dev.dir);
         let pid = crate::devlife::launchd_pid(&dev.dir)?;
-        let ns = std::fs::read_link(format!("/proc/{pid}/ns/pid")).ok()?;
+        // (a retail device's processes are in the PID namespace of its ikernel, the boot's grandchild)
+        let in_ns = if inst.retail.is_some() { crate::retail::install::ikernel_pid(&inst)? } else { pid };
+        let ns = std::fs::read_link(format!("/proc/{in_ns}/ns/pid")).ok()?;
         let scope = crate::boot::proc::Proc(pid).cgroup().and_then(|cg| crate::oom::phone_scope(&cg));
-        Some(Self { ns, scope })
+        Some(Self { ns, scope, inst })
+    }
+
+    /// A process's command line: argv[0] to argv[2] (a retail device's: its executable, crate::procs::program)
+    fn argv(&self, pid: u32) -> Vec<String> {
+        if self.inst.retail.is_some() {
+            return vec![crate::procs::program(&self.inst, pid)];
+        }
+        let Ok(f) = std::fs::File::open(format!("/proc/{pid}/cmdline")) else { return vec![] };
+        let mut b = vec![];
+        let _ = f.take(8192).read_to_end(&mut b);
+        b.splitn(4, |c| *c == 0).take(3).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
     }
 
     fn find<T>(&self, mut check: impl FnMut(u32) -> Option<T>) -> Option<T> {
@@ -205,8 +222,8 @@ struct AppProcess {
 }
 
 impl AppProcess {
-    fn new(host: u32) -> Option<Self> {
-        Some(Self { host: ProcId::of(host)?, guest: nspid(host)? })
+    fn new(g: &Guest, host: u32) -> Option<Self> {
+        Some(Self { host: ProcId::of(host)?, guest: crate::appstate::guest_pid(&g.inst, host) })
     }
 
     fn alive(self) -> bool {
@@ -223,7 +240,7 @@ impl AppWatch {
         if let Some(p) = self.0.get().filter(|p| p.guest as i64 == pid) {
             return p.alive();
         }
-        let p = Guest::of(dev).and_then(|g| g.find(|d| AppProcess::new(d).filter(|p| p.guest as i64 == pid)));
+        let p = Guest::of(dev).and_then(|g| g.find(|d| AppProcess::new(&g, d).filter(|p| p.guest as i64 == pid)));
         self.0.set(p);
         p.is_some()
     }
@@ -269,11 +286,8 @@ fn app_process(dev: &Dev, bid: &str, wait: f64) -> Result<Option<AppProcess>> {
     let end = Instant::now() + Duration::from_secs_f64(wait.max(0.0));
     for tries in 1.. {
         let found = Guest::of(dev).and_then(|g| g.find(|d| {
-            let f = std::fs::File::open(format!("/proc/{d}/cmdline")).ok()?;
-            let mut b = vec![];
-            let _ = f.take(8192).read_to_end(&mut b);
-            let argv: Vec<String> = b.splitn(4, |c| *c == 0).take(3).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
-            is_app(&argv).then(|| AppProcess::new(d)).flatten()
+            let argv = g.argv(d);
+            (!argv.is_empty() && is_app(&argv)).then(|| AppProcess::new(&g, d)).flatten()
         }));
         if found.is_some() {
             return Ok(found);
@@ -1046,8 +1060,14 @@ fn encoder_opts(enc: &str) -> &'static [&'static str] {
 /// up in its PATH; the device path, None when there is none
 pub fn runtime_program(root: &str, prog: &str) -> Option<String> {
     let host = root.strip_prefix(DVIEW).filter(|r| r.starts_with('/'))?;
+    program_in(Path::new(host), prog).map(|c| format!("{root}{c}"))
+}
+
+/// A program in the system whose root is `host` here: `prog` itself (a path in it), or a name in its PATH; its path in
+/// that system
+fn program_in(host: &Path, prog: &str) -> Option<String> {
     let cands: Vec<String> = if prog.starts_with('/') { vec![prog.to_string()] } else { ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].iter().map(|d| format!("{d}/{prog}")).collect() };
-    cands.into_iter().find(|c| !format!("{c}/").contains("/../") && Path::new(&format!("{host}{c}")).is_file()).map(|c| format!("{root}{c}"))
+    cands.into_iter().find(|c| !format!("{c}/").contains("/../") && host.join(c.trim_start_matches('/')).is_file())
 }
 
 /// Runs a program in the device (InDevice), its stdout + stderr passed to `out` as they come. Its wait status; None
@@ -1082,6 +1102,9 @@ pub fn spawn_exit(st: Option<i32>) -> i32 {
 /// name in its PATH, e.g. `spawn log stream`). An argument that is a host path (one here, not in the runtime) is
 /// passed through that view too, as a Mac's simulator sees the Mac's files. Its wait status (run_in_device).
 pub fn spawn(dev: &Dev, prog: &str, args: &[String], env: &Map<String, Value>, timeout: f64, out: &mut dyn FnMut(&[u8]), err: &mut dyn FnMut(&str)) -> Result<Option<i32>> {
+    if crate::retail::is_retail(&dev.dir) {
+        return spawn_retail(dev, prog, args, env, timeout, out, err);
+    }
     let root = dev.sim_env("SIMULATOR_ROOT").unwrap_or_default();
     let host = |a: &str| a.starts_with('/') && !a.starts_with(DVIEW) && Path::new(a).exists() && !Path::new(&format!("{}{a}", root.strip_prefix(DVIEW).unwrap_or(&root))).exists();
     let args: &[String] = &args.iter().map(|a| if host(a) { format!("{DVIEW}{a}") } else { a.clone() }).collect::<Vec<_>>();
@@ -1093,6 +1116,27 @@ pub fn spawn(dev: &Dev, prog: &str, args: &[String], env: &Map<String, Value>, t
     }
     let host = std::fs::canonicalize(prog).with_context(|| format!("x86sim spawn: {prog}"))?;
     run_in_device(dev, &format!("{DVIEW}{}", host.display()), args, env, timeout, out, err)
+}
+
+/// spawn on a retail device: a program of its system (a path in its root, or a name in its PATH), or a file here,
+/// copied into its openurl's HOME for the run (the device sees none of the host's files, nor the host paths among the
+/// arguments)
+fn spawn_retail(dev: &Dev, prog: &str, args: &[String], env: &Map<String, Value>, timeout: f64, out: &mut dyn FnMut(&[u8]), err: &mut dyn FnMut(&str)) -> Result<Option<i32>> {
+    need_booted(dev)?;
+    let root = crate::retail::install::root_view(&crate::instance::load(&dev.dir)).with_context(|| format!("x86sim spawn: {} is not running", dev.dir.display()))?;
+    if !Path::new(prog).is_file() {
+        let p = program_in(&root, prog).ok_or_else(|| fail(2, format!("x86sim spawn: no {prog} here or in the device")))?;
+        return run_in_device(dev, &p, args, env, timeout, out, err);
+    }
+    let name = Path::new(prog).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let rel = format!("tmp/x86sim-spawn-bin-{}", rand_hex(8));
+    let dir = dev.data().join(&rel);
+    std::fs::create_dir_all(&dir)?;
+    let r = std::fs::copy(prog, dir.join(&name)).with_context(|| format!("x86sim spawn: {prog}")).and_then(|_| {
+        run_in_device(dev, &format!("{}/{rel}/{name}", crate::retail::guest::HOME), args, env, timeout, out, err)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    r
 }
 
 /// simctl's answer for a command that needs the device booted, when it is not: SimError 405, exit 149
@@ -1300,13 +1344,13 @@ mod tests {
     #[test]
     fn watch_checks_guest_and_host_identity_and_falls_back_when_the_scope_misses() {
         let pid = std::process::id();
-        let p = AppProcess::new(pid).unwrap();
+        let ns = std::fs::read_link("/proc/self/ns/pid").unwrap();
+        let guest = Guest { ns, scope: Some("/dev/null".into()), inst: crate::instance::load(Path::new("/no-device")) };
+        let p = AppProcess::new(&guest, pid).unwrap();
         assert!(p.alive());
         assert!(!AppProcess { host: ProcId { start: p.host.start + 1, ..p.host }, ..p }.alive());
-        let ns = std::fs::read_link("/proc/self/ns/pid").unwrap();
-        let guest = Guest { ns, scope: Some("/dev/null".into()) };
         assert_eq!(guest.find(|d| (d == pid).then_some(d)), Some(pid));
-        let wrong = Guest { ns: "other guest".into(), scope: None };
+        let wrong = Guest { ns: "other guest".into(), scope: None, inst: crate::instance::load(Path::new("/no-device")) };
         assert!(wrong.find(|d| (d == pid).then_some(d)).is_none());
         let watch = AppWatch::default();
         watch.0.set(Some(p));

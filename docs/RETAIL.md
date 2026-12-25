@@ -53,9 +53,17 @@ x86sim firmware list [--json] | delete iPhone14,7
 ```
 
 In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.3.1"). Its screen and sound
-stream, and touches, buttons and keys from the page reach it. Its page leaves out what only a simulator device has
-(network capture, Accessibility, Web Inspector, Features, Simulate, Location, watch pairing). `x86sim device list
---json` (MCP `phones_list`) gives it `"kind": "retail"`.
+stream, and touches, buttons and keys from the page reach it. Its page shows the panels of the groups of commands it
+has ([Parity](#parity)): Accessibility, not yet network capture, Web Inspector, Features, Simulate, Location or watch
+pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`. The app commands and the agents'
+commands that name elements work on an iPhone or iPad as on a simulator ([x86Sim's guest parts](#x86sims-guest-parts)):
+
+```sh
+x86sim --phone phone1 launch com.apple.Preferences
+x86sim --phone phone1 snapshot                # the same lines as a simulator's
+x86sim --phone phone1 tap General
+x86sim --phone phone1 spawn ifconfig lo0
+```
 
 **What the AppImage carries for it** (build/release/appimage.sh, in its `bin/`): `ikernel` and `fwprep`, built from
 x86sim's fork of iDroid; `gpu/`: `gpu-host`, its compile helper `reims-vgpu-compile` and `libreims_vgpu.so`, built from
@@ -66,7 +74,8 @@ daemons and the sound driver are iOS and macOS programs that x86Sim does not bui
 are taken from iDroid's release APK, pinned by its sha256 in build/retail.sh, and built by iDroid's CI from the tag of
 that release (`licenses/idroid-guest-SOURCE` says where). All of it is GPL-3.0-or-later (iDroid) or GPL-2.0-or-later
 OR LGPL-3.0-or-later (reims-vgpu); `licenses/` has the texts, [NOTICE](../NOTICE) the sources. Together about 16 MB
-more in the download.
+more in the download. x86Sim's own guest parts ([below](#x86sims-guest-parts): openurl, libsimshim's loading part, libsimax,
+built for real iOS; about 1 MB) are in its `host/`, as the simulator's are.
 
 ## How it fits
 
@@ -78,6 +87,7 @@ more in the download.
 | Screen and input | core `retail/panel.rs` | ikernel's panel link (a Unix socket in the run dir) is bridged into the device's frame ring, in simfb's layout ([protocols/SIMFB.md](protocols/SIMFB.md)), so screenshots, the stream and `x86sim wait` read it unchanged. simhid's text commands on `data/simhid.sock` become touches, buttons (home, side, volume) and a hardware keyboard. A Mac has a mouse instead of a touchscreen ([below](#a-macs-mouse)) |
 | Battery | `retail/run.rs` | ikernel's battery link gets a full battery on AC power |
 | Video | core `retail/video.rs`, `retail/libav.rs` | The guest's video on the host's GPU ([below](#video)) |
+| x86Sim's guest parts | core `retail/guest.rs`, `caps.rs` | openurl, libsimshim's loader and libsimax in the device, built for real iOS from the simulator's sources ([below](#x86sims-guest-parts)) |
 | Launcher | core `instance.rs`, `devlife.rs` | `Instance::retail`. The boot stands in for launchd_sim: state, processes, memory, uptime and home detection work as for a simulator device. The simulator liveness probe is skipped |
 
 ## GPU
@@ -340,7 +350,132 @@ machine reads ~43 fps for every build. Compare builds in alternating fresh boots
   has LaunchServices register the app. FairPlay-encrypted App Store apps are refused.
 - **Guest components:** idroid-dns, idroid-installd, idroid-location and the speaker's HAL driver come from iDroid's
   release APK, pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into
-  the device's root where they differ and registers the daemons (`fwprep job`).
+  the device's root where they differ and registers the daemons (`fwprep job`). x86Sim's own are
+  [below](#x86sims-guest-parts).
+
+## x86Sim's guest parts
+
+A simulator device's app commands and agent tools run on x86Sim's own programs inside the device. A retail device (an
+iPhone's or iPad's firmware) runs the same programs, built from the same sources for real iOS, so the same commands
+work on it (core `retail/guest.rs`):
+
+| Part | Source | In the device | What it serves |
+|---|---|---|---|
+| openurl | `host/openurl` (own.m: no CoreSimulatorBridge) | `/usr/libexec/x86sim/openurl`, the launchd job `com.x86sim.openurl` (user mobile), HOME `/private/var/x86sim` | launch, terminate, listapps, appinfo, get_app_container, uninstall, openurl, spawn (and the settings commands, not tried yet) |
+| libsimshim | `host/simshim/compat/simshim_load.c`, the part of libsimshim that loads x86Sim's libraries | `/usr/lib/x86sim/libsimshim.dylib`, in every program | loads libsimax where UIKit is, as on a simulator |
+| libsimax | `host/simax` | `/usr/lib/x86sim/libsimax.dylib` | the accessibility reader: snapshot and every command that names an element; its sockets in `/private/var/x86sim/ax` |
+
+- **Programs and requests.** The boot copies the parts into the device's root where they differ and writes openurl's
+  job into `/private/var/idroid/LaunchDaemons`, from where iDroid's `fwprep job` registers it in launchd's cache. Core
+  reaches openurl's queue and answers (`tmp/x86sim-openurl`, `var/log/x86sim-openurl.log`) through the running
+  device's root, `/proc/<ikernel>/root/<device>/root/private/var/x86sim`, where a simulator device's are in its
+  `data/` (`simctl::Dev::data`). A real iOS has no inotify: openurl waits on a FIFO beside its queue, which core writes
+  a byte into after each request. `spawn` runs a program of the device's system (a path, or a name in its PATH) or a
+  file here, copied into openurl's HOME for the run: the device sees none of the host's files.
+- **Libraries.** ikernel's `--insert-library` puts libsimshim into every program's `DYLD_INSERT_LIBRARIES`, beside
+  the library iDroid itself inserts into a few programs; `X86SIM_AX_DYLIB` and `X86SIM_AX_DIR` (ikernel's
+  `--system-env`) tell it where libsimax is and where its sockets go. A path to such a socket is longer than a socket
+  address takes: core connects through the folder's descriptor (`/proc/self/fd/N/<name>`).
+- **The build** needs no Xcode: `x86sim dev setup sdks --firmware iPhone14,7` makes `sdks/iPhoneOS.sdk` from a prepared
+  firmware: link stubs from its shared cache (the OS cryptex's `dyld_shared_cache_arm64e` and its subcaches), the
+  headers of the macOS SDK the same command downloads, and for UIKit, WebKit and the other iOS-only frameworks that
+  SDK's `System/iOSSupport` (Mac Catalyst's iOS headers). Then `SDK_IOS=$PWD/sdks/iPhoneOS.sdk
+  X86SIM_PLATFORM=iphoneos build/mac-build-arm64-shims.sh simshim openurl simax` builds `host/<part>/arm64-iphoneos`
+  with clang and ld64.lld, as every other `host/` part. ld64.lld links arm64 only; a library gets a second slice with
+  an arm64e header (the same code: it signs no pointers, and ikernel runs arm64e code with the keys off), since dyld
+  loads only arm64e libraries into Apple's own programs. Each is signed ad hoc with rcodesign, openurl with its
+  entitlements: a real iOS reads them from the signature. The builds are committed, as the simulator's are
+  ([LINUX-BUILD.md](LINUX-BUILD.md)); no Apple file is.
+- **What a device can do** is one table in core, `caps.rs`: a group per set of commands (apps, spawn, settings, ax,
+  network, web_inspector, features, clock, simulate, log, debug, tests, copies, pairing). A simulator device has them all; a
+  retail device those its guest parts serve. A command or MCP tool of a group the device lacks fails at once with exit
+  3 and says why (`x86sim ui: not on a retail device yet (...)`); the hub shows a panel when the device has its group
+  (`caps` in `GET /api/phones`).
+
+## Parity
+
+Every command of `x86sim help` on a retail iPhone 14 (27.3.1), next to a simulator iPhone 14 (iOS 27.3), 2026-12-25.
+**works**: as on the simulator, the same text and JSON (what differs is said). **not yet**: the device refuses it at once
+(exit 3, `not on a retail device yet (...)`, core `caps.rs`) or, where marked, fails otherwise; what is missing. **cannot**:
+meaningless or impossible on real iOS, and why. Commands that act on no device (`runtime`, `dev`, `account`, `build`,
+`repos`, `version`, `update`, `ctl`) are left out.
+
+| Command | Retail | What, or what is missing |
+|---|---|---|
+| **Devices** | | |
+| `check` | not yet | exits 1 on a running retail device: its checks are a simulator's (which one fails is not looked at yet) |
+| `wait home` | works | input counts as taken once the panel link to ikernel is open and its display has sent frames (the simulator's: SimulatorHID registered); then openurl's app list and simax's SpringBoard, as on a simulator |
+| `wait app` | not yet | not tried |
+| `wait still` | works | |
+| `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says `iOS (retail)`, `--json` `"kind": "retail"`; `prune` not tried |
+| `firmware list`, `fetch`, `delete` | works | retail devices only |
+| `logs [label]` | not yet | a retail device has no `data/var/log` of job logs (launchd's own log: "A program's logs") |
+| `logs BUNDLEID` | not yet | group log: the app's os_log (see `log`) |
+| `erase`, `clone` | not yet | group copies: a copy of a device's overlay over its firmware is not made yet |
+| `ui`, `status_bar`, `pbcopy`, `pbpaste`, `pbsync`, `keychain reset`, `locale`, `timezone` | not yet | group settings: host/openurl's devctl.m is in the device, not tried on real iOS |
+| `pair`, `unpair`, `pair_activate`, `pair_set`, `list pairs` | not yet | CoreSimulator's pairing; a retail iPhone and watch would pair over IDS and Bluetooth, which nothing carries between two devices yet |
+| `env` | not yet | group settings |
+| `saved` | not yet | a retail device's overlay is not saved or restored yet (`saved save` not tried) |
+| `fidelity` | not yet | reads `high (... 3x)`; `fast` (drawn at 2x) is the simulator's screen scale, not tried |
+| **Agents** | | |
+| `snapshot` (`--diff`, `--all`, `--json`, `--compact`, `--ocr`) | works | the same lines and JSON; `--json` and `--compact` checked |
+| `find` | works | |
+| `tap TARGET`, `type TEXT`, `type --into`, `fill`, `key`, `scroll`, `scroll-to`, `swipe up\|down\|left\|right\|home\|back` | works | answer with the screen after it, as on a simulator |
+| `long-press TARGET`, `drag`, `set-value`, `ax-action` | not yet | not tried (in the survey their targets had scrolled away) |
+| `wait-for`, `expect` | works | |
+| `app-state` | works | the pid launch answers; front app / foreground of view services: see `open URL` |
+| `ps` | works | PIDs are the guest's own (ikernel records each process's beside its jetsam records), as launch, pidof and launchd's log give them |
+| `press BUTTON` | not yet | not tried (`home`, `button` work) |
+| `open URL` | works | the answer's front app can be a widget renderer (WidgetRenderer-Default) instead of the app |
+| `ax-inspect`, `ax-audit` | works | |
+| `keyboard` | not yet | group simulate |
+| `flow run`, `flow shrink`, `flow record` | not yet | not tried; their steps are the commands above |
+| **Display and input** | | |
+| `view`, `open`, `serve` | works | the hub shows the panels of the groups the device has (`caps`) |
+| `screenshot` (`--fresh`, `--populated`, `--json`, `--scale`, `--marks`, `--target`) | works | |
+| `tap X Y`, `swipe X1 Y1 X2 Y2`, `type`, `key`, `home`, `lock`, `button` | works | device pixels, over iDroid's panel link |
+| `pinch`, `pan2`, `dismiss`, `raw` | not yet | answer 0; what they do in the device not checked |
+| `openurl URL` | works | |
+| `app BUNDLEID` | not yet | fails ("simtouch: app: No such file or directory"): it writes openurl's queue in the simulator's data folder |
+| `crown` | not yet | a retail Watch: not looked at |
+| `shake`, `rotate`, `orientation`, `memwarn`, `biometric`, `gamepad`, `appswitcher`, `standby`, `gesture`, `trackpad` | not yet | group simulate: the simulator's SimulatorHID; iDroid's panel link has a game controller (IDGD/IDGP) and motion samples, not used yet |
+| `pointer` | works | a retail Mac's mouse ("A Mac's mouse"); an iPad's not tried |
+| `fps` | works | |
+| `inspect` | not yet | group web_inspector |
+| **Apps** | | |
+| `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only |
+| `uninstall` | not yet | fails ("No such file or directory"): not through openurl's queue in the device yet |
+| `launch` | works | `--console`, `--env`, arguments and `--terminate-running-process` not tried |
+| `terminate`, `listapps` | works | |
+| `get_app_container` | not yet | answers "has no data container" for Settings; not compared with the simulator |
+| `push`, `privacy`, `location`, `addmedia` | not yet | group settings |
+| `bgtask`, `motion`, `camera`, `bluetooth`, `nfc`, `haptics`, `arkit` | not yet | group features: their libraries and host stand-ins are not built for real iOS |
+| `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
+| `log` | not yet | group log: the firmware has no `log` tool, and logd's store is not read |
+| `pidof` | works | |
+| `debug`, `profile` | not yet | group debug: LLDB and the sampler work through libarm64jit; ikernel's dynarmic has its own |
+| `audio` | works | |
+| `gpu` | works | ("GPU"); in this survey's lab it failed for want of a linux/mtlvk build |
+| `translator` | cannot | its settings are libarm64jit's; a retail device runs dynarmic under ikernel (`X86SIM_RETAIL_ARGS`) |
+| `documents` | not yet | group settings |
+| `capture`, `record`, `compare` | works | `capture`'s video needs the frame keeper, as on a simulator |
+| `net` | not yet | group network: host/simnet is not built for real iOS |
+| `xcresulttool` | not yet | group tests |
+| `spawn` | works | a program of the device's system (`ifconfig`; a real iOS has no shell) or a file here, copied in; runs as mobile (uid 501; a simulator's as 0); host paths among the arguments are not passed through |
+| `appinfo`, `install_app_data`, `logverbose`, `monitor`, `diagnose`, `icloud_sync`, `darwinup` | not yet | not tried |
+| `getenv` | not yet | answers "not found": it reads launchd_sim's environment, which a retail device has not |
+| `upgrade` | not yet | group copies: another firmware under a device's overlay |
+| `io screenshot` | works | `io recordVideo` not tried |
+| **Tests** | | |
+| `test` | not yet | group tests: XCTest runs in the simulator runtime |
+| **Limits** | | |
+| `limits`, `limits set`, `limits device`, `limits check`, `start`, `stop`, `pause`, `resume` | works | `restart` not tried |
+| `recover` | not yet | answers "nothing is stuck"; restarting backboardd or SpringBoard on a retail device not tried |
+| **Pool** | | |
+| `pool` | not yet | its members are clones (copies) |
+| **Tools** | | |
+| `mcp` | works | each tool of a group the device has not answers the same refusal |
+| `aot` | cannot | the simulator's pre-translated image; a retail device keeps ikernel's own saved translations ("Saved translations") |
 
 ## A program's logs
 
@@ -412,12 +547,10 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
   backboardd has no display for it yet. launchd starts it again at once; the widgets come that much later.
 - **A wallpaper that is black at first**, on a GPU without ASTC: PosterBoard's screen-sized snapshot (ASTC 4x4) is
   refused; the live poster draws over it a few seconds later.
-- **The guest's Mach-Os** (the Metal driver, the daemons, the HAL driver) are iDroid's builds. x86Sim builds none
-  of them yet: that needs an iPhoneOS SDK (Xcode.xip) and its no-Xcode toolchain.
-- **simhid commands without a panel-link equivalent:** wheel (but a Mac's), orientation, shake, biometric and gamepad. `x86sim
-  type` needs the simulator's accessibility reader; keys work (`x86sim key`, the hub's keyboard).
-- **Simulator-only features:** simctl app commands (launch, terminate, listapps), the accessibility reader, the
-  pools, erase and clone.
+- **The guest's Mach-Os** of iDroid's (the Metal driver, the daemons, the HAL driver) are iDroid's builds. x86Sim
+  builds its own without Xcode ([x86Sim's guest parts](#x86sims-guest-parts)); iDroid's C and Objective-C ones could be
+  built the same way, not tried.
+- **Commands not there yet:** [Parity](#parity).
 - **Host limits:** a retail boot is not in the limits queue; it only checks available memory.
 - **Firmwares:** one of each device ([The firmwares](#the-firmwares)), 27.3.1. A Vision Pro boots as far as RealityKit's
   render server, then waits for headset hardware (cvcalibrationd for the IPD motor and its factory calibration,

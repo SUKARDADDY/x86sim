@@ -15,6 +15,9 @@
 //!
 //!   Against the 27.2 runtime and macOS 27.2 SDK, simhid, simfb, simshim and simaudio come out byte-identical to the
 //!   Xcode SDK's builds. Not covered: UIKit / SwiftUI / Swift (tests/apps and the Swift probes need Xcode's SDK).
+//! - sdks/iPhoneOS.sdk (`--firmware MODEL`): the same for real iOS, from a prepared retail firmware's shared cache
+//!   (x86sim firmware fetch): what a retail device's guest parts build against (host/<part>/arm64-iphoneos,
+//!   build/mac-build-arm64-shims.sh with X86SIM_PLATFORM=iphoneos; docs/RETAIL.md).
 //!
 //! Using them means accepting Apple's macOS SDK and Xcode agreement: nothing downloaded is committed or redistributed.
 use super::super::stream;
@@ -66,6 +69,8 @@ pub struct Opts {
     /// list the Command Line Tools releases and stop
     pub list: bool,
     pub catalog: Option<String>,
+    /// a retail firmware (x86sim firmware list: its model or id), prepared: sdks/iPhoneOS.sdk from it instead
+    pub firmware: Option<String>,
 }
 
 pub fn install(o: &Opts, say: Say) -> Result<i32> {
@@ -82,7 +87,10 @@ pub fn install(o: &Opts, say: Say) -> Result<i32> {
     } else {
         fetch_macos(catalog, &std::path::absolute(&mac)?, say)?;
     }
-    simulator(o, &mac, say)?;
+    match &o.firmware {
+        Some(f) => device(o, &mac, f, say)?,
+        None => simulator(o, &mac, say)?,
+    }
     Ok(0)
 }
 
@@ -166,7 +174,6 @@ fn simulator(o: &Opts, mac: &Path, say: Say) -> Result<()> {
         say(&format!("== sdks: {} exists (--force replaces it)", out.display()));
         return Ok(());
     }
-    let mac = mac.canonicalize().ok().filter(|m| m.join("usr/include").is_dir()).with_context(|| format!("no macOS SDK at {}", mac.display()))?;
     let rt = match &o.runtime {
         Some(r) => r.clone(),
         None => default_runtime(plat)?,
@@ -174,14 +181,62 @@ fn simulator(o: &Opts, mac: &Path, say: Say) -> Result<()> {
     let rt = rt.canonicalize().with_context(|| rt.display().to_string())?;
     let cache = crate::dyldcache::Cache::open(&rt.join("RuntimeRoot")).with_context(|| format!("no {} in {}", crate::dyldcache::CACHE_NAME, rt.display()))?;
     let ver = runtime_version(&rt);
+    let disp = crate::sim::platform_name(plat);
+    let sdk = Sdk { out, cache, from: name(&rt), system: rt.join("RuntimeRoot"), ver, plat: plat.into(), platid, canon, environment: "simulator", display: format!("Simulator - {disp}") };
+    assemble(sdk, mac, say)
+}
+
+/// sdks/iPhoneOS.sdk from a prepared retail firmware (`--firmware`): its shared cache's stubs (arm64: what our guest
+/// parts link as; core retail/guest.rs), the macOS SDK's headers
+fn device(o: &Opts, mac: &Path, key: &str, say: Say) -> Result<()> {
+    let fw = crate::retail::firmware(key).with_context(|| format!("no retail firmware {key:?} (x86sim firmware list)"))?;
+    ensure!(fw.ready(), "{} is not prepared: x86sim firmware fetch {}", fw.id(), fw.model_id);
+    // (a phone's or an iPad's: the other systems' guest parts are not built yet)
+    ensure!(fw.driver == crate::retail::Driver::Phone, "{}: only an iPhone's or iPad's firmware makes iPhoneOS.sdk", fw.model);
+    let out = std::path::absolute(o.out.clone().unwrap_or_else(|| repo_root().join("sdks/iPhoneOS.sdk")))?;
+    if lexists(&out) && !o.force {
+        say(&format!("== sdks: {} exists (--force replaces it)", out.display()));
+        return Ok(());
+    }
+    // the OS cryptex's shared cache, where fwprep puts the System volume's (its PACGA patches change no export)
+    let system = fw.root().join("private/preboot/Cryptexes/OS");
+    let dir = crate::dyldcache::Cache::cache_dir(&system);
+    let cache = crate::dyldcache::Cache::open_named(&dir, crate::dyldcache::DEVICE_CACHE_NAME).with_context(|| format!("no {} in {}", crate::dyldcache::DEVICE_CACHE_NAME, dir.display()))?;
+    let ver = fw.version.split('.').take(2).collect::<Vec<_>>().join(".");
+    let sdk = Sdk { out, cache, from: fw.id(), system, ver, plat: "ios".into(), platid: 2, canon: "iphoneos", environment: "", display: "iOS".into() };
+    assemble(sdk, mac, say)
+}
+
+/// One SDK to make: link stubs from `cache`, the macOS SDK's headers, SDKSettings.json
+struct Sdk {
+    out: PathBuf,
+    cache: crate::dyldcache::Cache,
+    /// the runtime or firmware it is made from (SDKSettings' x86SimSubstitute)
+    from: String,
+    /// that system's root: the frameworks' Metal libraries are copied from it
+    system: PathBuf,
+    ver: String,
+    plat: String,
+    platid: u32,
+    canon: &'static str,
+    /// "simulator", or "" for the device
+    environment: &'static str,
+    display: String,
+}
+
+fn assemble(sdk: Sdk, mac: &Path, say: Say) -> Result<()> {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let Sdk { out, cache, from, system, ver, plat, platid, canon, environment, display } = sdk;
+    let mac = mac.canonicalize().ok().filter(|m| m.join("usr/include").is_dir()).with_context(|| format!("no macOS SDK at {}", mac.display()))?;
     let tmp = PathBuf::from(format!("{}.tmp", out.display()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp)?;
-    say(&format!("== sdks: stubs from {}", name(&rt)));
-    let n = write_stubs(&cache, &tmp, &format!("arm64-{plat}-simulator"), say)?;
+    say(&format!("== sdks: stubs from {from}"));
+    let triple = if environment.is_empty() { format!("arm64-{plat}") } else { format!("arm64-{plat}-{environment}") };
+    let n = write_stubs(&cache, &tmp, &triple, say)?;
     say(&format!("sdks: {n} stubs from {} images", cache.images.len()));
     say(&format!("== sdks: headers from {}", name(&mac)));
-    link_headers(&mac, &tmp, say)?;
+    link_headers(&mac, &tmp, environment.is_empty(), say)?;
     let fws = tmp.join("System/Library/Frameworks");
     for fw in std::fs::read_dir(&fws).into_iter().flatten().flatten().map(|e| e.path()) {
         let Some(n) = name(&fw).strip_suffix(".framework").map(str::to_string) else { continue };
@@ -194,21 +249,21 @@ fn simulator(o: &Opts, mac: &Path, say: Say) -> Result<()> {
         }
         // a framework's Metal library (CoreImage.metallib: what `metal -framework CoreImage` links stitchable kernels
         // against), as Xcode's SDK has it: the runtime's copy is the same file
-        let lib = rt.join(format!("RuntimeRoot/System/Library/Frameworks/{n}.framework/{n}.metallib"));
+        let lib = system.join(format!("System/Library/Frameworks/{n}.framework/{n}.metallib"));
         if lib.is_file() {
             std::fs::copy(&lib, fw.join(format!("{n}.metallib")))?;
         }
     }
-    let disp = crate::sim::platform_name(plat);
+    let family = crate::sim::platform_name(&plat);
     let max = format!("{ver}.99");
     let target = Target {
         archs: ["arm64"],
         vendor: "apple",
-        sys: plat.into(),
-        environment: "simulator",
+        sys: plat.clone(),
+        environment,
         platform_id: platid.to_string(),
-        runtime_platform: format!("{plat}sim"),
-        family: disp,
+        runtime_platform: if environment.is_empty() { plat.clone() } else { format!("{plat}sim") },
+        family,
         // Platforms 2: visionOS starts at 1.0
         min: if plat == "xros" { "1.0" } else { "12.0" },
         max: max.clone(),
@@ -216,12 +271,12 @@ fn simulator(o: &Opts, mac: &Path, say: Say) -> Result<()> {
     };
     let settings = Settings {
         canonical_name: format!("{canon}{ver}"),
-        display_name: format!("Simulator - {disp} {ver} (x86Sim substitute)"),
+        display_name: format!("{display} {ver} (x86Sim substitute)"),
         version: ver.clone(),
         max,
         default: ver.clone(),
         base: "YES",
-        substitute: Substitute { runtime: name(&rt), mac_sdk: name(&mac) },
+        substitute: Substitute { runtime: from.clone(), mac_sdk: name(&mac) },
         targets: BTreeMap::from([(canon, target)]),
         // Platforms 2: clang infers visionOS availability from the headers' iOS annotations through the VersionMap
         // (iOS_xrOS ...); without it every API was "not available on visionOS". The map is Xcode's (versions only).
@@ -232,7 +287,7 @@ fn simulator(o: &Opts, mac: &Path, say: Say) -> Result<()> {
     std::fs::write(tmp.join("SDKSettings.json"), json)?;
     remove(&out)?;
     std::fs::rename(&tmp, &out)?;
-    say(&format!("== sdks: {disp} {ver} substitute SDK ({} + {}) -> {}", name(&rt), name(&mac), out.display()));
+    say(&format!("== sdks: {display} {ver} substitute SDK ({from} + {}) -> {}", name(&mac), out.display()));
     Ok(())
 }
 
@@ -260,6 +315,7 @@ struct Settings {
 
 #[derive(Serialize)]
 struct Substitute {
+    /// the runtime, or the retail firmware (its id), it was made from
     runtime: String,
     #[serde(rename = "macSDK")]
     mac_sdk: String,
@@ -454,8 +510,10 @@ fn image_tbd(h: &crate::macho::Header, mem: &dyn crate::macho::AddrSpace, target
 }
 
 /// usr/include and every framework's Headers / PrivateHeaders / Modules from the macOS SDK, as relative symlinks,
-/// then IOS_PATCHES and IOS_HEADERS
-fn link_headers(mac: &Path, out: &Path, say: Say) -> Result<()> {
+/// then IOS_PATCHES and IOS_HEADERS. For a device SDK (`ios`) first the frameworks of its System/iOSSupport, Mac
+/// Catalyst's: their iOS headers, UIKit's and WebKit's among them (what simax needs; the simulator SDKs leave them out:
+/// their builds stay those of Xcode's SDK)
+fn link_headers(mac: &Path, out: &Path, ios: bool, say: Say) -> Result<()> {
     let ln = |src: &Path, dst: &Path| -> Result<()> {
         std::fs::create_dir_all(dst.parent().context("no parent")?)?;
         if !lexists(dst) {
@@ -464,8 +522,10 @@ fn link_headers(mac: &Path, out: &Path, say: Say) -> Result<()> {
         Ok(())
     };
     ln(&mac.join("usr/include"), &out.join("usr/include"))?;
-    for kind in ["Frameworks", "PrivateFrameworks"] {
-        let mut fws: Vec<PathBuf> = std::fs::read_dir(mac.join("System/Library").join(kind)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "framework")).collect();
+    let bases: &[&str] = if ios { &["System/iOSSupport/System/Library", "System/Library"] } else { &["System/Library"] };
+    // (SubFrameworks: the 27 SDKs' frameworks under the public ones, UIKit's UIUtilities among them)
+    for (base, kind) in bases.iter().flat_map(|b| ["Frameworks", "PrivateFrameworks", "SubFrameworks"].map(|k| (b, k))) {
+        let mut fws: Vec<PathBuf> = std::fs::read_dir(mac.join(base).join(kind)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "framework")).collect();
         fws.sort();
         for fw in fws {
             for sub in ["Headers", "PrivateHeaders", "Modules"] {

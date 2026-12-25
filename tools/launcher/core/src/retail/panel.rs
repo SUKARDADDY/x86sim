@@ -171,6 +171,12 @@ impl Link {
         }
     }
 
+    /// Input reaches the device: the panel link to ikernel is open and its display has sent frames (ikernel hands the
+    /// link's touches, keys and buttons to the guest's HID services as they come)
+    fn up(&self) -> bool {
+        self.w.lock().unwrap().is_some() && self.frames.load(Ordering::Relaxed) > 0
+    }
+
     fn words(&self, w: &[u32]) {
         let b: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.send(&b);
@@ -566,6 +572,13 @@ pub fn serve_input(sock: PathBuf, link: Link, alive: Arc<AtomicBool>, touched: O
                     let mut out = c.try_clone().ok();
                     for line in std::io::BufReader::new(c).lines() {
                         let Ok(line) = line else { break };
+                        // the health probe's (indigohid's answer: hid=1 when touches get through)
+                        if line.trim() == "ping" {
+                            if let Some(o) = out.as_mut() {
+                                let _ = writeln!(o, "pong hid={}", u8::from(link.up()));
+                            }
+                            continue;
+                        }
                         if let Some(t) = &touched {
                             let _ = std::fs::write(t, b"");
                         }

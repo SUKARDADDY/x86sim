@@ -439,6 +439,13 @@ fn call(name: &str, a: &Value) -> anyhow::Result<Answer> {
             mcp_hold::used(&i.dir, &i.name)?;
         }
     }
+    // a tool of a group the device has not (a retail device's that are not there yet): said at once
+    if x86sim_core::caps::of_tool(name).is_some() && has_phone(name) {
+        let cfg = aot::Paths::new(&aot::Paths::default_jc()).load_config();
+        if let Ok(i) = phone_of(a, &cfg) {
+            x86sim_core::caps::check_tool(name, &i)?;
+        }
+    }
     // tools that need the device running: on one that is off they waited for simctl / launchd answers (app_launch
     // 2 min, app_list and app_state 70 s each) before failing; say it is off at once instead
     if NEEDS_RUNNING.contains(&name) {

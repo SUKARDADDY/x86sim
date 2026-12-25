@@ -101,6 +101,10 @@ cp "$OUT/dscbuilder/x86sim-dsc-builder-1323" "$S/bin/x86sim-dsc-builder-1323"
 	|| RETAIL_BUILD=$OUT/build-ikernel "$X/build/retail.sh" "$OUT/retail"
 cp "$OUT/retail/ikernel" "$OUT/retail/fwprep" "$S/bin/"
 cp -a "$OUT/retail/gpu" "$OUT/retail/guest" "$OUT/retail/guest-mac" "$S/bin/"
+# and x86Sim's own guest parts for an iPhone or iPad (core retail/guest.rs: openurl, libsimshim's loading part, libsimax,
+# built for real iOS from the simulator's sources): committed, so they come with host/ in the payload above
+RETAIL_OURS="host/openurl/arm64-iphoneos/openurl host/simshim/arm64-iphoneos/libsimshim.dylib host/simax/arm64-iphoneos/libsimax.dylib"
+for f in $RETAIL_OURS; do [ -f "$P/$f" ] || { echo "appimage: $f is not in the payload" >&2; exit 1; }; done
 # their debug info (ikernel keeps its symbols for its own backtraces; its build ID, which keys the saved translations,
 # stays): 210 MB less in the AppDir. fwprep is Go, built -trimpath
 strip --strip-debug "$S/bin/ikernel" "$S/bin/gpu/bin/gpu-host" "$S/bin/gpu/bin/reims-vgpu-compile" "$S/bin/gpu/lib/libreims_vgpu.so"
@@ -146,6 +150,7 @@ bad=$(find "$A" \( -name 'dyld_sim_shared_cache_*' -o -name '*.simruntime' -o -n
 [ -z "$bad" ] || { echo "appimage: refusing, Apple content found:"; echo "$bad"; exit 1; } >&2
 # the retail parts, each file with its size and hash (the log says what went in)
 (cd "$S/bin" && find gpu guest guest-mac -type f | LC_ALL=C sort | while read -r f; do echo "  $f $(stat -c %s "$f") $(sha256sum < "$f" | cut -c1-16)"; done)
+(cd "$P" && for f in $RETAIL_OURS; do echo "  $f $(stat -c %s "$f") $(sha256sum < "$f" | cut -c1-16)"; done)
 
 echo "== AppDir"
 cp "$X/build/release/AppRun" "$A/AppRun"

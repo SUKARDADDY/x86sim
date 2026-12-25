@@ -4,7 +4,7 @@
 //! (Darling's pid namespace, as app_state and launchd answer) and the Linux pid, RSS and PSS, CPU % over a short
 //! window, state and uptime. app_state falls back to this for a bundle id that is no installed app (SpringBoard, a
 //! daemon's launchd label).
-use crate::appstate::{launchd_log, linux_path, ns_pid, phone_pids, sample, scan};
+use crate::appstate::{guest_pid, launchd_log, linux_path, ns_pid, phone_pids, sample, scan};
 use crate::fsx::read;
 use crate::instance::Instance;
 use anyhow::{bail, Result};
@@ -124,7 +124,7 @@ pub fn list(inst: &Instance, filter: Option<&str>, sort: Option<&str>) -> Result
     let (hz, btime) = (crate::boot::proc::hz(), crate::boot::proc::boot_time());
     let now = crate::now();
     let jobs = labels(&launchd_log(inst));
-    let guest: HashMap<u32, u32> = pids.iter().map(|&p| (p, ns_pid(p))).collect();
+    let guest: HashMap<u32, u32> = pids.iter().map(|&p| (p, guest_pid(inst, p))).collect();
     let mut out: Vec<GuestProc> = pids
         .iter()
         .filter_map(|&hp| {

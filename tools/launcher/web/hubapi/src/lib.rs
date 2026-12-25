@@ -109,8 +109,11 @@ pub struct Phone {
     pub orientation: Option<String>,
     pub hinge: Option<f64>,
     pub ipad: bool,
-    /// Apple's iPhone firmware itself (x86Sim's retail devices), not the Simulator: no simulator-only panels
+    /// Apple's iPhone firmware itself (x86Sim's retail devices), not the Simulator
     pub retail: bool,
+    /// the groups of commands it can do (core caps.rs: apps, spawn, settings, ax, network, ...): a panel shows for its
+    /// group
+    pub caps: Vec<String>,
     pub pairable: bool,
     pub pt: Vec<f64>,
     pub pair: Option<Pair>,

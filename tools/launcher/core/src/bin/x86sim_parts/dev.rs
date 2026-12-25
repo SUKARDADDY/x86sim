@@ -205,6 +205,8 @@ struct Setup {
     list: bool,
     #[arg(long)]
     catalog: Option<String>,
+    #[arg(long)]
+    firmware: Option<String>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -490,7 +492,7 @@ fn setup(o: Setup, raw: &[String]) -> anyhow::Result<i32> {
         "metal" => setup::metal::install(o.version.as_deref(), &mut say)?,
         "rust" => setup::rust::install(&mut say)?,
         "sdks" => {
-            let s = setup::sdks::Opts { platform: o.platform, runtime: o.runtime, mac_sdk: o.mac_sdk, out: o.out, force: o.force, list: o.list, catalog: o.catalog };
+            let s = setup::sdks::Opts { platform: o.platform, runtime: o.runtime, mac_sdk: o.mac_sdk, out: o.out, force: o.force, list: o.list, catalog: o.catalog, firmware: o.firmware };
             setup::sdks::install(&s, &mut say)?
         }
         "dotnet" => setup::dotnet::install(&mut say)?,

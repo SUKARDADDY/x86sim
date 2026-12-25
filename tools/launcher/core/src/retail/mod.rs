@@ -16,6 +16,7 @@
 //!   ikernel's panel link to x86Sim's surfaces ([`panel`]): frames into the device's frame ring, the simhid text
 //!   commands from `data/simhid.sock` into touches and buttons.
 pub mod audio;
+pub mod guest;
 pub mod install;
 pub mod ipsw;
 pub(crate) mod libav;

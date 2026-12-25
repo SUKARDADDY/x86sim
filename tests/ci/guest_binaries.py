@@ -6,7 +6,8 @@
 
 Always (the whole tree):
   - every committed Mach-O is in a group of guest-binaries.toml (or its fixtures)
-  - each binary is built for the platform its directory is for (arm64 = iOS simulator, arm64-tvos = tvOS simulator, ...)
+  - each binary is built for the platform its directory is for (arm64 = iOS simulator, arm64-tvos = tvOS simulator, ...,
+    arm64-iphoneos = iOS itself: a retail device's)
   - the source hashes committed beside xcrt, simswt and coremlc (*.src, which x86sim compares to decide whether to
     rebuild) are those of the sources
 Against REV (the working tree compared with a pull request's base; default: the merge commit's first parent in a
@@ -62,7 +63,7 @@ def expected(path):
         return "x86_64", 1
     if path.endswith(".mac"):
         return "arm64", 1
-    for key, p in (("tvos", 8), ("watchos", 9), ("xros", 12)):
+    for key, p in (("tvos", 8), ("watchos", 9), ("xros", 12), ("iphoneos", 2)):
         if re.search(r"(?:arm64-|-)%s\b" % key, path):
             return "arm64", p
     return "arm64", 7

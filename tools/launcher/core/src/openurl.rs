@@ -32,7 +32,20 @@ fn put(data: &Path, staging_tag: &str, line: &str) -> std::io::Result<()> {
     }
     let r = std::fs::rename(&staging, &q);
     unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
+    if r.is_ok() {
+        wake(&q);
+    }
     r
+}
+
+/// A retail device's openurl waits for a byte in the FIFO <queue>.wake (a real iOS has no inotify for it to watch the
+/// queue with: host/openurl); a simulator's has none. Not waited for: no reader is no wake.
+fn wake(q: &Path) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Ok(mut w) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(format!("{}.wake", q.display())) {
+        let _ = w.write_all(b"1");
+    }
 }
 
 /// Opens a URL as `simctl openurl` does ("app <bundle id>": an app, also one the home screen doesn't show)

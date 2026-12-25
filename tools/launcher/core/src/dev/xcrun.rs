@@ -309,8 +309,10 @@ fn build(args: &[String], root: &Path, l: &dyn Look) -> Do {
         }
     };
     let rest: Vec<String> = it.cloned().collect();
-    const SDKS: [(&str, &str, &str, &str, &str); 5] = [
+    const SDKS: [(&str, &str, &str, &str, &str); 6] = [
         ("iphonesimulator", "SDK_IOS", "iPhoneSimulator", "ios", "17.0"),
+        // real iOS: a retail device's guest parts (x86sim dev setup sdks --firmware)
+        ("iphoneos", "SDK_IPHONEOS", "iPhoneOS", "ios", "17.0"),
         ("appletvsimulator", "SDK_TVOS", "AppleTVSimulator", "tvos", "17.0"),
         ("watchsimulator", "SDK_WATCHOS", "WatchSimulator", "watchos", "10.0"),
         ("xrsimulator", "SDK_XROS", "XRSimulator", "xros", "1.0"),
@@ -345,7 +347,7 @@ fn build(args: &[String], root: &Path, l: &dyn Look) -> Do {
                         _ => kept.push(x.clone()),
                     }
                 }
-                let env = if name == "macosx" { "" } else { "-simulator" };
+                let env = if matches!(name, "macosx" | "iphoneos") { "" } else { "-simulator" };
                 a.extend(["-target".into(), format!("{arch}-apple-{os}{ver}{env}")]);
                 a.extend(kept);
             } else {
@@ -812,7 +814,8 @@ mod tests {
         assert_eq!(b("-sdk iphonesimulator metal k.metal"), Do::Err("xcrun (linux): build/linux-metal.sh does not exist yet: SKIPPED this metal step".into(), 0));
         assert_eq!(b("install_name_tool -id x a"), exec("llvm-install-name-tool", "-id x a"));
         assert_eq!(b("actool x"), Do::Err("xcrun (linux): no Linux equivalent for actool".into(), 1));
-        assert_eq!(b("-sdk iphoneos clang"), Do::Err("xcrun (linux): unsupported sdk iphoneos".into(), 1));
+        assert_eq!(b("-sdk iphoneos clang -arch arm64 a.c"), exec("clang", "-isysroot /r/sdks/iPhoneOS.sdk -fuse-ld=lld -Wno-unused-command-line-argument -Wno-error=incompatible-pointer-types -Xclang -target-feature -Xclang -pauth -target arm64-apple-ios17.0 a.c"));
+        assert_eq!(b("-sdk appletvos clang"), Do::Err("xcrun (linux): unsupported sdk appletvos".into(), 1));
     }
 
     /// Carthage's (the fork's carthage/bin/xcrun)

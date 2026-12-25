@@ -99,6 +99,8 @@ pub mod compare;
 pub mod config;
 pub mod hot;
 pub mod instance;
+/// What a device can do, by groups of commands (the CLI, MCP and the hub ask it)
+pub mod caps;
 /// Retail devices: Apple's iPhone firmware (not the Simulator runtime) under iDroid's ikernel (docs/RETAIL.md)
 pub mod retail;
 pub mod jitconf;

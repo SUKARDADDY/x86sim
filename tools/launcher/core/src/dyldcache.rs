@@ -7,6 +7,8 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 pub const CACHE_NAME: &str = "dyld_sim_shared_cache_arm64";
+/// a real device's (a retail firmware's: dev setup sdks --firmware)
+pub const DEVICE_CACHE_NAME: &str = "dyld_shared_cache_arm64e";
 
 struct Mapping {
     addr: u64,
@@ -34,7 +36,15 @@ pub struct CacheImage {
 
 /// Numeric subcaches (e.g. .01), excluding the map and atlas sidecars.
 pub(crate) fn is_subcache(name: &str) -> bool {
-    name.strip_prefix(CACHE_NAME).and_then(|s| s.strip_prefix('.')).is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+    is_subcache_of(CACHE_NAME, name)
+}
+
+/// (a device's cache also has subcaches named for their mappings: .25.dylddata, .26.dyldreadonly, .NN.dyldlinkedit,
+/// where the images' LINKEDIT is)
+fn is_subcache_of(main: &str, name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(main).and_then(|s| s.strip_prefix('.')) else { return false };
+    let (n, kind) = rest.split_once('.').unwrap_or((rest, "dyld"));
+    !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()) && kind.starts_with("dyld")
 }
 
 impl Cache {
@@ -48,12 +58,16 @@ impl Cache {
 
     /// The cache in `dir` (its main file and subcaches)
     pub fn open_dir(dir: &Path) -> Result<Cache> {
-        let main = dir.join(CACHE_NAME);
-        let mut paths = vec![main.clone()];
+        Self::open_named(dir, CACHE_NAME)
+    }
+
+    /// The cache in `dir` whose main file is `main`
+    pub fn open_named(dir: &Path, main: &str) -> Result<Cache> {
+        let mut paths = vec![dir.join(main)];
         let mut subs: Vec<PathBuf> = std::fs::read_dir(dir)
             .with_context(|| format!("reading {}", dir.display()))?
             .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(is_subcache))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| is_subcache_of(main, n)))
             .collect();
         subs.sort();
         paths.extend(subs);

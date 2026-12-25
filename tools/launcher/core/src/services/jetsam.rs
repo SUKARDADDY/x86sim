@@ -59,8 +59,9 @@ com.apple.MobileAsset.DownloadService.Builtin,siriactionsd,assetsubscriptiond,Ap
 const RESIDENT: &str = "UserFontManager,fontservicesd,nsurlsessiond,axassetsd,assistantd";
 /// RESIDENT on a retail device: its first boot really migrates, the migrator looks clean and idle for minutes meanwhile,
 /// and killed it starts over (iOS 27.3.1 stayed at the Apple logo; a simulator's has nothing to do: DEMAND). The
-/// location daemon waits for the next fix in the kernel, and launchd starts it again at once
-const RETAIL_RESIDENT: &str = "com.apple.datamigrator,idroid-location";
+/// location daemon waits for the next fix in the kernel, and launchd starts it again at once; x86Sim's openurl waits
+/// for the host's requests (crate::retail::guest): killed, the next one would wait for launchd to start it again
+const RETAIL_RESIDENT: &str = "com.apple.datamigrator,idroid-location,openurl";
 /// reclaimed even while dirty (an XPC transaction nobody ends; RAM 4, RAM 10)
 const DIRTY_OK: &str = "siriactionsd,corespeechd";
 /// system apps and UI angels: never reclaimed, never "the app in front" (Platforms 1/2, RAM 14: visionOS shell apps,

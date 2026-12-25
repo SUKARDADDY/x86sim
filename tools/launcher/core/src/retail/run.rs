@@ -262,10 +262,18 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         if e.file_type()?.is_dir() {
             std::fs::create_dir_all(&d)?;
             copy_tree(&s, &d)?;
-        } else if std::fs::read(&s).ok() != std::fs::read(&d).ok() {
-            let _ = std::fs::remove_file(&d);
-            std::fs::copy(&s, &d)?;
+        } else {
+            copy_changed(&s, &d)?;
         }
+    }
+    Ok(())
+}
+
+/// The file `s` as `d`, where `d` differs (a new file: a running program keeps the old one)
+pub(super) fn copy_changed(s: &Path, d: &Path) -> Result<()> {
+    if std::fs::read(s).ok() != std::fs::read(d).ok() {
+        let _ = std::fs::remove_file(d);
+        std::fs::copy(s, d)?;
     }
     Ok(())
 }
@@ -283,6 +291,8 @@ fn install_guest(root: &Path, driver: super::Driver) -> Result<()> {
     if let Some(src) = from.and_then(|f| Some(super::bin("ikernel").parent()?.join(f))).filter(|d| d.is_dir()) {
         copy_tree(&src, root)?;
     }
+    // x86Sim's own (openurl's job too, which fwprep job registers)
+    super::guest::install(root, driver)?;
     if driver == super::Driver::Tv {
         // interrupted boots counted here send PreBoard into its hardware recovery
         let _ = std::fs::remove_file(root.join("private/var/mobile/Library/Caches/com.apple.PreBoard/BootCount"));
@@ -340,24 +350,17 @@ pub fn run(dir: &Path) -> Result<i32> {
     if std::env::var_os("GLIBC_TUNABLES").is_none() && std::env::var("X86SIM_RETAIL_MALLOC").as_deref() != Ok("0") {
         std::env::set_var("GLIBC_TUNABLES", "glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=131072:glibc.malloc.mmap_threshold=131072");
     }
-    // jetsam (docs/RETAIL.md "Jetsam"; X86SIM_RETAIL_JETSAM=0: off): ikernel records the guest's memorystatus state in
-    // <state>/jetsam (IDROID_JETSAM_DIR, kernel/jetsam.h), and this boot reclaims idle daemons, suspended extensions
-    // and suspended background apps from it with the simulator's policy (services/jetsam.rs)
-    let jetsam = (std::env::var("X86SIM_RETAIL_JETSAM").as_deref() != Ok("0") && std::env::var_os("X86SIM_RETAIL_SCOPE").is_some())
-        .then(|| inst.state_dir.join("jetsam"));
-    match &jetsam {
-        Some(j) => {
-            let _ = std::fs::remove_dir_all(j);
-            for s in ["jetsam", "suspended", "exe", "tmp"] {
-                std::fs::create_dir_all(j.join(s))?;
-            }
-            std::env::set_var("IDROID_JETSAM_DIR", j);
-        }
-        None => {
-            let _ = std::fs::remove_dir_all(inst.state_dir.join("jetsam"));
-            std::env::remove_var("IDROID_JETSAM_DIR");
-        }
+    // ikernel's records of the guest's processes in <state>/jetsam (IDROID_JETSAM_DIR, kernel/jetsam.h): each one's
+    // executable and pid in the guest (ps, pidof, app-state: crate::appstate::guest_pid) and memorystatus state, from
+    // which this boot reclaims idle daemons, suspended extensions and suspended background apps with the simulator's
+    // policy (docs/RETAIL.md "Jetsam"; services/jetsam.rs; X86SIM_RETAIL_JETSAM=0: no reclaiming)
+    let records = inst.state_dir.join("jetsam");
+    let _ = std::fs::remove_dir_all(&records);
+    for s in ["jetsam", "suspended", "exe", "pid", "tmp"] {
+        std::fs::create_dir_all(records.join(s))?;
     }
+    std::env::set_var("IDROID_JETSAM_DIR", &records);
+    let jetsam = (std::env::var("X86SIM_RETAIL_JETSAM").as_deref() != Ok("0") && std::env::var_os("X86SIM_RETAIL_SCOPE").is_some()).then_some(records);
     std::env::set_var("X86SIM_AUDIO_PLAYBACK", if crate::config::get("X86SIM_AUDIO").as_deref().unwrap_or("0") == "0" { "0" } else { "1" });
     enter(&fw.root(), &p.upper, &p.work, &p.root)?;
     eprintln!("retail: {} ({} {}) on {}", inst.name, fw.model, fw.os(), fw.root().display());
@@ -472,6 +475,7 @@ pub fn run(dir: &Path) -> Result<i32> {
     for kv in env {
         args.extend(["--system-env".into(), kv.into()]);
     }
+    args.extend(super::guest::ikernel_args(&p.root, fw.driver));
     // the shared cache's translations saved across boots (ikernel --jit-cache; X86SIM_RETAIL_JITCACHE=0: off):
     // SpringBoard's, a shared read-only image every process maps; a warm boot ~32 s instead of ~58 s, 7 GB instead of
     // 10.4 (docs/RETAIL.md)

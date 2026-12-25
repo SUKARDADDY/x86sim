@@ -62,6 +62,9 @@ core.[0-9]*
 !/host/simshim/arm64-xros/compat/libsimshim.dylib
 !/host/simfb/arm64-xros/SimFramebuffer.framework/
 !/host/simhid/arm64-xros/SimulatorHID.framework/
+# a retail device's guest parts, real iOS (core retail/guest.rs)
+!/host/simshim/arm64-iphoneos/libsimshim.dylib
+!/host/simax/arm64-iphoneos/libsimax.dylib
 # release build outputs (build/release/build.sh, appimage.sh)
 /build/release/out/
 
