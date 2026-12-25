@@ -149,11 +149,7 @@ void native_objc_prepare(const std::string &cache_path) {
             g_uncached = g_msgsend + (kDefaultUncached - kDefaultMsgSend);
         }
     }
-    if (!g_msgsend || !g_uncached) {
-        logf("native objc: msgSend exports missing (msgsend %#lx uncached %#lx)",
-             (unsigned long)g_msgsend, (unsigned long)g_uncached);
-        return;
-    }
+    if (!patch_found("libobjc objc_msgSend", g_msgsend && g_uncached)) return;
     g_tagged = g_msgsend + (kTaggedGetClass - kDefaultMsgSend);
 
     // Default: inline x86 probe. Opt out with INLINE_OBJC=0; legacy svc with NATIVE_OBJC=1.
@@ -208,10 +204,7 @@ void native_objc_install() {
 // cache text is a private mapping), and drop any translation of it (persistent cache / AOT image included).
 static bool patch_return(GuestThread &t, u64 addr, uint32_t expect, uint32_t mov_ret, const char *what) {
     auto *p = (uint32_t *)addr;
-    if (p[0] != expect) {
-        logf("patch %s: prologue mismatch at %#lx (%#x); not patched", what, (unsigned long)addr, p[0]);
-        return false;
-    }
+    if (!patch_found(what, addr && p[0] == expect)) return false;
     u64 page = addr & ~0xfffull, len = ((addr + 8 + 0xfff) & ~0xfffull) - page;
     std::unique_lock g(g_text_patch_mu);
     if (mprotect((void *)page, len, PROT_READ | PROT_WRITE | PROT_EXEC)) {
@@ -227,10 +220,9 @@ static bool patch_return(GuestThread &t, u64 addr, uint32_t expect, uint32_t mov
     return true;
 }
 
-constexpr u64 kCollectingInCritical = 0x1c005ae50ull;  // __ZL23_collecting_in_criticalv, iOS 27.0 24A434 and 27.2
-// Platforms 1: found by its first six instructions in libobjc's text (sub sp, sp, #368; stp x28, x27 / x22, x21 /
+// Platforms 1: _collecting_in_critical is found by its first six instructions in libobjc's text (sub sp, sp, #368; stp x28, x27 / x22, x21 /
 // x20, x19 / x29, x30; add x29, sp, #352): one function in iOS 27.2, tvOS 27.2 (0x180062e48) and watchOS 27.2
-// (0x18006ee50). The 27.0 constant alone missed tvOS, where the cache flush then spun in thread_get_state with the
+// (0x18006ee50). Without it, on tvOS, where the cache flush then spun in thread_get_state with the
 // runtime lock held: migrationpluginwrapper deadlocked, datamigrator killed it every 30 s and backboardd waited on the
 // data migration for good (no home screen).
 static u64 find_collecting_in_critical() {
@@ -245,18 +237,12 @@ static u64 find_collecting_in_critical() {
                 hit = a;
                 n++;
             }
-    if (n == 1) return hit;
-    return (kCollectingInCritical >= g_objc_text_lo && kCollectingInCritical < g_objc_text_hi) ? kCollectingInCritical : 0;
+    return n == 1 ? hit : 0;
 }
 void objc_cache_gc_guard(GuestThread &t) {
     if (const char *e = getenv("X86SIM_A64_OBJC_CACHE_GC"); e && atoi(e) == 1) return;
-    u64 addr = find_collecting_in_critical();
-    if (!addr) {
-        logf("patch objc _collecting_in_critical: not found in libobjc; not patched");
-        return;
-    }
     // sub sp, sp, #368 -> mov w0, #1
-    patch_return(t, addr, 0xd105c3ffu, 0x52800020u, "objc _collecting_in_critical -> true");
+    patch_return(t, find_collecting_in_critical(), 0xd105c3ffu, 0x52800020u, "libobjc _collecting_in_critical");
 }
 
 // Speed 5: the simulator backboardd has no UI sensor server. BKHIDUISensorCoordinator is compiled out of the sim
@@ -271,14 +257,9 @@ void objc_cache_gc_guard(GuestThread &t) {
 // activate -> remoteTarget window is long enough for backboardd's reply to win, so cold boots restarted
 // SpringBoard 2-6 times. There is no server to reach in the simulator, so the overseer gets no remote target (what
 // it ends up with on a Mac too); mode pushes and queries go to nil. X86SIM_A64_UISENSOR=1 leaves it alone.
-// Speed 24: as an offset into BackBoardServices' __TEXT (0x1c8e3e22c in 27.0, 0x1c8dec22c in 27.2, 0x1c8f2622c in
-// 27.1: the same code, the image moved); patch_return checks the prologue.
-// Platforms 1: tvOS / watchOS 27.2 have it at +0xb0b0 (PineBoard and Carousel use the overseer too), so it is found by
-// its first 9 instructions (one hit in each 27.2 runtime's BackBoardServices), else the iOS offset.
-constexpr u64 kUISensorConnect = 0xb22c;  // -[_BKSHIDUISensorOverseer _connectionLock_connectToRemoteServiceIfNeeded]
+// Found by its first 9 instructions (one hit in each runtime's BackBoardServices; PineBoard and Carousel use the overseer too).
 // visionOS 27.2: the same function with a longer body (cbz x0 to a farther label: b4001840 at 0x1a4c5d93c), so the
-// cbz's offset is not compared (mask): before, the iOS-offset fallback hit another prologue and every visionOS
-// process logged "prologue mismatch ...; not patched".
+// cbz's offset is not compared (mask).
 static u64 find_ui_sensor_connect() {
     static const uint32_t sig[] = {0xd102c3ffu, 0xa9075ff8u, 0xa90857f6u, 0xa9094ff4u, 0xa90a7bfdu,
                                    0x910283fdu, 0xb4000000u, 0xaa0003f3u, 0x91004000u};
@@ -293,7 +274,7 @@ static u64 find_ui_sensor_connect() {
             while (i < kN && (w[i] & mask[i]) == sig[i]) i++;
             if (i == kN) { hit = a; n++; }
         }
-    return n == 1 ? hit : g_bks_text + kUISensorConnect;
+    return n == 1 ? hit : 0;
 }
 // Issue #333: RenderBox's RB::ImageProvider::wait_for_phase() uses a hardcoded 2000 ms GPU wait timeout
 // ({phase2=250, gpu=2000, cpu=5000} ms in RenderBox.__TEXT,__const). On a cold per-app Metal shader cache,
@@ -333,8 +314,9 @@ static void patch_rb_image_provider_timeout() {
         if (v <= 0) return;
         timeout_ms = (u64)v;
     }
+    if (!g_rb_text) return;  // no RenderBox in this runtime
     u64 gpu_va = find_rb_image_provider_gpu_timeout();
-    if (!gpu_va) return;
+    if (!patch_found("RenderBox ImageProvider timeout", gpu_va)) return;
     u64 page = gpu_va & ~0xfffull;
     u64 len = ((gpu_va + 16 + 0xfff) & ~0xfffull) - page;
     std::lock_guard g(g_text_patch_mu);
@@ -354,13 +336,14 @@ static void patch_rb_image_provider_timeout() {
 void sim_service_patches(GuestThread &t) {
     if (const char *e = getenv("X86SIM_A64_UISENSOR"); !e || atoi(e) != 1) {
         if (!g_bks_text) {
-            logf("patch BKS UI sensor connect: BackBoardServices not in the cache; not patched");
+            patch_found("BackBoardServices UI sensor connect", false);
         } else {
             // sub sp, sp, #0xb0 -> mov x0, #0
-            patch_return(t, find_ui_sensor_connect(), 0xd102c3ffu, 0xd2800000u, "BKS UI sensor connect -> nil");
+            patch_return(t, find_ui_sensor_connect(), 0xd102c3ffu, 0xd2800000u, "BackBoardServices UI sensor connect");
         }
     }
     patch_rb_image_provider_timeout();
+    if (patch_report()) swiftconf_found(), swifttype_found(), astc_found(), lzfse_found();
 }
 
 void native_objc_configure_jit(Dynarmic::A64::UserConfig &c) {

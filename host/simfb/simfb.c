@@ -94,7 +94,7 @@ static CFTypeID conn_type, display_type, swapchain_type;
 #define MAX_DISPLAYS 4
 #define PRESENT_QUEUE 2
 struct ring_hdr;
-struct waiting { SFBSwapchainRef sc; IOSurfaceRef s; uint64_t target, id, t0ns; };   // target: last command buffer to wait for
+struct waiting { SFBSwapchainRef sc; IOSurfaceRef s; uint64_t target, id, t0ns, back_ns; };   // target: last command buffer to wait for; back_ns: when the present returns
 struct disp {
 	SFBDisplayRef ref;
 	uint32_t id, w, h;
@@ -119,9 +119,10 @@ struct disp {
 	size_t npresent;
 	IOSurfaceRef vs_s;
 	SFBSwapchainRef vs_sc;
-	uint64_t vs_t0ns, vs_last_ns;
+	uint64_t vs_t0ns;
 	bool vs_armed, vs_synced;
-	uint64_t paced_ns;   // the refresh slot in which the last present returned (pace_present)
+	uint64_t slot_ns;   // the refresh slot in which the last present returned (pace_present)
+	int64_t hold_ns;    // how long after its present returned a frame is shown (present_fire_locked)
 	uint64_t st_submits, st_superseded, st_watchdog, st_ready, st_wait_ns, st_wait_max_ns;
 	// GitHub #309: the present the watchdog copied before its GPU work was done (copied again once it is), and the
 	// id of the display's newest present (a newer one makes that copy moot)
@@ -428,13 +429,11 @@ static uint64_t next_slot(uint64_t last, uint64_t now) {
 // commits more often than that: Settings had 79 screens a second drawn and 54 shown, on a GPU that was the limit. The
 // wait is on the display's own thread, after the frame has read its layers: CA goes on taking commits, and the next
 // frame draws all of them. The first frame after a pause does not wait.
-static void pace_present(struct disp* D) {
-	uint64_t now = now_ns(), slot = next_slot(D->paced_ns, now);
-	if (now < slot) {
-		struct timespec ts = { (time_t)((slot - now) / 1000000000), (long)((slot - now) % 1000000000) };
-		nanosleep(&ts, NULL);
-	}
-	D->paced_ns = slot;
+static void pace_present(uint64_t back_ns) {
+	uint64_t now = now_ns();
+	if (now >= back_ns) return;
+	struct timespec ts = { (time_t)((back_ns - now) / 1000000000), (long)((back_ns - now) % 1000000000) };
+	nanosleep(&ts, NULL);
 }
 EXPORT bool SFBSwapchainSwapBegin(SFBSwapchainRef sc, uint64_t t, CFErrorRef* e) {
 	gpu_hook();
@@ -781,17 +780,16 @@ static bool gpu_done_upto(uint64_t target) {
 	return true;
 }
 // x86Sim: scanout at the display's refresh. CA's SimDisplay does not wait for the swap callback (finished_update is
-// the replaced buffer's seed), and the GPU finishes frames unevenly. A present whose GPU work is done waits for the
-// next refresh slot after the previous publish (a display shows a frame at vsync); a newer ready present replaces one
-// still waiting (counted as superseded). Frames that come slower than the refresh are published at once. SIMFB_HZ
-// (default 60) sets the rate, 0 publishes immediately.
+// the replaced buffer's seed), and the GPU finishes frames unevenly. So a present is published hold_ns after it returned,
+// or once its GPU work is done if that is later; a newer ready present replaces one still waiting (counted as
+// superseded). hold_ns follows what nearly every frame needs: 1 ms more after one that was too late, a little less after
+// one in time, never more than a refresh. Presents return at the refresh, so frames are shown at it too. A refresh clock
+// of its own for showing them, as there was, made a finished frame wait 1 to 12 ms by how the two clocks happened to
+// lie. SIMFB_HZ (default 60) sets the rate, 0 publishes immediately.
 static void vsync_fire(struct disp* D) {   // on dump_q
 	pthread_mutex_lock(&gpu_lock);
 	IOSurfaceRef s = D->vs_s; SFBSwapchainRef sc = D->vs_sc; uint64_t t0ns = D->vs_t0ns; bool synced = D->vs_synced;
 	D->vs_s = NULL; D->vs_sc = NULL; D->vs_armed = false;
-	uint64_t now = now_ns();
-	D->vs_last_ns = next_slot(D->vs_last_ns, now);
-	if (D->vs_last_ns > now) D->vs_last_ns = now;
 	pthread_mutex_unlock(&gpu_lock);
 	if (s) { dump(sc, s, t0ns, synced); CFRelease(s); CFRelease(sc); }
 }
@@ -800,6 +798,7 @@ static void present_fire_locked(struct disp* D, size_t i) {   // gpu_lock held: 
 	SFBSwapchainRef sc = present[i].sc;
 	IOSurfaceRef s = present[i].s;
 	uint64_t t0ns = present[i].t0ns;
+	int64_t wait = (int64_t)(present[i].back_ns - now_ns()) + D->hold_ns;
 	bool synced = gpu_done_upto(present[i].target);   // false: the watchdog's copy
 	uint64_t w = now_ns() - present[i].t0ns;
 	D->st_wait_ns += w; if (w > D->st_wait_max_ns) D->st_wait_max_ns = w;
@@ -809,11 +808,15 @@ static void present_fire_locked(struct disp* D, size_t i) {   // gpu_lock held: 
 	if (!refresh_ns()) { dispatch_async(dump_q, ^{ dump(sc, s, t0ns, synced); CFRelease(s); CFRelease(sc); }); return; }
 	if (D->vs_s) { CFRelease(D->vs_s); CFRelease(D->vs_sc); D->st_superseded++; }
 	D->vs_s = s; D->vs_sc = sc; D->vs_t0ns = t0ns; D->vs_synced = synced;
+	D->hold_ns += wait < 0 ? 1000000 : -50000 - wait / 32;
+	// at most one refresh: a frame held longer is replaced by the next before it is shown. Without the limit a slow
+	// stretch (a GPU that finished each frame 40 ms late, for 3 s) left the hold at 53 ms, and in the second after it a
+	// third of the frames were dropped and the others waited 9 ms; with it 1 of 60 and 5 ms.
+	if (D->hold_ns > (int64_t)refresh_ns()) D->hold_ns = (int64_t)refresh_ns();
 	if (!D->vs_armed) {
 		D->vs_armed = true;
-		uint64_t now = now_ns(), next = D->vs_last_ns + refresh_ns();
-		if (next <= now) dispatch_async(dump_q, ^{ vsync_fire(D); });
-		else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(next - now)), dump_q, ^{ vsync_fire(D); });
+		if (wait <= 0) dispatch_async(dump_q, ^{ vsync_fire(D); });
+		else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait), dump_q, ^{ vsync_fire(D); });
 	}
 }
 static void present_fire_ready_locked(struct disp* D) {   // in order: the oldest first, stop at the first not ready
@@ -999,6 +1002,7 @@ static void present_watchdog(struct disp* D, uint64_t id) {
 
 EXPORT bool SFBSwapchainSwapSubmit(SFBSwapchainRef sc, CFErrorRef* e) {
 	IOSurfaceRef s = sc->pending;
+	uint64_t back = 0;
 	sc->pending = NULL;
 	if (s) {
 		static dispatch_once_t once;
@@ -1015,7 +1019,10 @@ EXPORT bool SFBSwapchainSwapSubmit(SFBSwapchainRef sc, CFErrorRef* e) {
 		}
 		uint64_t id = ++present_ids;
 		D->last_present = id;
-		present[D->npresent++] = (struct waiting){ sc, s, gpu_commits, id, now_ns() };
+		uint64_t t0 = now_ns();
+		D->slot_ns = next_slot(D->slot_ns, t0);
+		back = D->slot_ns > t0 ? D->slot_ns : t0;
+		present[D->npresent++] = (struct waiting){ sc, s, gpu_commits, id, t0, back };
 		present_fire_ready_locked(D);
 		bool now = D->npresent == 0;
 		if (now) { stat_immediate++; D->st_ready++; } else stat_waited++;
@@ -1038,7 +1045,7 @@ EXPORT bool SFBSwapchainSwapSubmit(SFBSwapchainRef sc, CFErrorRef* e) {
 			CFRelease(sc);
 		});
 	}
-	if (s && refresh_ns()) pace_present(sc->d ?: &disps[0]);
+	pace_present(back);
 	return true;
 }
 EXPORT bool SFBSwapchainSwapCancel(SFBSwapchainRef sc, CFErrorRef* e) {

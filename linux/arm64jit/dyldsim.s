@@ -1,4 +1,4 @@
-// The arm64 routine libarm64jit places in dyld_sim's __TEXT padding (dyldsim.cpp's kTrieFind holds the words). To change it:
+// arm64 routines libarm64jit places in dyld_sim's __TEXT padding (dyldsim.cpp's kTrieFind and kCodeSection hold the words). To change one:
 // clang --target=aarch64-linux-gnu -c dyldsim.s && llvm-objdump -d dyldsim.o, and copy them.
 
 // GenericTrie::find(CString name, bool skipUnderscore): x0 {trie, size}, x1 name, x2 length, w3 bit 0, x8 result
@@ -163,3 +163,67 @@ fail:
     strb wzr, [x8]
     strb wzr, [x8, #0x10]
     ret
+
+// bool mach_o::Header::addressInCodeSection(uint64_t a): x0 {header, its size}, x1 a. The flags of the first section that holds it. Anything
+// but well-formed 64-bit load commands up to there goes to dyld's own code, from the start
+code_section:
+    ldp  x2, x3, [x0]
+    cmp  x3, #0x20
+    b.lo 6f
+    ldr  w4, [x2]
+    mov  w5, #0xfacf
+    movk w5, #0xfeed, lsl #16
+    cmp  w4, w5
+    b.ne 6f
+    ldr  w4, [x2, #0x10]
+    add  x3, x2, x3
+    add  x2, x2, #0x20
+1:  cbz  w4, 5f
+    add  x5, x2, #8
+    cmp  x5, x3
+    b.hs 6f
+    ldp  w5, w6, [x2]           // cmd, cmdsize
+    tst  w6, #3
+    ccmp w6, #8, #0, eq
+    b.lo 6f
+    add  x7, x2, x6
+    cmp  x7, x3
+    b.hi 6f
+    cmp  w5, #1                 // LC_SEGMENT
+    b.eq 6f
+    cmp  w5, #0x19              // LC_SEGMENT_64
+    b.ne 3f
+    cmp  x6, #0x48
+    b.lo 6f
+    ldr  w9, [x2, #0x40]        // nsects
+    mov  w8, #0x50
+    umull x9, w9, w8
+    add  x9, x9, #0x48
+    cmp  x9, x6
+    b.ne 6f
+    ldr  w8, [x2, #0x2c]        // the high halves of fileoff and filesize
+    ldr  w9, [x2, #0x34]
+    orr  w8, w8, w9
+    cbnz w8, 6f
+    add  x2, x2, #0x48
+2:  cmp  x2, x7
+    b.hs 3f
+    ldp  x8, x9, [x2, #0x20]    // addr, size
+    add  x9, x9, x8
+    cmp  x1, x8
+    ccmp x1, x9, #2, hs
+    add  x2, x2, #0x50
+    b.hs 2b
+    ldur w8, [x2, #-0x10]       // flags
+    mov  w9, #0x400
+    movk w9, #0x8000, lsl #16
+    tst  w8, w9
+    cset w0, ne
+    ret
+3:  mov  x2, x7
+    sub  w4, w4, #1
+    b    1b
+5:  mov  w0, #0
+    ret
+6:  sub  sp, sp, #0x70
+    .word 0                     // b: its second instruction

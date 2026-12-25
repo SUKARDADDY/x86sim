@@ -108,6 +108,7 @@ static void ownInstall(NSString* path) {
 	MSG(void, id, SEL, id, BOOL, id, id)(NSClassFromString(@"IXAppInstallCoordinator"),
 		sel_getUid("installApplication:consumeSource:options:completion:"), url, NO, opts, completion);
 	dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC));
+	saveApps();
 	fprintf(logf_, "install %s (%s): %s\n", path.UTF8String, bid.UTF8String ?: "?", result.UTF8String); fflush(logf_);
 }
 
@@ -116,6 +117,7 @@ static void ownUninstall(NSString* bid) {
 	NSError* err = nil;
 	BOOL ok = MSG(BOOL, id, SEL, id, BOOL, BOOL, NSError**)(NSClassFromString(@"IXAppInstallCoordinator"),
 		sel_getUid("uninstallAppWithBundleID:requestUserConfirmation:waitForDeletion:error:"), bid, NO, YES, &err);
+	saveApps();
 	fprintf(logf_, "uninstall %s: %s %s\n", bid.UTF8String, ok ? "ok" : "failed", err.description.UTF8String ?: "");
 	fflush(logf_);
 }

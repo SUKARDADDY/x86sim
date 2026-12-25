@@ -661,6 +661,9 @@ Offline (no phone is booted):
 
 On a phone of your own:
 
+- `tests/cli/apps-saved.py --phone NAME [--crash] APP`: an install and an uninstall are on disk when they answer
+  (LaunchServices has saved), and with `--crash` a phone that ended before lsd saved comes up without the uninstalled
+  app and installs it again (restarts the phone, about 2 minutes).
 - `tests/ax/lookup_e2e.py --phone NAME`: finding things through MCP (`sim_processes`, targets with a role, lists with
   no cells yet), the phone running at its home screen.
 - `tests/ax/testkit_e2e.py --phone NAME`: the test setup tools (`sim_env`, `screen_compare`, `sim_saved`) on a

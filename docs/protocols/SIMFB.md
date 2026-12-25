@@ -32,9 +32,11 @@ on the global queue's threads.
 - **Pacing.** `SFBSwapchainSwapSubmit` returns in the next refresh slot after the last one's, as a present that waits
   for vsync. CoreAnimation starts a frame for every commit as it comes and keeps the refresh only between the frames of
   its own animations, so a dragged app had more frames drawn than shown. The first frame after a pause does not wait.
-  A present whose GPU work is done is published at the next refresh slot after the previous publish
-  (`SIMFB_HZ`, default 60; 0 publishes at once); a newer ready present replaces one still waiting (counted as
-  superseded).
+  A frame is published a hold time after its present returned, or once its GPU work is done if that is later
+  (`SIMFB_HZ`, default 60; 0 publishes at once). The hold time follows what nearly every frame needs, at most one
+  refresh (a frame held longer is replaced by the next before it is shown). So frames are shown at the refresh the
+  presents return at, and a finished one waits only for the slower ones among them. A newer ready present replaces one
+  still waiting (counted as superseded).
 
 ## Frame ring
 

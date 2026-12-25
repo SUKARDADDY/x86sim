@@ -1,10 +1,10 @@
-// x86Sim: libarm64jit replaces four functions of dyld_sim with its own arm64 routines (linux/arm64jit/dyldsim.s):
+// x86Sim: libarm64jit replaces four functions of dyld_sim with its own arm64 routines (linux/arm64jit/dyldsim.s, guest_strings.h):
 // mach_o::GenericTrie::find (export tries, the dyld cache's path trie), strlen, strnlen and memcmp. This compares each
 // one, called in the loaded dyld_sim, with Apple's, called in a private mapping of the same file. find: the same answer
 // for every name of the loaded images' export tries, near misses of them, and tries with random bytes changed. The
 // string functions: every alignment and length up to 80. Each buffer ends at an unmapped page, so a read past its end
-// faults. Prints "dyldfuncs: ok" and exits 0. With X86SIM_A64_DYLD_ROUTINES=0 it compares Apple's
-// with themselves.
+// faults. The same for its section lookup (addressInCodeSection). Prints "dyldfuncs: ok"
+// and exits 0. With X86SIM_A64_DYLD_ROUTINES=0 it compares Apple's with themselves.
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/dyld_images.h>
@@ -171,6 +171,55 @@ static int strings(const uint8_t *file, const uint8_t *loaded, size_t text, size
     return 0;
 }
 
+// mach_o::Header::addressInCodeSection, found by the block that follows it: every loaded image's load commands, at the edges of each section,
+// then with bytes changed; they end at an unmapped page. Not under 28 bytes: dyld stops with a trap there
+static int code_sections(const uint8_t *file, const uint8_t *loaded, size_t text, size_t pg) {
+    static const uint32_t block[] = {0xf9401c28u, 0xf9401409u, 0xeb09011fu, 0x540001e8u, 0xf940202au, 0x8b080148u, 0xeb08013fu, 0x54000162u, 0xb9402c28u};
+    typedef struct { const void *mh; uint64_t size; } Header;
+    bool (*in[2])(const Header *, uint64_t) = {locate(file + 33 * 4, text - 33 * 4, block, sizeof block), locate(loaded + 33 * 4, text - 33 * 4, block, sizeof block)};
+    if (!in[0] || !in[1]) return puts("dyldfuncs: code sections skipped: another dyld_sim build"), 0;
+    for (int k = 0; k < 2; k++) in[k] = (void *)((uint32_t *)in[k] - 33);
+    printf("dyldfuncs: code sections %s\n", *(uint32_t *)in[0] == *(uint32_t *)in[1] ? "not replaced" : "replaced");
+    uint8_t *m = mmap(NULL, 5 * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    mprotect(m + 4 * pg, pg, PROT_NONE);
+    uint64_t n = 0, yes = 0;
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const struct mach_header_64 *mh = (const void *)_dyld_get_image_header(i);
+        const size_t size = sizeof *mh + mh->sizeofcmds;
+        if (size > 4 * pg) continue;
+        static uint64_t edges[4096];
+        size_t e = 0;
+        const struct load_command *lc = (const void *)(mh + 1);
+        for (uint32_t k = 0; k < mh->ncmds; k++, lc = (const void *)((const char *)lc + lc->cmdsize)) {
+            const struct section_64 *s = (const void *)((const struct segment_command_64 *)lc + 1);
+            if (lc->cmd == LC_SEGMENT_64)
+                for (uint32_t j = 0; j < ((const struct segment_command_64 *)lc)->nsects && e < 4090; j++, s++)
+                    edges[e++] = s->addr - 1, edges[e++] = s->addr, edges[e++] = s->addr + s->size - 1, edges[e++] = s->addr + s->size;
+        }
+        edges[e++] = 0, edges[e++] = ~0ull;
+        uint8_t *h = m + 4 * pg - size;
+        for (uint32_t round = 0; round < 400; round++) {
+            Header hd = {h, size};
+            memcpy(h, mh, size);
+            if (round) {
+                // small numbers and single bits in the words the walk reads: the counts and sizes, more often than anywhere
+                const uint32_t w = rnd() % 4 ? 4 : 1;
+                for (uint32_t c = 1 + rnd() % 2; c; c--) *(uint32_t *)(h + rnd() % (size / 4) * 4) ^= w == 4 ? 1u << (rnd() & 31) : rnd() % 256;
+                if (!(rnd() % 4)) ((struct mach_header_64 *)h)->ncmds = rnd() % 64;
+                if (!(rnd() % 4)) *(uint32_t *)(h + sizeof *mh + 4) = rnd() % 0x200;
+                if (!(rnd() % 4)) hd.size = 28 + rnd() % (size - 27), hd.mh = memmove(m + 4 * pg - hd.size, h, hd.size);
+            }
+            for (size_t k = round ? rnd() % 16 : 0; k < e; k += round ? 1 + rnd() % 32 : 1, n++) {
+                const bool a = in[0](&hd, edges[k]), b = in[1](&hd, edges[k]);
+                yes += a;
+                if (a != b) return printf("dyldfuncs: FAIL: code section of %#llx, image %u round %u: %d, ours %d\n", edges[k], i, round, a, b), 1;
+            }
+        }
+    }
+    printf("dyldfuncs: %llu code section lookups, %llu in one\n", n, yes);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const uint64_t per_image = argc > 1 ? strtoull(argv[1], 0, 0) : 60, mutations = argc > 2 ? strtoull(argv[2], 0, 0) : 40;
     struct task_dyld_info di;
@@ -186,7 +235,7 @@ int main(int argc, char **argv) {
     uint8_t *file = mmap(NULL, text, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (pread(fd, file, text, 0) != (ssize_t)text || mprotect(file, text, PROT_READ | PROT_EXEC)) return puts("dyldfuncs: cannot map dyld_sim"), 1;
     const size_t pg = (size_t)getpagesize();
-    if (strings(file, loaded, text, pg)) return 1;
+    if (strings(file, loaded, text, pg) || code_sections(file, loaded, text, pg)) return 1;
     apple = (Find)locate(file, text, kSig, sizeof kSig), ours = (Find)locate(loaded, text, kSig, sizeof kSig);
     if (!apple || !ours) return puts("dyldfuncs: skipped: another dyld_sim build"), 0;
     printf("dyldfuncs: find at +%#lx, %s\n", (long)((uint8_t *)apple - file), *(uint32_t *)apple == *(uint32_t *)ours ? "not replaced" : "replaced");
