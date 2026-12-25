@@ -1,0 +1,442 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: designgears <bobby@designgears.com>
+Date: Fri, 25 Dec 2026 07:28:23 -0800
+Subject: [PATCH] rt counts: read the over-copies by cause from metal2vulkan's
+ newer Metrics
+
+steelbrain/metal2vulkan reworked its copy counters after 2d78d33. The
+per-cause fields (over_copies_<cause>, over_copy_bytes_<cause>,
+over_copies_unkept_kind_<cause>) became one table read by
+Metrics::over(OverCause). The surface cause is gone, and so are eight
+counters: textures_copied_over_made, the three
+textures_copied_over_gone_* buckets, surface_release_waits,
+surface_release_merges, over_copies_draw_rows and rows_contents_unrun.
+
+This series did not build against x86sim's metal2vulkan, which has those
+changes. Now the counts line and the summary read each cause through
+Metrics::over. The surface cause and the eight counters read 0, so the
+line keeps its columns and their codes. The summary drops its surface
+entry, and over_cause_why loses its Surface arm.
+
+Only the statistics change. Nothing else in the library reads these
+fields.
+
+The tests set the causes through Metrics::over_by_cause, and expect 0
+from the counters that are gone. Two tests named DrawKind::LineWidth as
+an example of a refused draw; that kind is gone too, so they name
+DrawKind::FillMode instead.
+
+Upstream-Status: Inappropriate [until iDroid's next reims-vgpu rebase]
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../src/rt_platform/buffer.rs                 |   1 -
+ .../src/rt_platform/device.rs                 | 160 +++++++++---------
+ .../src/rt_platform/summary.rs                |  40 +++--
+ .../src/rt_platform/unbuilt.rs                |  16 +-
+ 4 files changed, 107 insertions(+), 110 deletions(-)
+
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/buffer.rs b/crates/reims-vgpu-vulkan/src/rt_platform/buffer.rs
+index ce6efdb82bda03e10128da18fc9e7184b0738a86..784baf0f900e39fd7218085341e63858a71cf400 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/buffer.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/buffer.rs
+@@ -3113,7 +3113,6 @@ fn over_cause_why(cause: rt::OverCause) -> &'static str {
+         rt::OverCause::DmaBuf => "dma-buf",
+         rt::OverCause::DmaBufs => "dma-bufs",
+         rt::OverCause::Dedicated => "dedicated",
+-        rt::OverCause::Surface => "surface",
+         rt::OverCause::Spilled => "spilled",
+         rt::OverCause::Linear => "linear",
+         rt::OverCause::LinearFeatures => "linear-features",
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/device.rs b/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
+index 4e6e14a3135cfa3756e0ecfb1d5b06dff22822b9..bd5ffe159396b1809345fff174f154446b89d56d 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
+@@ -2349,21 +2349,13 @@ fn folded_counts(m: &rt::Metrics) -> [(&'static str, u64); FOLDED_METRICS] {
+         ),
+         (HOME_MOVES_CODE, m.home_moves),
+         (OVER_COPY_BATCHES_CODE, m.over_copy_batches),
+-        (TEXTURES_COPIED_OVER_MADE_CODE, m.textures_copied_over_made),
+-        (
+-            TEXTURES_COPIED_OVER_GONE_CODES[0],
+-            m.textures_copied_over_gone_copied_at_most_once,
+-        ),
+-        (
+-            TEXTURES_COPIED_OVER_GONE_CODES[1],
+-            m.textures_copied_over_gone_copied_2_to_10,
+-        ),
+-        (
+-            TEXTURES_COPIED_OVER_GONE_CODES[2],
+-            m.textures_copied_over_gone_copied_over_10,
+-        ),
+-        (SURFACE_RELEASE_WAITS_CODE, m.surface_release_waits),
+-        (SURFACE_RELEASE_MERGES_CODE, m.surface_release_merges),
++        // Gone from rt's Metrics: 0 until iDroid's next reims-vgpu rebase.
++        (TEXTURES_COPIED_OVER_MADE_CODE, 0),
++        (TEXTURES_COPIED_OVER_GONE_CODES[0], 0),
++        (TEXTURES_COPIED_OVER_GONE_CODES[1], 0),
++        (TEXTURES_COPIED_OVER_GONE_CODES[2], 0),
++        (SURFACE_RELEASE_WAITS_CODE, 0),
++        (SURFACE_RELEASE_MERGES_CODE, 0),
+         (PIPELINES_LINKED_CODE, m.pipelines_linked),
+         (LIBRARIES_MADE_CODE, m.libraries_made),
+         (OVER_COPY_BYTES_SHARED_CODE, m.over_copy_bytes_shared),
+@@ -2407,10 +2399,12 @@ fn folded_counts(m: &rt::Metrics) -> [(&'static str, u64); FOLDED_METRICS] {
+         (TILED_FILLS_CODE, m.tiled_fills),
+         (TILED_FILL_BYTES_CODE, m.tiled_fill_bytes),
+         (OVER_COPIES_CAPTURED_CODE, m.over_copies_captured),
+-        (OVER_COPIES_DRAW_ROWS_CODE, m.over_copies_draw_rows),
++        // Gone from rt's Metrics: 0 until iDroid's next reims-vgpu rebase.
++        (OVER_COPIES_DRAW_ROWS_CODE, 0),
+         (ROWS_CONTENTS_CODE, m.rows_contents),
+         (ROWS_CONTENT_NS_CODE, m.rows_content_nanos),
+-        (ROWS_CONTENTS_UNRUN_CODE, m.rows_contents_unrun),
++        // Gone from rt's Metrics: 0 until iDroid's next reims-vgpu rebase.
++        (ROWS_CONTENTS_UNRUN_CODE, 0),
+         (ROWS_DISPATCHES_CODE, m.rows_dispatches),
+         (IMPORTS_HELD_CODE, m.imports_held),
+         (IMPORT_SETTLES_CODE, m.import_settles),
+@@ -2440,27 +2434,30 @@ fn long_waits(buckets: &[u64; 23]) -> [u64; 9] {
+ /// it, the count rt's field of it.
+ fn unkept_kind_counts(m: &rt::Metrics) -> [(&'static str, u64); UNKEPT_KIND_METRICS] {
+     macro_rules! by_cause {
+-        ($($cause:literal $unkept:ident),* $(,)?) => {
+-            [$((concat!("rt-over-copies-unkept-kind-", $cause), m.$unkept),)*]
++        ($($cause:literal $over:expr),* $(,)?) => {
++            [$((concat!("rt-over-copies-unkept-kind-", $cause), $over.unkept),)*]
+         };
+     }
++    // rt counts no surface cause any more (steelbrain/metal2vulkan's rework of the
++    // over-copy counts): its column stays, at 0, until iDroid's next reims-vgpu rebase.
++    let gone = rt::OverCopies::default();
+     by_cause!(
+-        "host-memory" over_copies_unkept_kind_host_memory,
+-        "host-memory-restore" over_copies_unkept_kind_host_memory_restore,
+-        "dma-buf" over_copies_unkept_kind_dma_buf,
+-        "dma-bufs" over_copies_unkept_kind_dma_bufs,
+-        "dedicated" over_copies_unkept_kind_dedicated,
+-        "surface" over_copies_unkept_kind_surface,
+-        "spilled" over_copies_unkept_kind_spilled,
+-        "linear" over_copies_unkept_kind_linear,
+-        "linear-features" over_copies_unkept_kind_linear_features,
+-        "pitch" over_copies_unkept_kind_pitch,
+-        "render-reach" over_copies_unkept_kind_render_reach,
+-        "alignment" over_copies_unkept_kind_alignment,
+-        "image-memory" over_copies_unkept_kind_image_memory,
+-        "view-storage" over_copies_unkept_kind_view_storage,
+-        "plane-layout" over_copies_unkept_kind_plane_layout,
+-        "allocations" over_copies_unkept_kind_allocations,
++        "host-memory" m.over(rt::OverCause::HostMemory),
++        "host-memory-restore" m.over(rt::OverCause::HostMemoryRestore),
++        "dma-buf" m.over(rt::OverCause::DmaBuf),
++        "dma-bufs" m.over(rt::OverCause::DmaBufs),
++        "dedicated" m.over(rt::OverCause::Dedicated),
++        "surface" gone,
++        "spilled" m.over(rt::OverCause::Spilled),
++        "linear" m.over(rt::OverCause::Linear),
++        "linear-features" m.over(rt::OverCause::LinearFeatures),
++        "pitch" m.over(rt::OverCause::Pitch),
++        "render-reach" m.over(rt::OverCause::RenderReach),
++        "alignment" m.over(rt::OverCause::Alignment),
++        "image-memory" m.over(rt::OverCause::ImageMemory),
++        "view-storage" m.over(rt::OverCause::ViewStorage),
++        "plane-layout" m.over(rt::OverCause::PlaneLayout(rt::PlaneLayoutCause::PastDmaBuf)),
++        "allocations" m.over(rt::OverCause::Allocations),
+     )
+ }
+ 
+@@ -2469,36 +2466,39 @@ fn unkept_kind_counts(m: &rt::Metrics) -> [(&'static str, u64); UNKEPT_KIND_METR
+ /// named for rt's field.
+ pub(super) fn over_copy_counts(m: &rt::Metrics) -> [(&'static str, u64); OVER_COPY_METRICS] {
+     macro_rules! by_cause {
+-        ($($cause:literal $copies:ident $bytes:ident),* $(,)?) => {
++        ($($cause:literal $over:expr),* $(,)?) => {
+             [
+                 (OVER_COPIES_CODE, m.over_copies),
+                 (OVER_COPY_BYTES_CODE, m.over_copy_bytes),
+                 (OVER_COPIES_IMPORTED_CODE, m.over_copies_imported),
+                 (OVER_COPY_BYTES_IMPORTED_CODE, m.over_copy_bytes_imported),
+                 $(
+-                    (concat!("rt-over-copies-", $cause), m.$copies),
+-                    (concat!("rt-over-copy-bytes-", $cause), m.$bytes),
++                    (concat!("rt-over-copies-", $cause), $over.copies),
++                    (concat!("rt-over-copy-bytes-", $cause), $over.bytes),
+                 )*
+             ]
+         };
+     }
++    // rt counts no surface cause any more (steelbrain/metal2vulkan's rework of the
++    // over-copy counts): its column stays, at 0, until iDroid's next reims-vgpu rebase.
++    let gone = rt::OverCopies::default();
+     by_cause!(
+-        "host-memory" over_copies_host_memory over_copy_bytes_host_memory,
+-        "host-memory-restore" over_copies_host_memory_restore over_copy_bytes_host_memory_restore,
+-        "dma-buf" over_copies_dma_buf over_copy_bytes_dma_buf,
+-        "dma-bufs" over_copies_dma_bufs over_copy_bytes_dma_bufs,
+-        "dedicated" over_copies_dedicated over_copy_bytes_dedicated,
+-        "surface" over_copies_surface over_copy_bytes_surface,
+-        "spilled" over_copies_spilled over_copy_bytes_spilled,
+-        "linear" over_copies_linear over_copy_bytes_linear,
+-        "linear-features" over_copies_linear_features over_copy_bytes_linear_features,
+-        "pitch" over_copies_pitch over_copy_bytes_pitch,
+-        "render-reach" over_copies_render_reach over_copy_bytes_render_reach,
+-        "alignment" over_copies_alignment over_copy_bytes_alignment,
+-        "image-memory" over_copies_image_memory over_copy_bytes_image_memory,
+-        "view-storage" over_copies_view_storage over_copy_bytes_view_storage,
+-        "plane-layout" over_copies_plane_layout over_copy_bytes_plane_layout,
+-        "allocations" over_copies_allocations over_copy_bytes_allocations,
++        "host-memory" m.over(rt::OverCause::HostMemory),
++        "host-memory-restore" m.over(rt::OverCause::HostMemoryRestore),
++        "dma-buf" m.over(rt::OverCause::DmaBuf),
++        "dma-bufs" m.over(rt::OverCause::DmaBufs),
++        "dedicated" m.over(rt::OverCause::Dedicated),
++        "surface" gone,
++        "spilled" m.over(rt::OverCause::Spilled),
++        "linear" m.over(rt::OverCause::Linear),
++        "linear-features" m.over(rt::OverCause::LinearFeatures),
++        "pitch" m.over(rt::OverCause::Pitch),
++        "render-reach" m.over(rt::OverCause::RenderReach),
++        "alignment" m.over(rt::OverCause::Alignment),
++        "image-memory" m.over(rt::OverCause::ImageMemory),
++        "view-storage" m.over(rt::OverCause::ViewStorage),
++        "plane-layout" m.over(rt::OverCause::PlaneLayout(rt::PlaneLayoutCause::PastDmaBuf)),
++        "allocations" m.over(rt::OverCause::Allocations),
+     )
+ }
+ 
+@@ -5055,10 +5055,10 @@ mod tests {
+         m.over_copy_bytes = 8192;
+         m.over_copies_imported = 1;
+         m.over_copy_bytes_imported = 4096;
+-        m.over_copies_host_memory = 1;
+-        m.over_copy_bytes_host_memory = 4096;
+-        m.over_copies_pitch = 1;
+-        m.over_copy_bytes_pitch = 4096;
++        m.over_by_cause[rt::OverCause::HostMemory.index()].copies = 1;
++        m.over_by_cause[rt::OverCause::HostMemory.index()].bytes = 4096;
++        m.over_by_cause[rt::OverCause::Pitch.index()].copies = 1;
++        m.over_by_cause[rt::OverCause::Pitch.index()].bytes = 4096;
+         m.held_for_room = 2;
+         m.cache_writes_dropped = 1;
+         m.cache_bytes_written = 65_536;
+@@ -5114,7 +5114,7 @@ mod tests {
+         m.first_use_unfinished_waits = 1;
+         m.first_use_unfinished_wait_nanos = 400_000;
+         m.over_copies_unkept_kind = 1;
+-        m.over_copies_unkept_kind_host_memory = 1;
++        m.over_by_cause[rt::OverCause::HostMemory.index()].unkept = 1;
+         m.shared_flushes = 10;
+         m.shared_flushed_bytes = 40_960;
+         m.shared_invalidates = 4;
+@@ -5138,10 +5138,6 @@ mod tests {
+         m.managed_over_release_copies = 5;
+         m.home_moves = 4;
+         m.over_copy_batches = 2;
+-        m.textures_copied_over_made = 2;
+-        m.textures_copied_over_gone_copied_at_most_once = 1;
+-        m.surface_release_waits = 2;
+-        m.surface_release_merges = 1;
+         m.pipelines_linked = 3;
+         m.libraries_made = 2;
+         m.over_copy_bytes_shared = 4096;
+@@ -5159,14 +5155,16 @@ mod tests {
+         fold(&mut folded, folded_counts(&m));
+         m.over_copies = 3;
+         m.over_copy_bytes = 12288;
+-        m.over_copies_image_memory = 1;
+-        m.over_copy_bytes_image_memory = 4096;
+-        m.over_copies_view_storage = 2;
+-        m.over_copy_bytes_view_storage = 8192;
+-        m.over_copies_plane_layout = 1;
+-        m.over_copy_bytes_plane_layout = 4096;
+-        m.over_copies_allocations = 2;
+-        m.over_copy_bytes_allocations = 8192;
++        m.over_by_cause[rt::OverCause::ImageMemory.index()].copies = 1;
++        m.over_by_cause[rt::OverCause::ImageMemory.index()].bytes = 4096;
++        m.over_by_cause[rt::OverCause::ViewStorage.index()].copies = 2;
++        m.over_by_cause[rt::OverCause::ViewStorage.index()].bytes = 8192;
++        m.over_by_cause[rt::OverCause::PlaneLayout(rt::PlaneLayoutCause::PastDmaBuf).index()]
++            .copies = 1;
++        m.over_by_cause[rt::OverCause::PlaneLayout(rt::PlaneLayoutCause::PastDmaBuf).index()]
++            .bytes = 4096;
++        m.over_by_cause[rt::OverCause::Allocations.index()].copies = 2;
++        m.over_by_cause[rt::OverCause::Allocations.index()].bytes = 8192;
+         m.held_for_room = 5;
+         m.cache_writes_dropped = 3;
+         m.cache_bytes_written = 98_304;
+@@ -5228,10 +5226,11 @@ mod tests {
+         m.first_use_unfinished_waits = 3;
+         m.first_use_unfinished_wait_nanos = 400_000 + 900_000;
+         m.over_copies_unkept_kind = 6;
+-        m.over_copies_unkept_kind_pitch = 1;
+-        m.over_copies_unkept_kind_view_storage = 2;
+-        m.over_copies_unkept_kind_plane_layout = 1;
+-        m.over_copies_unkept_kind_allocations = 1;
++        m.over_by_cause[rt::OverCause::Pitch.index()].unkept = 1;
++        m.over_by_cause[rt::OverCause::ViewStorage.index()].unkept = 2;
++        m.over_by_cause[rt::OverCause::PlaneLayout(rt::PlaneLayoutCause::PastDmaBuf).index()]
++            .unkept = 1;
++        m.over_by_cause[rt::OverCause::Allocations.index()].unkept = 1;
+         m.shared_flushes = 10 + 15;
+         m.shared_flushed_bytes = 40_960 + 61_440;
+         m.shared_invalidates = 4 + 6;
+@@ -5257,11 +5256,6 @@ mod tests {
+         m.managed_over_release_copies = 5 + 4;
+         m.home_moves = 4 + 6;
+         m.over_copy_batches = 2 + 1;
+-        m.textures_copied_over_made = 2 + 1;
+-        m.textures_copied_over_gone_copied_2_to_10 = 1;
+-        m.textures_copied_over_gone_copied_over_10 = 1;
+-        m.surface_release_waits = 2 + 3;
+-        m.surface_release_merges = 1;
+         m.pipelines_linked = 3 + 5;
+         m.libraries_made = 2 + 4;
+         m.over_copy_bytes_shared = 4096 + 4096;
+@@ -5291,7 +5285,7 @@ mod tests {
+                 5, 8, 6, 19, 21, 17, 5, 10, 3, 3_145_728, 2_359_296, 786_432, 1_572_864, 786_432,
+                 786_432, 24, 10, 246, 18, 6, 5, 18_750_000, 3, 1_300_000, 6, 1, 1, 2, 1, 1, 25,
+                 102_400, 10, 20_480, 1, 5, 1_500_000, 10_000_000, 7, 2, 7_000_000, 7, 3, 5, 3_300,
+-                30, 5, 1, 6, 3_150, 3_310, 20, 2, 1, 12, 65, 9, 9, 10, 3, 3, 1, 1, 1, 5, 1, 8, 6,
++                30, 5, 1, 6, 3_150, 3_310, 20, 2, 1, 12, 65, 9, 9, 10, 3, 0, 0, 0, 0, 0, 0, 8, 6,
+                 8192, 4096, 3, 64_000_000, 3, 3, 1_300_000, 3, 1, 43_000_000, 220_000, 57_500_000,
+                 3, 51_800_000
+             ]
+@@ -5464,10 +5458,8 @@ mod tests {
+         let before = counts();
+         let mut m = rt::Metrics::default();
+         m.over_copies_captured = 2;
+-        m.over_copies_draw_rows = 7;
+         m.rows_contents = 3;
+         m.rows_content_nanos = 9_000_000;
+-        m.rows_contents_unrun = 1;
+         m.rows_dispatches = 40;
+         let mut folded = [0; FOLDED_METRICS];
+         fold(&mut folded, folded_counts(&m));
+@@ -5477,7 +5469,7 @@ mod tests {
+         m.rows_dispatches += 25;
+         fold(&mut folded, folded_counts(&m));
+         let rose: Vec<u64> = (counts().iter().zip(before)).map(|(a, b)| a - b).collect();
+-        assert_eq!(rose, [3, 7, 4, 11_500_000, 1, 65]);
++        assert_eq!(rose, [3, 0, 4, 11_500_000, 0, 65]);
+     }
+ 
+     /// The longest content lowered for rows goes to the counts at its longest over the process's
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/summary.rs b/crates/reims-vgpu-vulkan/src/rt_platform/summary.rs
+index f1e669ea0852bc398af17a016cd577be0717cfa6..370814960c42062df737efa1ebb3279e2ecb8232 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/summary.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/summary.rs
+@@ -192,23 +192,29 @@ pub(crate) fn line(
+             Duration::from_nanos(host_now.saturating_sub(at)).as_secs_f64()
+         ),
+     };
++    let over_rose = |cause| {
++        let (now, before) = (now.over(cause).bytes, before.over(cause).bytes);
++        now.checked_sub(before).unwrap_or(now)
++    };
+     let causes = [
+         ("imported", rose!(over_copy_bytes_imported)),
+-        ("host memory", rose!(over_copy_bytes_host_memory)),
+-        ("dma-buf", rose!(over_copy_bytes_dma_buf)),
+-        ("dma-bufs", rose!(over_copy_bytes_dma_bufs)),
+-        ("dedicated", rose!(over_copy_bytes_dedicated)),
+-        ("surface", rose!(over_copy_bytes_surface)),
+-        ("spilled", rose!(over_copy_bytes_spilled)),
+-        ("linear", rose!(over_copy_bytes_linear)),
+-        ("linear features", rose!(over_copy_bytes_linear_features)),
+-        ("pitch", rose!(over_copy_bytes_pitch)),
+-        ("render reach", rose!(over_copy_bytes_render_reach)),
+-        ("alignment", rose!(over_copy_bytes_alignment)),
+-        ("image memory", rose!(over_copy_bytes_image_memory)),
+-        ("view storage", rose!(over_copy_bytes_view_storage)),
+-        ("plane layout", rose!(over_copy_bytes_plane_layout)),
+-        ("allocations", rose!(over_copy_bytes_allocations)),
++        ("host memory", over_rose(rt::OverCause::HostMemory)),
++        ("dma-buf", over_rose(rt::OverCause::DmaBuf)),
++        ("dma-bufs", over_rose(rt::OverCause::DmaBufs)),
++        ("dedicated", over_rose(rt::OverCause::Dedicated)),
++        ("spilled", over_rose(rt::OverCause::Spilled)),
++        ("linear", over_rose(rt::OverCause::Linear)),
++        ("linear features", over_rose(rt::OverCause::LinearFeatures)),
++        ("pitch", over_rose(rt::OverCause::Pitch)),
++        ("render reach", over_rose(rt::OverCause::RenderReach)),
++        ("alignment", over_rose(rt::OverCause::Alignment)),
++        ("image memory", over_rose(rt::OverCause::ImageMemory)),
++        ("view storage", over_rose(rt::OverCause::ViewStorage)),
++        (
++            "plane layout",
++            over_rose(rt::OverCause::PlaneLayout(rt::PlaneLayoutCause::PastDmaBuf)),
++        ),
++        ("allocations", over_rose(rt::OverCause::Allocations)),
+     ];
+     let by_cause: Vec<String> = (causes.iter())
+         .filter(|(_, bytes)| *bytes > 0)
+@@ -434,8 +440,8 @@ mod tests {
+         now.resolve_copy_bytes = 2_048;
+         now.attachment_read_copy_bytes = 512;
+         now.over_copy_bytes = 4_096;
+-        now.over_copy_bytes_dma_buf = 4_000;
+-        now.over_copy_bytes_pitch = 96;
++        now.over_by_cause[rt::OverCause::DmaBuf.index()].bytes = 4_000;
++        now.over_by_cause[rt::OverCause::Pitch.index()].bytes = 96;
+         before.texture_clears = 5;
+         before.texture_clear_bytes = 1_000_000;
+         before.barriers = 40;
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs b/crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs
+index 85a34bb0a36bcf790f30c8f77785a0ddb639179e..05264b2cbf062327d7f8bc454cc3b59665ed52aa 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs
+@@ -1367,18 +1367,18 @@ mod tests {
+             "{samples:?}"
+         );
+         let wide = rt::Error::Unsupported(rt::Gap::Draw {
+-            kind: rt::DrawKind::LineWidth,
++            kind: rt::DrawKind::FillMode,
+         });
+         assert_eq!(
+             detail_line(
+                 "drawPrimitives:vertexStart:vertexCount:",
+                 &wide,
+-                "Draw-LineWidth",
++                "Draw-FillMode",
+                 None
+             ),
+             "reims-vgpu: drawPrimitives:vertexStart:vertexCount:: metal2vulkan-runtime refused it \
+-             (a draw with LineWidth is not built; Unsupported(Draw { kind: LineWidth \
+-             })); the first of Draw-LineWidth (rt-refused-gap)\n"
++             (a draw with FillMode is not built; Unsupported(Draw { kind: FillMode \
++             })); the first of Draw-FillMode (rt-refused-gap)\n"
+         );
+         let format = rt::Error::Unsupported(rt::Gap::TextureFormat {
+             pixel_format: rt::PixelFormat::BGRA8Unorm,
+@@ -1647,12 +1647,12 @@ mod tests {
+         let (fragment, fragment_said) = function(COLOR, "render_color");
+         let sel = "dispatchThreads:threadsPerThreadgroup:";
+         let wide = rt::Error::Unsupported(rt::Gap::Draw {
+-            kind: rt::DrawKind::LineWidth,
++            kind: rt::DrawKind::FillMode,
+         });
+         let lines = || {
+             [
+                 kind_line(sel, RtRefusal::Gap, &said(&wide)),
+-                detail_line(sel, &wide, "Draw-LineWidth", Some(&"a draw")),
++                detail_line(sel, &wide, "Draw-FillMode", Some(&"a draw")),
+                 refusal_line(Unbuilt::ComputeCommand, sel, None),
+             ]
+         };
+@@ -1660,7 +1660,7 @@ mod tests {
+         assert_eq!(
+             plain[0],
+             "reims-vgpu: dispatchThreads:threadsPerThreadgroup:: metal2vulkan-runtime refused it \
+-             (a draw with LineWidth is not built); refused (rt-refused-gap), the first of its \
++             (a draw with FillMode is not built); refused (rt-refused-gap), the first of its \
+              kind\n"
+         );
+         let with = |tail: &str| {
+@@ -1689,7 +1689,7 @@ mod tests {
+         let answered = naming_functions(vec![("kernel", kernel)], || rt_refused_error(sel, &wide));
+         assert_eq!(
+             answered.description,
+-            "metal2vulkan-runtime refused it: a draw with LineWidth is not built \
++            "metal2vulkan-runtime refused it: a draw with FillMode is not built \
+              (rt-refused-gap)"
+         );
+     }
