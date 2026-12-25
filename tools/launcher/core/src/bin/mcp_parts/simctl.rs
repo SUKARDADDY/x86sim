@@ -256,13 +256,13 @@ pub fn call(name: &str, a: &Value, phone: &dyn Fn() -> anyhow::Result<instance::
                         return Some(Err(e));
                     }
                     let o = x86sim_core::simctl::Record { codec: opt("codec").unwrap_or_else(|| "h264".into()), secs: Some(secs) };
-                    x86sim_core::simctl::record(&x86sim_core::ax::screen_ring(&inst), std::path::Path::new(&path), &o, &x86sim_core::cancel::requested, &mut |_| {}).and_then(|w| {
+                    x86sim_core::simctl::record(&x86sim_core::ax::screen_ring(&inst), &inst.dir, std::path::Path::new(&path), &o, &x86sim_core::cancel::requested, &mut |_| {}).and_then(|w| {
                         x86sim_core::json::value(&x86sim_core::record::Recording {
                             phone: inst.name.clone(),
                             stopped: true,
                             bytes: Some(std::fs::metadata(&path)?.len()),
                             path: Some(path.into()),
-                            duration_ms: Some((secs * 1000.0) as u64),
+                            duration_ms: Some((w.secs * 1000.0) as u64),
                             frames: Some(w.frames),
                             lost_frames: Some(w.lost),
                             ..Default::default()
