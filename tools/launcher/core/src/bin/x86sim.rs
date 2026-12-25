@@ -38,7 +38,7 @@ const SETTINGS: &[&str] = &["ui", "status_bar", "statusbar", "pbcopy", "pbpaste"
 // input through the SimulatorHID stand-in, in device pixels (x86sim ctl simtouch)
 const SIMTOUCH: &[&str] = &["pinch", "pan2", "home", "lock", "crown", "openurl", "app", "dismiss", "raw", "button", "shake", "rotate", "orientation", "gamepad", "memwarn", "pointer", "gesture", "appswitcher", "standby", "trackpad"];
 // the agent commands, in points (ax)
-const AX: &[&str] = &["snapshot", "snap", "find", "long-press", "scroll", "scroll-to", "wait-for", "press", "fill", "drag", "set-value", "expect", "app-state", "ps", "type", "keyboard", "gpu", "translator", "capture", "compare", "documents", "docs", "net", "record", "motion", "bgtask", "biometric"];
+const AX: &[&str] = &["snapshot", "snap", "find", "long-press", "scroll", "scroll-to", "wait-for", "press", "fill", "drag", "set-value", "expect", "app-state", "ps", "type", "keyboard", "gpu", "translator", "capture", "compare", "documents", "docs", "net", "record", "motion", "clock", "bgtask", "biometric"];
 /// Whether an `AppRun` fallback leading argument opens in the hub (`x86sim open [PAGE|DEVICE]`): a hub page, or the
 /// name of a device that exists. Everything else (commands, flags, typos) goes to the `x86sim` CLI, which reports an
 /// unknown command itself, so no list of commands is kept here.
@@ -191,6 +191,7 @@ fn leading(c: &str, a: &[String]) -> bool {
         "documents" | "docs" => not(&["list", "ls", "add", "remove", "rm"]),
         "net" => not(&["capture", "log", "ls", "show", "request", "clear", "mock", "mocks"]),
         "motion" => not(&["set", "play", "stop", "status"]),
+        "clock" => not(&["catchup"]) && f.parse::<f64>().is_err(),
         "bgtask" => n >= 2 && not(&[]),
         "profile" | "debug" => n >= 2 && not(&[]),
         "bluetooth" => not(&["add", "remove", "rm", "list", "ls", "notify", "on", "off", "log", "clear"]),
@@ -550,7 +551,7 @@ fn screenshot(a: &[String], ring_given: bool, filled: Option<x86sim_core::popula
     };
     let shot = ctl::fb2png::shot(&src, std::path::Path::new(&out), div, rot, fresh.map(std::time::Duration::from_millis))?;
     if json {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let now = (x86sim_core::clock::date(&dev.dir) * 1e9) as u64;
         let mut v = serde_json::json!({"path": out, "width": shot.w, "height": shot.h, "seq": shot.seq, "time_ns": shot.t_ns,
             "age_ms": (shot.t_ns != 0).then(|| now.saturating_sub(shot.t_ns) / 1_000_000)});
         if let Some(f) = shot.fresh {
@@ -615,6 +616,7 @@ mod tests {
         assert!(!l("test", &["a.xctestrun", "--json"]) && !l("test", &["--spm"]) && l("test", &["qa", "--spm"]));
         assert!(l("erase", &["qa"]) && !l("pbcopy", &["text"]) && !l("env", &["--dry-run"]) && !l("env", &["show"]));
         assert!(l("record", &["qa", "stop"]) && !l("record", &["start", "a.mp4"]));
+        assert!(l("clock", &["qa", "0.5"]) && !l("clock", &["0.5"]) && !l("clock", &["catchup"]));
         assert!(l("motion", &["qa", "set", "portrait"]) && !l("motion", &["set", "portrait"]) && !l("motion", &["--loop"]));
         assert!(l("bgtask", &["qa", "com.foo", "refresh"]) && !l("bgtask", &["com.foo"]) && !l("bgtask", &["--expire", "com.foo"]));
         assert!(!l("snapshot", &["qa"]) && !l("logs", &["job"]) && l("logs", &["qa", "job"]));

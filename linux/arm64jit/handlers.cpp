@@ -889,6 +889,10 @@ template <int... Args> static void h_tb_in(GuestThread &t, u32 i) {  // mach-tim
     ((t.set_x(Args, tb_ticks_to_ns(t.x(Args)))), ...);
     h_generic(t, i);
 }
+static void h_tb_ulock_wait2(GuestThread &t, u32 i) {  // (op, addr, value, timeout, value2): ns, or a deadline with ULF_DEADLINE
+    if (t.x(0) & 0x02000000) t.set_x(3, tb_ticks_to_ns(t.x(3)));
+    h_generic(t, i);
+}
 // EVFILT_TIMER with NOTE_MACHTIME: data (and the NOTE_LEEWAY leeway in ext[1]) are mach ticks. The changelist is
 // copied (callers may reuse theirs). Layouts are the same on both architectures.
 template <size_t Size, size_t FflagsOff, size_t DataOff, int ExtLeewayOff>
@@ -935,6 +939,7 @@ static void h_tb_kevent(GuestThread &t, u32 i) {
 // 8 processes (its event log: the same EVFILT_TIMER idents ~400k times a second). Converted in place after the
 // callback (the list is the thread's own buffer; Darling finds it again by its address).
 void tb_convert_qos_changes(void *list, int n) {
+    clock_qos_changes(list, n);
     constexpr int16_t kTimer = -7;
     constexpr uint32_t kMachTime = 0x100, kLeeway = 0x10;
     for (int k = 0; list && k < n; k++) {
@@ -1004,6 +1009,8 @@ static Handler timebase_handler(const std::string &n) {
         // 24 MHz guest deadline was already past in Darling's ns clock and every render wait timed out at once
         {"_mach_eventlink_wait_until", h_tb_in<4>}, {"_mach_eventlink_signal_wait_until", h_tb_in<5>},
         {"___mach_eventlink_wait_until", h_tb_in<2>}, {"___mach_eventlink_signal_wait_until", h_tb_in<3>},
+        // unconverted, a deadline had always passed: the wait timed out at once
+        {"___ulock_wait2", h_tb_ulock_wait2},
         {"_proc_pid_rusage", h_tb_rusage},
         {"_kevent", h_tb_kevent<32, 12, 16, -1>}, {"_kevent64", h_tb_kevent<48, 12, 16, 40>},
         {"_kevent_qos", h_tb_kevent<72, 24, 32, 48>}, {"_kevent_id", h_tb_kevent<72, 24, 32, 48>},

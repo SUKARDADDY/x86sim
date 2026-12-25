@@ -143,6 +143,7 @@ x86sim audio record start out.wav             # in the background; audio record 
 x86sim bluetooth add heart.json               # a virtual Bluetooth LE peripheral apps can scan, connect to and read
 x86sim bluetooth notify HeartSim 2A37 0050    # a notification to the apps subscribed to that characteristic
 x86sim motion set landscapeleft               # what apps' CMMotionManager reads: held in an attitude, or play a recording
+x86sim clock 0.5                              # every clock and timer of the phone at half speed (needs the device feature clock)
 x86sim haptics on                             # apps get a virtual haptics device; haptics log shows what they played
 x86sim bgtask com.example.app com.example.app.refresh   # run an app's BGAppRefreshTask / BGProcessingTask now
 x86sim arkit on                               # apps' ARKit world tracking, the camera turned by x86sim motion
@@ -217,6 +218,25 @@ features, `x86sim aot features set motion on`). `x86sim motion [PHONE] set ORIEN
 `play FILE.csv|FILE.json [--rate R] [--loop] [--wait]` plays a recording at its timestamps, `stop` goes back to lying
 face up, `status` says what apps read. Third-party apps only (system processes keep Apple's behaviour); iOS only. The
 recording format and how it works: [protocols/MOTION.md](protocols/MOTION.md).
+
+### Slowed clock
+
+For motion that x86Sim does not show whole in real time, or that is too fast to look at. An app's code is translated, and
+most of a frame's work is on one thread, the app's main thread. Where that takes longer than a frame, frames are missing,
+on a fast computer with many cores too. `x86sim clock [PHONE] 0.5` makes every clock and timer in the device go at half
+speed (0.05 to 1): animations, scrolling, an app's own timers and its JavaScript, all together. The device then has twice
+as long for each frame, and a recording played at twice the speed shows the motion as it is. Off by default (the hub's
+features, `x86sim aot features set clock on`, then `x86sim restart`): Apple's simulator has no such clock. Its Slow
+Animations slows animations and leaves timers as they are.
+
+`clock 1` goes on at real time, behind by what was lost; `clock catchup` runs at twice real time until the device's
+clock is right again; `clock` says the speed and how far behind it is. Taps and swipes keep the device's pace: at 0.5 a
+200 ms swipe takes 400 ms.
+
+The network, the GPU, file dates, CPU times and the time limits of x86sim's own commands stay on real time: at 0.5 an
+answer from the network seems to come twice as fast, and a new file is dated ahead of the device's clock. A wait that
+runs while the speed changes keeps the end it had: sped up, it ends late; slowed, it can end early if it is a timeout of
+`select`, `kevent` or a Mach message, or a timer.
 
 ### Haptics
 

@@ -683,6 +683,7 @@ JIT/AOT caches) are in `$X86SIM_SCRATCH`.
 | screen as text | libsimax in each UIKit process | a Unix socket per process ([SIMAX.md](protocols/SIMAX.md)) | launcher core (ax.rs): MCP, CLI |
 | network capture | libsimnet, libsimshim in the app | files in `<device>/data/x86sim-net/` | launcher core (net.rs) |
 | motion sensors | launcher core (motion.rs): x86sim motion | `<device>/data/x86sim-motion/state` (+ a play file) | libsimmotion in the app (CMMotionManager) |
+| slowed clock | launcher core (clock.rs): x86sim clock | `<device>/clock`, mapped by every process of the device | libarm64jit (clock.cpp) |
 | background tasks, content-available pushes | launcher core (bgtask.rs): x86sim bgtask, push | `<device>/data/x86sim-bg/<bundle id>/request` + the darwin notification `com.x86sim.bg.<bundle id>` (the runtime's notifyutil, run in the device) | libsimbg in the app (BGTaskScheduler, the app delegate) |
 | NFC tags | launcher core (nfc.rs): x86sim nfc tap | `<device>/data/x86sim-nfc/tap.json` (answer `tap.ack`, events `log.jsonl`) | libsimshim in the app (simshim_nfc.c: CoreNFC's reader sessions) |
 | debugger, profiler | lldb, `x86sim profile` | `/run/user/<uid>/x86sim-dbg-<UDID>-<pid>.sock` | libarm64jit (gdbstub.cpp, prof.cpp) |

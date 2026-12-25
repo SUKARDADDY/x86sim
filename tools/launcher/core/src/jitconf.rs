@@ -21,7 +21,7 @@ pub const RUNTIME_ONLY: &[&str] = &[
     "SYSCALL_LOG",
 ];
 /// Set by the boot or the translator itself: never from the file
-const RESERVED: &[&str] = &["EXE", "LOG", "DEVICE_CONF", "PENV_FILE"];
+const RESERVED: &[&str] = &["EXE", "LOG", "DEVICE_CONF", "PENV_FILE", "CLOCK"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Setting {

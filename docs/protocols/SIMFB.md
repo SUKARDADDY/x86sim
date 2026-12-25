@@ -58,7 +58,7 @@ it had (`Ring::next`). The ring keeps a frame for two more, and a jump in seq is
 Layout (little-endian), written by simfb in SFBSwapchainSwapSubmit's copy:
   header (4096 bytes): magic 'SFBR' u32, version u32, nslots u32, slot_bytes u32, width u32, height u32,
       stride u32, pad u32, seq u64 (frames published), latest u32 (slot of frame seq), pad u32,
-      then per slot (at 64 + 32*i): seq u64 (0 while being written), time_ns u64 (CLOCK_REALTIME at publish),
+      then per slot (at 64 + 32*i): seq u64 (0 while being written), time_ns u64 (CLOCK_REALTIME at publish; on the device's clock, if `x86sim clock` slowed it),
       width u32, height u32, stride u32, age_us u32
   statistics at 192 (u64 each, since simfb's process started): submits, superseded (a newer present came while
       waiting for the GPU), watchdog (copied after 1 s without GPU completion), copied, ready_at_submit, wait_ns

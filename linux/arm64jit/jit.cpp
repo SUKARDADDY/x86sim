@@ -1656,7 +1656,7 @@ void GuestThread::ExceptionRaised(u64 pc, Dynarmic::A64::Exception e) {
 
 u64 GuestThread::GetCNTPCT() {
     timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    const u64 ns = ts.tv_sec * 1000000000ull + ts.tv_nsec;
+    const u64 ns = clock_counter(ts.tv_sec * 1000000000ull + ts.tv_nsec);
     return timebase_apple() ? tb_ns_to_ticks(ns) : ns;
 }
 
