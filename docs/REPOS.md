@@ -381,6 +381,43 @@ Points to know:
 - New upstream submodules: tinyusdz (ModelIO's USD reader; built) and swift-argument-parser (only with the Swift
   toolchain; not fetched, build/submodules.sh). openpam stays at `ae37321`.
 
+### Darling upstream sync 2026-12-25
+
+darling and fourteen of its forks merged their upstreams' default branches (merge commits, `--no-ff`, branches
+`t3/upstream-2026-12-25`): darling (2979 commits, darlinghq `214cda2bf`), darling-xnu (142), darlingserver (84),
+darling-libkqueue (35), darling-cocotron (582), darling-foundation (486), darling-swift (377), darling-corefoundation
+(144), darling-metal (140), darling-dyld (32), darling-libxpc (26), darling-objc4 (9), darling-iokitd (5),
+darling-sqlite (4) and darling-libplatform (2). darling-libpthread, darling-libunwind, darling-nghttp2 and xcbuild had
+nothing new. The sync of 2026-12-23 (`t3/upstream-sync-2026-12-23`) had never been merged into `x86sim`; each fork
+merged it first. darling-xnu#33 and darlingserver#18 (with #19), merged into `x86sim` meanwhile, come with this pin.
+Points to know:
+- Upstream now has its own versions of much that x86Sim does. Where both exist ours is kept and upstream's second copy
+  is not taken: getattrlist/setattrlist, fsgetpath and openbyid_np (not upstream's `id_paths`, noted on every stat, nor
+  `fsgetpath_ext`), access_extended, persona, memorystatus_control, madvise, the workqueue (workq_kernreturn.c),
+  PF_ROUTE sockets (ours: route.c, rtnetlink.c; upstream's go through darlingserver, route_socket.c), the interface
+  property ioctls (SIOCGIFFUNCTIONALTYPE, ...), libkqueue's EVFILT_SOCK (ours: socket.c; not upstream's sock.c nor
+  xnu's `_tcp_state_4libkqueue`) and EVFILT_VNODE (ours under DARLING; upstream's shared inotify instance is the
+  `!DARLING` code, and the hooks platform.c and knote.c call for it are stubs for ours). darlingserver keeps upstream's
+  route-socket calls, which nothing calls.
+- Still not taken: `unregister_shared_memory` (see 2026-12-21), nor its new xnu side (`forget_shared_memory`,
+  `__darling_note_shared_memory`).
+- Taken from upstream: F_SETCONFINED/F_GETCONFINED (were accepted and ignored), LOCAL_PEERCRED, NECP descriptors and
+  the `com.apple.netsrc` control through darlingserver (NECP was ENOSYS), SO_NWRITE, the strict open flags
+  (O_NOFOLLOW_ANY, O_RESOLVE_BENEATH, AT_SYMLINK_NOFOLLOW_ANY; our dataless retry stays on the plain path), EV_EOF of
+  EVFILT_WRITE after SHUT_WR, the sandbox passthrough check (call 12), `kern.iossupportversion`, `kern.num_taskthreads`
+  and the workqueue limits, `net.inet.udp.maxdgram` (moved into our sysctl_net.c), the main thread's QoS in
+  bsdthread_register (upstream's code replaces ours, which did the same), darlingserver's `_rerunRequested` (replaces
+  our reschedule of any pending call in `doneWorking`; the claim in `Server::scheduleThread()` stays) and its
+  `unlimitedThreads` work queue (combined with our inline owner wakeup).
+- New upstream submodules: astc-encoder (libate), darling-highway, darling-libjxl and darling-skcms, by absolute URL.
+
+Checked by darlingserver's host tests (`tests/run-host.sh`: 28 of 29; `voucher_ledger` does not build on either branch),
+libkqueue's `test/run-dup-close-host.sh`, and x86sim CI's AppImage of the stack on an iPhone 17 Pro (iOS 27.2, WSL 2):
+home screen after 23.4 s, the 59 tests/arm64 programs (only hello, icreach, procident, shimrebind and stackovf non-zero,
+as on v0.20.0), Settings, Calendar, Maps, Photos and Safari draw, and darling-xnu's `vm-protect-set-maximum.c` in the
+phone says ok four times. libkqueue's `test/run-proc-track-host.sh` hangs: upstream's newer test expects EV_ADD|EV_ENABLE
+on an existing knote to modify it (upstream's kevent_copyin_one does), ours only enables it (timers excepted).
+
 ### metal2vulkan iDroid series and upstream sync 2026-12-21
 
 x86sim/metal2vulkan's `x86sim` took two merges (pin 247155721 -> e863e8072):
