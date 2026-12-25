@@ -278,15 +278,14 @@ pub(super) fn copy_changed(s: &Path, d: &Path) -> Result<()> {
     Ok(())
 }
 
-/// build/retail.sh's daemons and HAL driver for this system (guest/, the Mac's guest-mac/; there are none for the
-/// others) into the device's root where they differ, then fwprep registry and fwprep job, at every boot as in iDroid's
-/// app: the hardware this ikernel expects, their jobs in launchd's cache, and what else this fwprep prepares otherwise
-/// than the one that made the root (stamped: ms when current)
 /// The shared cache's code patches, once in the firmware every device of it shares (`fwprep cache -root`), while no
 /// other device of it runs: `fwprep job` (install_guest) brings a root's patches up to date and opens every cache file
 /// for writing to do it, which on a device's overlay copied the whole cache (6 GB) up into it at its first boot, even
-/// with every patch made already. A copy left in a device's overlay by that, of the firmware's patches now, goes.
+/// with every patch made already. A copy left in a device's overlay by that, of the firmware's patches now, goes. One boot
+/// at a time: two devices started together would both find nobody running, or one mount what the other is still writing.
 fn share_cache(fw: &super::Firmware, dir: &Path, upper: &Path) -> Result<()> {
+    let lock = std::fs::File::create(fw.dir().join(".cache.lock"))?;
+    lock.lock()?;
     let others = crate::instance::list().into_iter().any(|i| i.dir != dir && super::of_dir(&i.dir).is_some_and(|f| f.id() == fw.id()) && crate::devlife::running(&i.dir));
     if !others {
         let st = std::process::Command::new(super::bin("fwprep")).args(["cache", "-root"]).arg(fw.root()).stdout(std::process::Stdio::null()).status()?;
@@ -304,6 +303,10 @@ fn share_cache(fw: &super::Firmware, dir: &Path, upper: &Path) -> Result<()> {
     Ok(())
 }
 
+/// build/retail.sh's daemons and HAL driver for this system (guest/, the Mac's guest-mac/; there are none for the
+/// others) into the device's root where they differ, then fwprep registry and fwprep job, at every boot as in iDroid's
+/// app: the hardware this ikernel expects, their jobs in launchd's cache, and what else this fwprep prepares otherwise
+/// than the one that made the root (stamped: ms when current)
 fn install_guest(root: &Path, driver: super::Driver) -> Result<()> {
     let from = match driver {
         super::Driver::Phone => Some("guest"),
