@@ -1344,13 +1344,13 @@ mod tests {
     #[test]
     fn watch_checks_guest_and_host_identity_and_falls_back_when_the_scope_misses() {
         let pid = std::process::id();
-        let p = AppProcess::new(pid).unwrap();
+        let ns = std::fs::read_link("/proc/self/ns/pid").unwrap();
+        let guest = Guest { ns, scope: Some("/dev/null".into()), inst: crate::instance::load(Path::new("/no-device")) };
+        let p = AppProcess::new(&guest, pid).unwrap();
         assert!(p.alive());
         assert!(!AppProcess { host: ProcId { start: p.host.start + 1, ..p.host }, ..p }.alive());
-        let ns = std::fs::read_link("/proc/self/ns/pid").unwrap();
-        let guest = Guest { ns, scope: Some("/dev/null".into()) };
         assert_eq!(guest.find(|d| (d == pid).then_some(d)), Some(pid));
-        let wrong = Guest { ns: "other guest".into(), scope: None };
+        let wrong = Guest { ns: "other guest".into(), scope: None, inst: crate::instance::load(Path::new("/no-device")) };
         assert!(wrong.find(|d| (d == pid).then_some(d)).is_none());
         let watch = AppWatch::default();
         watch.0.set(Some(p));
