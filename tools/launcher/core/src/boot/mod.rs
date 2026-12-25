@@ -1089,6 +1089,7 @@ impl Boot {
             let _ = std::fs::remove_dir_all(run.join(m)).or_else(|_| std::fs::remove_file(run.join(m)));
         }
         let _ = std::fs::remove_file(run.join("x86sim-unsupported.log"));
+        prep::open_mobile(prefix);
         let tl = prefix.join("private/var/tmp/x86sim-a64");
         if tl.is_dir() {
             let prev = prefix.join("private/var/tmp/x86sim-a64.prev");

@@ -366,6 +366,24 @@ fn install(bytes: &[u8], when: Option<std::time::SystemTime>, mode: Option<std::
     Ok(())
 }
 
+/// Opens <prefix>/private/var/mobile for its owner: the last boot left it read-only (mod.rs write_cmdfile) and without
+/// its plain files, one of which (.forward) is from Darling's system image. In nonroot mode darlingserver copies what a
+/// prefix lacks of the image at every start, as the user, and a file it cannot create ends the start: a device made
+/// there started once and never again ("Cannot stage private/var/mobile/.forward: Permission denied"). The boot makes
+/// the folder read-only again.
+pub fn open_mobile(prefix: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mobile = prefix.join("private/var/mobile");
+    if let Ok(m) = std::fs::symlink_metadata(&mobile) {
+        let mode = m.permissions().mode();
+        if m.is_dir() && mode & 0o200 == 0 {
+            if let Err(e) = std::fs::set_permissions(&mobile, std::fs::Permissions::from_mode(mode | 0o200)) {
+                warn!("{}: {e}", mobile.display());
+            }
+        }
+    }
+}
+
 /// Makes the Darling pieces a boot uses match our build, so a recreated prefix can't lose fixes again (2026-11-01: the
 /// prefix was recreated and lost the libsystem_kernel whose dserver RPC fix stops "Bad S2C call" aborts). A piece whose
 /// build output (external/darling/build) is newer than the installed one goes into the install root (the lower layer
@@ -439,6 +457,26 @@ pub fn heal(b: &Path, lower: &Path, prefix: &Path, force: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_only_mobile_folder_opens_for_the_next_start() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let t = std::env::temp_dir().join(format!("x86sim-open-mobile-{}", std::process::id()));
+        let mobile = t.join("prefix/private/var/mobile");
+        std::fs::create_dir_all(&mobile).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        std::fs::set_permissions(&mobile, std::fs::Permissions::from_mode(0o500)).unwrap();
+        open_mobile(&t.join("prefix"));
+        assert_eq!(mode(&mobile), 0o700);
+        // a link in its place is not followed, and a prefix not made yet is no error
+        std::fs::set_permissions(&mobile, std::fs::Permissions::from_mode(0o500)).unwrap();
+        std::fs::create_dir_all(t.join("linked/private/var")).unwrap();
+        symlink(&mobile, t.join("linked/private/var/mobile")).unwrap();
+        open_mobile(&t.join("linked"));
+        assert_eq!(mode(&mobile), 0o500);
+        open_mobile(&t.join("none"));
+        std::fs::remove_dir_all(&t).unwrap();
+    }
 
     #[test]
     fn strips_widgets() {
