@@ -361,16 +361,19 @@ work on it (core `retail/guest.rs`):
 
 | Part | Source | In the device | What it serves |
 |---|---|---|---|
-| openurl | `host/openurl` (own.m: no CoreSimulatorBridge) | `/usr/libexec/x86sim/openurl`, the launchd job `com.x86sim.openurl` (user mobile), HOME `/private/var/x86sim` | launch, terminate, listapps, appinfo, get_app_container, uninstall, openurl, spawn (and the settings commands, not tried yet) |
+| openurl | `host/openurl` (own.m: no CoreSimulatorBridge) | `/usr/libexec/x86sim/openurl`, the launchd job `com.x86sim.openurl` (user mobile), HOME `/private/var/mobile` | launch, terminate, listapps, appinfo, get_app_container, openurl, spawn, ui, status_bar, pasteboard, keychain, locale, privacy, push, location, addmedia |
 | libsimshim | `host/simshim/compat/simshim_load.c`, the part of libsimshim that loads x86Sim's libraries | `/usr/lib/x86sim/libsimshim.dylib`, in every program | loads libsimax where UIKit is, as on a simulator |
 | libsimax | `host/simax` | `/usr/lib/x86sim/libsimax.dylib` | the accessibility reader: snapshot and every command that names an element; its sockets in `/private/var/x86sim/ax` |
 
 - **Programs and requests.** The boot copies the parts into the device's root where they differ and writes openurl's
   job into `/private/var/idroid/LaunchDaemons`, from where iDroid's `fwprep job` registers it in launchd's cache. Core
-  reaches openurl's queue and answers (`tmp/x86sim-openurl`, `var/log/x86sim-openurl.log`) through the running
-  device's root, `/proc/<ikernel>/root/<device>/root/private/var/x86sim`, where a simulator device's are in its
-  `data/` (`simctl::Dev::data`). A real iOS has no inotify: openurl waits on a FIFO beside its queue, which core writes
-  a byte into after each request. `spawn` runs a program of the device's system (a path, or a name in its PATH) or a
+  reaches openurl's queue and answers (`tmp/x86sim-openurl`, `var/log/x86sim-openurl.log`) in its HOME, the mobile
+  user's `/private/var/mobile`, through the running device's root (`/proc/<ikernel>/root/<device>/root/...`; while the
+  device is off, its overlay's upper folder). That is the device's data to core (`devlife::data`), as a simulator
+  device's `data/` is: preferences, logs, staged files, the app commands' answers. Paths the device answers with
+  (containers) are made paths here the same way (`devlife::host_path`). A real iOS has no inotify: openurl waits on a
+  FIFO beside its queue, which core writes a byte into after each request (iOS empties that `tmp` early in a boot:
+  openurl makes the FIFO again when it is gone). `spawn` runs a program of the device's system (a path, or a name in its PATH) or a
   file here, copied into openurl's HOME for the run: the device sees none of the host's files.
 - **Libraries.** ikernel's `--insert-library` puts libsimshim into every program's `DYLD_INSERT_LIBRARIES`, beside
   the library iDroid itself inserts into a few programs; `X86SIM_AX_DYLIB` and `X86SIM_AX_DIR` (ikernel's
@@ -387,7 +390,7 @@ work on it (core `retail/guest.rs`):
   entitlements: a real iOS reads them from the signature. The builds are committed, as the simulator's are
   ([LINUX-BUILD.md](LINUX-BUILD.md)); no Apple file is.
 - **What a device can do** is one table in core, `caps.rs`: a group per set of commands (apps, spawn, settings, ax,
-  network, web_inspector, features, clock, simulate, log, debug, tests, copies, pairing). A simulator device has them all; a
+  network, web_inspector, features, clock, time_zone, simulate, log, debug, tests, copies, pairing). A simulator device has them all; a
   retail device those its guest parts serve. A command or MCP tool of a group the device lacks fails at once with exit
   3 and says why (`x86sim ui: not on a retail device yet (...)`); the hub shows a panel when the device has its group
   (`caps` in `GET /api/phones`).
@@ -409,12 +412,14 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `wait still` | works | |
 | `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says `iOS (retail)`, `--json` `"kind": "retail"`; `prune` not tried |
 | `firmware list`, `fetch`, `delete` | works | retail devices only |
-| `logs [label]` | not yet | a retail device has no `data/var/log` of job logs (launchd's own log: "A program's logs") |
+| `logs [label]` | not yet | not tried since the device's data is its user's home: openurl's log is there, the firmware's jobs log elsewhere ("A program's logs") |
 | `logs BUNDLEID` | not yet | group log: the app's os_log (see `log`) |
 | `erase`, `clone` | not yet | group copies: a copy of a device's overlay over its firmware is not made yet |
-| `ui`, `status_bar`, `pbcopy`, `pbpaste`, `pbsync`, `keychain reset`, `locale`, `timezone` | not yet | group settings: host/openurl's devctl.m is in the device, not tried on real iOS |
+| `ui`, `status_bar`, `pbcopy`, `pbpaste`, `keychain reset`, `locale` | works | through openurl in the device (devctl.m), the same answers; a new device's languages are `en` where the simulator's are `en-US`. A `status_bar` override is listed on both; neither screenshot taken at once showed it |
+| `pbsync` | not yet | not tried |
+| `timezone` | not yet | group time_zone: the boot wrote the zone into `/private/var/db/timezone/localtime` (Set Automatically off in timed's preferences), and iOS showed it only at the boot after: where it keeps its zone is not known yet |
 | `pair`, `unpair`, `pair_activate`, `pair_set`, `list pairs` | not yet | CoreSimulator's pairing; a retail iPhone and watch would pair over IDS and Bluetooth, which nothing carries between two devices yet |
-| `env` | not yet | group settings |
+| `env` | not yet | not tried; its steps are `ui`, `locale`, `status_bar`, `location`, `privacy`, `keychain` (above) and `timezone` (not yet) |
 | `saved` | not yet | a retail device's overlay is not saved or restored yet (`saved save` not tried) |
 | `fidelity` | not yet | reads `high (... 3x)`; `fast` (drawn at 2x) is the simulator's screen scale, not tried |
 | **Agents** | | |
@@ -426,7 +431,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `app-state` | works | the pid launch answers; front app / foreground of view services: see `open URL` |
 | `ps` | works | PIDs are the guest's own (ikernel records each process's beside its jetsam records), as launch, pidof and launchd's log give them |
 | `press BUTTON` | not yet | not tried (`home`, `button` work) |
-| `open URL` | works | the answer's front app can be a widget renderer (WidgetRenderer-Default) instead of the app |
+| `open URL` | works | the front app is the app (ChronoKit's widget renderers, in front on a retail device, are never it now) |
 | `ax-inspect`, `ax-audit` | works | |
 | `keyboard` | not yet | group simulate |
 | `flow run`, `flow shrink`, `flow record` | not yet | not tried; their steps are the commands above |
@@ -436,7 +441,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `tap X Y`, `swipe X1 Y1 X2 Y2`, `type`, `key`, `home`, `lock`, `button` | works | device pixels, over iDroid's panel link |
 | `pinch`, `pan2`, `dismiss`, `raw` | not yet | answer 0; what they do in the device not checked |
 | `openurl URL` | works | |
-| `app BUNDLEID` | not yet | fails ("simtouch: app: No such file or directory"): it writes openurl's queue in the simulator's data folder |
+| `app BUNDLEID` | works | |
 | `crown` | not yet | a retail Watch: not looked at |
 | `shake`, `rotate`, `orientation`, `memwarn`, `biometric`, `gamepad`, `appswitcher`, `standby`, `gesture`, `trackpad` | not yet | group simulate: the simulator's SimulatorHID; iDroid's panel link has a game controller (IDGD/IDGP) and motion samples, not used yet |
 | `pointer` | works | a retail Mac's mouse ("A Mac's mouse"); an iPad's not tried |
@@ -444,11 +449,11 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `inspect` | not yet | group web_inspector |
 | **Apps** | | |
 | `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only |
-| `uninstall` | not yet | fails ("No such file or directory"): not through openurl's queue in the device yet |
-| `launch` | works | `--console`, `--env`, arguments and `--terminate-running-process` not tried |
-| `terminate`, `listapps` | works | |
-| `get_app_container` | not yet | answers "has no data container" for Settings; not compared with the simulator |
-| `push`, `privacy`, `location`, `addmedia` | not yet | group settings |
+| `uninstall` | not yet | InstallCoordination's daemon drops the request (NSCocoaErrorDomain 4097; as root and as mobile; with the device's jetsam off too). iDroid's installer installs without installd (containermanagerd's containers, then a rebuild of LaunchServices' database), so LaunchServices will not unregister the app either; removing the bundle container (root's) and rebuilding the database does take the app away (tried with openurl as root, which the settings commands cannot be): a removal job for idroid-installd, the installer that put it there, is the way |
+| `launch` | works | arguments, `--env`, `--console` and `--terminate-running-process` as on the simulator (an app launched again with `--console` while it runs keeps its pid on both) |
+| `terminate`, `listapps`, `appinfo` | works | appinfo's and get_app_container's paths are the device's files through its root while it runs |
+| `get_app_container` | works | app, data and group containers |
+| `push`, `privacy`, `location`, `addmedia` | works | the same answers; `location` is the simulated location of locationd (CLSimulationManager), as on a simulator: iDroid's idroid-location hands locationd the boot's fix and is not asked again |
 | `bgtask`, `motion`, `camera`, `bluetooth`, `nfc`, `haptics`, `arkit` | not yet | group features: their libraries and host stand-ins are not built for real iOS |
 | `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
 | `log` | not yet | group log: the firmware has no `log` tool, and logd's store is not read |
@@ -457,12 +462,12 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `audio` | works | |
 | `gpu` | works | ("GPU"); in this survey's lab it failed for want of a linux/mtlvk build |
 | `translator` | cannot | its settings are libarm64jit's; a retail device runs dynarmic under ikernel (`X86SIM_RETAIL_ARGS`) |
-| `documents` | not yet | group settings |
+| `documents` | not yet | not tried |
 | `capture`, `record`, `compare` | works | `capture`'s video needs the frame keeper, as on a simulator |
 | `net` | not yet | group network: host/simnet is not built for real iOS |
 | `xcresulttool` | not yet | group tests |
 | `spawn` | works | a program of the device's system (`ifconfig`; a real iOS has no shell) or a file here, copied in; runs as mobile (uid 501; a simulator's as 0); host paths among the arguments are not passed through |
-| `appinfo`, `install_app_data`, `logverbose`, `monitor`, `diagnose`, `icloud_sync`, `darwinup` | not yet | not tried |
+| `install_app_data`, `logverbose`, `monitor`, `diagnose`, `icloud_sync`, `darwinup` | not yet | not tried |
 | `getenv` | not yet | answers "not found": it reads launchd_sim's environment, which a retail device has not |
 | `upgrade` | not yet | group copies: another firmware under a device's overlay |
 | `io screenshot` | works | `io recordVideo` not tried |
