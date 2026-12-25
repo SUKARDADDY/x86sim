@@ -235,7 +235,7 @@ and the one a running device renders on.
   device starts no mtlvk.
 - **lavapipe for `cpu`**: x86Sim comes with its own lavapipe, so `cpu` is a choice on every computer: one with no GPU,
   one with no Vulkan driver or loader installed, or one whose user wants a device off the GPU. `build/lavapipe.sh`
-  builds it from Mesa's pinned source release (26.2.5, sha256 checked) with only llvmpipe and lavapipe, no window
+  builds it from Mesa's pinned source release (26.2.8, sha256 checked) with only llvmpipe and lavapipe, no window
   system, and LLVM 23 from apt.llvm.org linked in statically: `libvulkan_lvp.so` (about 77 MB, 18 MB compressed)
   needs only libc, libm, zlib, zstd, libudev and libdrm, and a copy of `libdrm.so.2` and of the Vulkan loader
   (`libvulkan.so.1`) sit beside it. One source change: lavapipe offers `VK_KHR_swapchain` only when a window system
