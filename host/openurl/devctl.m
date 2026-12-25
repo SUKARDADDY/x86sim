@@ -352,11 +352,41 @@ static NSDictionary* offMain(NSDictionary* (^work)(void)) {
 	return r ?: errorOf(@"no answer from the status bar server in 20 s");
 }
 
+#if !TARGET_OS_SIMULATOR
+// x86Sim (retail): simctl's time zone, set at once as Settings > General > Date & Time does: Set Automatically off in
+// timed (CoreTime; entitlement com.apple.timed), then tzlinkd points /var/db/timezone/localtime at the zone
+// (libutil's tzlink; com.apple.tzlink.allow) and posts the change. A simulator's comes from its boot's environment.
+static NSString* zoneNow(void) {
+	char b[1024];
+	ssize_t n = readlink("/var/db/timezone/localtime", b, sizeof b - 1);
+	if (n <= 0) return @"";
+	b[n] = 0;
+	const char* z = strstr(b, "zoneinfo/");
+	return @(z ? z + 9 : b);
+}
+
+static NSDictionary* timeZone(NSDictionary* q) {
+	NSString* z = q[@"zone"];
+	if ([z isKindOfClass:NSString.class] && z.length) {
+		void (*setAuto)(Boolean) = dlsym(dlopen("/System/Library/PrivateFrameworks/CoreTime.framework/CoreTime", RTLD_NOW), "TMSetAutomaticTimeZoneEnabled");
+		int (*link)(const char*) = dlsym(dlopen("/usr/lib/libutil.dylib", RTLD_NOW), "tzlink");
+		if (!setAuto || !link) return errorOf(@"timezone: no TMSetAutomaticTimeZoneEnabled / tzlink");
+		setAuto(false);
+		int e = link(z.UTF8String);
+		if (e) return errorOf(@"timezone %@: tzlink: %s", z, strerror(e));
+	}
+	return @{ @"ok": @YES, @"zone": zoneNow() };
+}
+#endif
+
 static NSDictionary* devctlRequest(NSString* c, NSDictionary* q) {
 	if ([c isEqual:@"ui"]) return uiSettings(q);
 	if ([c isEqual:@"statusbar"]) return offMain(^{ return statusBar(q); });
 	if ([c isEqual:@"pasteboard"]) return pasteboard(q);
 	if ([c isEqual:@"keychain"]) return keychainReset();
 	if ([c isEqual:@"globalprefs"]) return globalPrefs(q);
+#if !TARGET_OS_SIMULATOR
+	if ([c isEqual:@"timezone"]) return timeZone(q);
+#endif
 	return nil;
 }

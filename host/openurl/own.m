@@ -112,11 +112,30 @@ static void ownInstall(NSString* path) {
 	fprintf(logf_, "install %s (%s): %s\n", path.UTF8String, bid.UTF8String ?: "?", result.UTF8String); fflush(logf_);
 }
 
+#if !TARGET_OS_SIMULATOR
+// x86Sim (retail): iDroid's installer installs without installd (the bundle in a container of containermanagerd's,
+// then a rebuild of LaunchServices' database, which finds it), and InstallCoordination drops an uninstall's request
+// there (NSCocoaErrorDomain 4097). The other way round: core has removed the app's containers from the device's disk
+// (core apps.rs; they are root's in the device, this job is the mobile user), and the rebuild forgets the app, as
+// SpringBoard then does.
+static BOOL rebuildWithout(NSString* bid, NSError** err) {
+	id ws = MSG(id, id, SEL)(NSClassFromString(@"LSApplicationWorkspace"), sel_getUid("defaultWorkspace"));
+	MSG(BOOL, id, SEL, BOOL, BOOL, BOOL)(ws, sel_getUid("_LSPrivateRebuildApplicationDatabasesForSystemApps:internal:user:"), YES, NO, NO);
+	if (!MSG(BOOL, id, SEL, id)(ws, sel_getUid("applicationIsInstalled:"), bid)) return YES;
+	if (err) *err = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:@{ NSLocalizedDescriptionKey: @"LaunchServices still lists the app (is its bundle still there?)" }];
+	return NO;
+}
+#endif
+
 static void ownUninstall(NSString* bid) {
 	dlopen("/System/Library/PrivateFrameworks/InstallCoordination.framework/InstallCoordination", RTLD_NOW);
 	NSError* err = nil;
+#if TARGET_OS_SIMULATOR
 	BOOL ok = MSG(BOOL, id, SEL, id, BOOL, BOOL, NSError**)(NSClassFromString(@"IXAppInstallCoordinator"),
 		sel_getUid("uninstallAppWithBundleID:requestUserConfirmation:waitForDeletion:error:"), bid, NO, YES, &err);
+#else
+	BOOL ok = rebuildWithout(bid, &err);
+#endif
 	saveApps();
 	fprintf(logf_, "uninstall %s: %s %s\n", bid.UTF8String, ok ? "ok" : "failed", err.description.UTF8String ?: "");
 	fflush(logf_);

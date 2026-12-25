@@ -533,13 +533,30 @@ impl Ctx<'_, '_> {
     }
 
     fn timezone(&mut self, zone: Option<String>) -> Result<()> {
+        let known = |z: &str| -> Result<()> {
+            let ok = !z.starts_with(['/', '-']) && !z.contains("..") && Path::new("/usr/share/zoneinfo").join(z).is_file();
+            anyhow::ensure!(ok, fail(2, format!("x86sim timezone: unknown zone {z:?} (an Olson name such as Europe/Paris, or host)")));
+            Ok(())
+        };
+        // a retail device takes its zone while it runs, at once, as from its Settings (host/openurl devctl.m)
+        if crate::retail::is_retail(&self.dev) {
+            self.need_running("timezone")?;
+            let mut kw = json!({});
+            if let Some(z) = zone {
+                let z = if z == "host" { host_zone() } else { z };
+                known(&z)?;
+                kw["zone"] = json!(z);
+            }
+            let r = self.helper("timezone", kw)?;
+            self.out(r["zone"].as_str().unwrap_or(""));
+            return Ok(());
+        }
         let f = self.dev.join("timezone");
         if let Some(z) = zone {
             if z == "host" {
                 let _ = std::fs::remove_file(&f);
             } else {
-                let known = !z.starts_with(['/', '-']) && !z.contains("..") && Path::new("/usr/share/zoneinfo").join(&z).is_file();
-                anyhow::ensure!(known, fail(2, format!("x86sim timezone: unknown zone {z:?} (an Olson name such as Europe/Paris, or host)")));
+                known(&z)?;
                 std::fs::write(&f, format!("{z}\n")).context("x86sim timezone")?;
             }
             if self.running() {
