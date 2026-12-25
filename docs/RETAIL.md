@@ -474,7 +474,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `fps` | works | |
 | `inspect` | not yet | group web_inspector |
 | **Apps** | | |
-| `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only |
+| `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only. It answers once FrontBoard can open the app (a few seconds after LaunchServices knows it), so a `launch` right after works as on a simulator |
 | `uninstall` | works | the icon leaves the Home Screen and listapps without a restart; a system app is refused (exit 3). iDroid's installer installs without installd (the bundle in a container of containermanagerd's, then a rebuild of LaunchServices' database), and InstallCoordination drops an uninstall there (NSCocoaErrorDomain 4097), so it goes the other way: core removes the app's bundle and data containers from the device's disk (root's in the device, the host's here), then openurl rebuilds LaunchServices' database without it |
 | `launch` | works | arguments, `--env`, `--console` and `--terminate-running-process` as on the simulator (an app launched again with `--console` while it runs keeps its pid on both) |
 | `terminate`, `listapps`, `appinfo` | works | appinfo's and get_app_container's paths are the device's files through its root while it runs |

@@ -118,7 +118,12 @@ pub fn install(inst: &crate::instance::Instance, src: &Path) -> Result<(String, 
             let (stage, detail) = t.split_once('\n').unwrap_or((t.as_str(), ""));
             match stage.trim() {
                 "installed" => {
-                    let answer = format!("install {} ({bundle_id}): ok {}", src.display(), detail.trim()).trim_end().to_string();
+                    let mut answer = format!("install {} ({bundle_id}): ok {}", src.display(), detail.trim()).trim_end().to_string();
+                    // answered once FrontBoard can open it, as a simulator's install (host/openurl own.m ownCanOpen)
+                    let dev = crate::simctl::Dev::new(&inst.dir);
+                    if let Err(e) = crate::simctl::request(&dev, "canopen", serde_json::json!({"bundle": bundle_id, "wait": 30}), 40).and_then(|r| crate::simctl::check(r, "canopen")) {
+                        answer += &format!(" ({e:#})");
+                    }
                     return Ok((bundle_id, answer));
                 }
                 "invalid" | "failed" | "error" => bail!("{}: {}", src.display(), detail.trim()),

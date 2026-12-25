@@ -141,6 +141,24 @@ static void ownUninstall(NSString* bid) {
 	fflush(logf_);
 }
 
+// x86Sim: an app FrontBoard can open, asked every 250 ms for up to `wait` s. A retail device's installs are not
+// installd's (iDroid's installer: core retail/install.rs), and FrontBoard learns such an app a few seconds after
+// LaunchServices does: an open meanwhile failed (FBSOpenApplicationServiceErrorDomain 4), so the install answers once
+// this does, as an install a simulator answers can be launched at once.
+static NSDictionary* ownCanOpen(NSString* bid, double wait) {
+	dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_NOW);
+	id svc = MSG(id, id, SEL)(NSClassFromString(@"FBSSystemService"), sel_getUid("sharedService"));
+	SEL can = sel_getUid("canOpenApplication:reason:");
+	if (![bid isKindOfClass:NSString.class] || ![svc respondsToSelector:can]) return @{ @"ok": @NO, @"error": @"no bundle id, or no canOpenApplication:reason:" };
+	NSDate* end = [NSDate dateWithTimeIntervalSinceNow:wait];
+	long long reason = 0;
+	while (!MSG(BOOL, id, SEL, id, long long*)(svc, can, bid, &reason)) {
+		if (end.timeIntervalSinceNow <= 0) return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"FrontBoard cannot open %@ (reason %lld)", bid, reason] };
+		usleep(250000);
+	}
+	return @{ @"ok": @YES, @"ms": @((long) ((wait - end.timeIntervalSinceNow) * 1000)) };
+}
+
 // simctl terminate. FrontBoard (FBSSystemService) ends the app, as CoreSimulatorBridge asks it; its completion often
 // came only after its 5 s wait here (or never: visionOS's SurfBoard looks the caller up as an app, "Failed to find
 // bundle record for com.x86sim.openurl"), so every terminate took ~6 s. The answer is given as soon as RunningBoard

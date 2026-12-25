@@ -381,6 +381,7 @@ static NSDictionary* dispatchRequest(NSDictionary* q) {
 	else if ([c isEqual:@"addmedia"]) r = addMedia(q[@"paths"]);
 	else if ([c isEqual:@"spawn"]) r = spawnProgram(q);
 	else if ([c isEqual:@"bridge"]) r = bridgeCall(q);
+	else if ([c isEqual:@"canopen"]) r = ownCanOpen(q[@"bundle"], [q[@"wait"] doubleValue]);
 	else if ([c isEqual:@"kill"]) {   // x86Sim: {pid, signal}: a test process past its time allowance (x86sim test)
 		int pid = [q[@"pid"] intValue], sig = q[@"signal"] ? [q[@"signal"] intValue] : SIGKILL;
 		r = pid > 1 && kill(pid, sig) == 0 ? @{ @"ok": @YES } :
