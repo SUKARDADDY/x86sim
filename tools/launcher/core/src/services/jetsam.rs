@@ -703,6 +703,7 @@ impl World for Retail {
         prune_marks(&self.cfg.dir, live, now);
         prune_marks(&self.cfg.jdir, live, now);
         prune_marks(&self.exe, live, now);
+        prune_marks(&self.exe.with_file_name("pid"), live, now);
     }
 
     fn ask_front(&mut self, _: &[i64]) {}
