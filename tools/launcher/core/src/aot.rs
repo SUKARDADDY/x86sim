@@ -324,20 +324,14 @@ impl Paths {
     fn build_name(&self) -> Option<&str> {
         self.jc.file_name()?.to_str()?.strip_prefix("jc-")
     }
-    /// The table every phone reads: the placement table is part of the image's key, and a phone's first boot copies
-    /// the committed one into the cache dir (the boot). Work before any boot (the setup page's pre-translation, an app
+    /// The table every phone reads: the placement table is part of the image's key, and a phone's first boot puts one
+    /// into the cache dir (crate::placement::ensure). Work before any boot (the setup page's pre-translation, an app
     /// install) must use that same table, or it builds an image under a key no phone looks for.
-    pub fn ensure_table(&self) -> Result<()> {
-        if self.placement().exists() {
-            return Ok(());
+    pub fn ensure_table(&self, runtime: &Path) -> Result<()> {
+        match self.build_name() {
+            Some(b) if self.place == self.jc.join("placement.txt") => crate::placement::ensure(&self.jc, b, runtime).with_context(|| format!("the placement table of {}", self.jc.display())),
+            _ => Ok(()),
         }
-        let build = self.build_name().unwrap_or("");
-        let shipped = repo_root().join(format!("cli/libexec/arm64/placement-{build}.txt"));
-        if !build.is_empty() && shipped.exists() {
-            std::fs::create_dir_all(&self.jc)?;
-            std::fs::copy(&shipped, self.placement()).with_context(|| format!("copying {}", shipped.display()))?;
-        }
-        Ok(())
     }
     pub fn load_config(&self) -> Config {
         let c: Config = std::fs::read(self.config()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -508,7 +502,7 @@ fn stub_sources(p: &Paths, uuid: &str) -> Vec<discover::Source> {
 
 /// Discover the chunk sources, the hot set and the scope (no translation).
 pub fn plan(p: &Paths, cfg: &Config) -> Result<Plan> {
-    p.ensure_table()?;
+    p.ensure_table(&cfg.runtime_root)?;
     let cache = Cache::open(&cfg.runtime_root).context("opening the dyld cache")?;
     let uuid = cache.uuid_hex();
     // the cache dir's own per-process JIT caches are training profiles too (the sim records them on every boot)
