@@ -113,7 +113,7 @@ x86sim addmedia photo.jpg clip.mov
 x86sim camera set clip.mp4                    # the virtual camera (device feature "camera"): an image, a looped video
 x86sim log stream --process mobiletimerd --match AlarmKit   # any process's os_log, live (the phone's own log stream)
 x86sim log show --process SpringBoard --last 5m             # what logd stored; --app BUNDLEID, --level debug, --style
-x86sim log stream --app com.example.myapp                   # the app relaunched with its os_log formatted into a file
+x86sim log stream --app com.example.myapp                   # the app relaunched with its os_log and NSLog formatted into a file
 x86sim logs com.example.myapp                 # its os_log and last crash report, symbolicated
 x86sim logs com.example.myapp --translator 200 --grep suspend:   # and its translator log's matching lines
 x86sim app-state com.example.myapp            # running? foreground / background / suspended, memory, CPU, last exit

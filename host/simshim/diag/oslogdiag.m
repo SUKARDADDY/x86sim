@@ -13,6 +13,13 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <pthread.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <sys/mman.h>
+extern const void* _dyld_get_shared_cache_range(size_t* length); // (libdyld; not in the public headers)
 
 #define DYLD_INTERPOSE(_replacement, _replacee) \
 	__attribute__((used)) static struct { const void* replacement; const void* replacee; } _interpose_##_replacee \
@@ -147,35 +154,115 @@ static void format(char* out, size_t outsz, const char* fmt, const uint8_t* buf,
 	out[o < outsz ? o : outsz - 1] = 0;
 }
 
+// one line of the log, in one write() (O_APPEND)
+static void put(os_log_type_t type, const char* out)
+{
+	static __thread char* line;
+	if (!line) line = malloc(8400);
+	if (line) {
+		struct timeval tv; gettimeofday(&tv, NULL);
+		int n = snprintf(line, 8400, "%ld.%03d [%x] %s%s\n", (long) tv.tv_sec % 100000, (int) tv.tv_usec / 1000,
+			(unsigned) pthread_mach_thread_np(pthread_self()),
+			type == OS_LOG_TYPE_ERROR ? "E: " : type == OS_LOG_TYPE_FAULT ? "F: " : "", out);
+		write(fd, line, n < 8400 ? n : 8399);
+		// x86Sim: call stack for messages containing the first line of data/oslog.bt (max 8 per process)
+		static char bt[256]; static int btinit, btn;
+#ifndef SIMSHIM_OSLOG
+		if (!btinit) { btinit = 1; char bp[1100]; snprintf(bp, sizeof(bp), "%s/oslog.bt", diag_data_dir()); int bfd = open(bp, O_RDONLY);
+			if (bfd >= 0) { ssize_t k = read(bfd, bt, sizeof(bt) - 1); close(bfd); if (k > 0) { bt[k] = 0; char* nl = strchr(bt, '\n'); if (nl) *nl = 0; } } }
+		if (bt[0] && btn < 8 && strstr(out, bt)) { btn++; const char* st = [[[NSThread callStackSymbols] description] UTF8String]; write(fd, st, strlen(st)); write(fd, "\n", 1); }
+#else
+		(void) bt; (void) btinit; (void) btn;
+#endif
+	}
+}
+
 static void emit(os_log_t log, os_log_type_t type, const char* fmt, uint8_t* buf, uint32_t size)
 {
 	if (busy || !on()) return;
 	busy = 1;
-	// no lock: formatting calls -description, which may take locks other logging threads hold;
-	// each line goes out in one write() (O_APPEND)
+	// no lock: formatting calls -description, which may take locks other logging threads hold
 	static __thread char* out;
-	static __thread char* line;
-	if (!out) { out = malloc(8192); line = malloc(8400); }
-	if (out && line) {
+	if (!out) out = malloc(8192);
+	if (out) {
 		@autoreleasepool {
 			format(out, 8192, fmt, buf, size);
-			struct timeval tv; gettimeofday(&tv, NULL);
-			int n = snprintf(line, 8400, "%ld.%03d [%x] %s%s\n", (long) tv.tv_sec % 100000, (int) tv.tv_usec / 1000,
-				(unsigned) pthread_mach_thread_np(pthread_self()),
-				type == OS_LOG_TYPE_ERROR ? "E: " : type == OS_LOG_TYPE_FAULT ? "F: " : "", out);
-			write(fd, line, n < 8400 ? n : 8399);
-			// x86Sim: call stack for messages containing the first line of data/oslog.bt (max 8 per process)
-			static char bt[256]; static int btinit, btn;
-#ifndef SIMSHIM_OSLOG
-			if (!btinit) { btinit = 1; char bp[1100]; snprintf(bp, sizeof(bp), "%s/oslog.bt", diag_data_dir()); int bfd = open(bp, O_RDONLY);
-				if (bfd >= 0) { ssize_t k = read(bfd, bt, sizeof(bt) - 1); close(bfd); if (k > 0) { bt[k] = 0; char* nl = strchr(bt, '\n'); if (nl) *nl = 0; } } }
-			if (bt[0] && btn < 8 && strstr(out, bt)) { btn++; const char* st = [[[NSThread callStackSymbols] description] UTF8String]; write(fd, st, strlen(st)); write(fd, "\n", 1); }
-#else
-			(void) bt; (void) btinit; (void) btn;
-#endif
+			put(type, out);
 		}
 	}
 	busy = 0;
+}
+
+// x86Sim: NSLog, which many apps log with alone: Foundation takes it to logd by a way that does not pass the os_log
+// functions below, so it is formatted here too, then passed on (to logd, and to stderr where `launch --console` reads
+// it); `busy` keeps it to one line should it pass them. Only in a process whose os_log goes to the file, at run time:
+// a static interpose would bind NSLog in every process, launchd too on a retail device, where the loader is, and
+// dyld_dynamic_interpose leaves an image's pointers bound at its load as they are. So in each image outside the shared
+// cache (the app, its frameworks) its pointers to NSLog / NSLogv (__got, __auth_got) are made ours.
+static void (*real_nslogv)(id, va_list);
+static void nslog_line(id format, va_list args)
+{
+	if (busy || !format || !on()) return;
+	busy = 1;
+	@autoreleasepool {
+		id s = ((id (*)(id, SEL))objc_msgSend)((id) objc_getClass("NSString"), sel_registerName("alloc"));
+		s = ((id (*)(id, SEL, id, va_list))objc_msgSend)(s, sel_registerName("initWithFormat:arguments:"), format, args);
+		const char* t = ((const char* (*)(id, SEL))objc_msgSend)(s, sel_registerName("UTF8String"));
+		if (t) put(OS_LOG_TYPE_DEFAULT, t);
+		((void (*)(id, SEL))objc_msgSend)(s, sel_registerName("release"));
+	}
+	busy = 0;
+}
+static void d_nslogv(id format, va_list args)
+{
+	va_list copy;
+	va_copy(copy, args);
+	nslog_line(format, copy);
+	va_end(copy);
+	busy++;
+	real_nslogv(format, args);
+	busy--;
+}
+static void d_nslog(id format, ...)
+{
+	va_list a, b;
+	va_start(a, format);
+	va_copy(b, a);
+	nslog_line(format, b);
+	va_end(b);
+	busy++;
+	real_nslogv(format, a);
+	busy--;
+	va_end(a);
+}
+static void* real_nslog;
+static void nslog_section(const struct mach_header* mh, const char* seg, const char* sect)
+{
+	unsigned long size = 0;
+	void** p = (void**) getsectiondata((const struct mach_header_64*) mh, seg, sect, &size);
+	for (unsigned long i = 0; p && i < size / sizeof(void*); i++) {
+		void* to = p[i] == real_nslog ? (void*) d_nslog : p[i] == (void*) real_nslogv ? (void*) d_nslogv : NULL;
+		if (!to) continue;
+		uintptr_t page = (uintptr_t) &p[i] & ~(uintptr_t) (getpagesize() - 1);
+		if (mprotect((void*) page, getpagesize(), PROT_READ | PROT_WRITE) == 0) p[i] = to;
+	}
+}
+static void nslog_image(const struct mach_header* mh, intptr_t slide)
+{
+	(void) slide;
+	size_t size = 0;
+	const char* cache = _dyld_get_shared_cache_range(&size);
+	if (cache && (const char*) mh >= cache && (const char*) mh < cache + size) return;
+	nslog_section(mh, "__DATA_CONST", "__got");
+	nslog_section(mh, "__DATA_CONST", "__auth_got");
+	nslog_section(mh, "__DATA", "__got");
+}
+__attribute__((constructor)) static void nslog_init(void)
+{
+	if (!on()) return;
+	real_nslog = dlsym(RTLD_DEFAULT, "NSLog");
+	real_nslogv = dlsym(RTLD_DEFAULT, "NSLogv");
+	if (real_nslog && real_nslogv) _dyld_register_func_for_add_image(nslog_image);
 }
 
 // x86Sim: libtrace's _os_log_impl & co. take their caller from x30 (`mov x6, x30` before _os_log, iOS 27.2's
