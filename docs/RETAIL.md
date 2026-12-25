@@ -396,7 +396,7 @@ work on it (core `retail/guest.rs`):
   entitlements: a real iOS reads them from the signature. The builds are committed, as the simulator's are
   ([LINUX-BUILD.md](LINUX-BUILD.md)); no Apple file is.
 - **What a device can do** is one table in core, `caps.rs`: a group per set of commands (apps, spawn, settings, ax,
-  network, web_inspector, features, clock, time_zone, simulate, log, debug, tests, copies, pairing). A simulator device has them all; a
+  network, web_inspector, features, clock, simulate, log, debug, tests, copies, pairing). A simulator device has them all; a
   retail device those its guest parts serve. A command or MCP tool of a group the device lacks fails at once with exit
   3 and says why (`x86sim ui: not on a retail device yet (...)`); the hub shows a panel or a toolbar button when the
   device has its group (`caps` in `GET /api/phones`: Rotate needs simulate). Its Logs panel shows a retail device's
@@ -424,7 +424,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `erase`, `clone` | not yet | group copies: a copy of a device's overlay over its firmware is not made yet |
 | `ui`, `status_bar`, `pbcopy`, `pbpaste`, `keychain reset`, `locale` | works | through openurl in the device (devctl.m), the same answers; a new device's languages are `en` where the simulator's are `en-US`. A `status_bar` override outlives a reboot on a retail device (SystemStatus keeps it; `status_bar clear` ends it), not on a simulator |
 | `pbsync` | not yet | not tried: it needs the host's desktop clipboard (a display), which the test host had not; refused the same way on a simulator there |
-| `timezone` | not yet | group time_zone: the boot wrote the zone into `/private/var/db/timezone/localtime` (Set Automatically off in timed's preferences), and iOS showed it only at the boot after: where it keeps its zone is not known yet |
+| `timezone` | works | at once on a running device, as Settings > General > Date & Time sets it: Set Automatically off in timed (CoreTime), then tzlinkd points `/var/db/timezone/localtime` at the zone (libutil's `tzlink`; entitlements com.apple.timed, com.apple.tzlink.allow). A simulator takes its zone at the next boot; a retail device that is off is refused |
 | `pair`, `unpair`, `pair_activate`, `pair_set`, `list pairs` | not yet | CoreSimulator's pairing; a retail iPhone and watch would pair over IDS and Bluetooth, which nothing carries between two devices yet |
 | `env` | works | each step at once on a running device, as on a simulator (`show` too) |
 | `saved` | not yet | a retail device's overlay is not saved or restored yet (`saved save` not tried) |
@@ -456,7 +456,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `inspect` | not yet | group web_inspector |
 | **Apps** | | |
 | `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only |
-| `uninstall` | not yet | InstallCoordination's daemon drops the request (NSCocoaErrorDomain 4097; as root and as mobile; with the device's jetsam off too). iDroid's installer installs without installd (containermanagerd's containers, then a rebuild of LaunchServices' database), so LaunchServices will not unregister the app either; removing the bundle container (root's) and rebuilding the database does take the app away (tried with openurl as root, which the settings commands cannot be): a removal job for idroid-installd, the installer that put it there, is the way |
+| `uninstall` | works | the icon leaves the Home Screen and listapps without a restart; a system app is refused (exit 3). iDroid's installer installs without installd (the bundle in a container of containermanagerd's, then a rebuild of LaunchServices' database), and InstallCoordination drops an uninstall there (NSCocoaErrorDomain 4097), so it goes the other way: core removes the app's bundle and data containers from the device's disk (root's in the device, the host's here), then openurl rebuilds LaunchServices' database without it |
 | `launch` | works | arguments, `--env`, `--console` and `--terminate-running-process` as on the simulator (an app launched again with `--console` while it runs keeps its pid on both) |
 | `terminate`, `listapps`, `appinfo` | works | appinfo's and get_app_container's paths are the device's files through its root while it runs |
 | `get_app_container` | works | app, data and group containers |
