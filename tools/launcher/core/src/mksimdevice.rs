@@ -988,6 +988,10 @@ pub fn make(dev: &Path, jobs: &[String], env: &Env) -> Result<String> {
     // libarm64jit's log per process, inside the container; the device's translator settings (`x86sim translator`)
     sim.put("X86SIM_A64_LOG", "/private/var/tmp/x86sim-a64".into());
     sim.put("X86SIM_A64_DEVICE_CONF", dev.join("translator.conf").display().to_string());
+    // a clock that can be slowed (x86sim clock), with the device feature "clock"
+    if let Some(p) = crate::clock::boot(&dev)? {
+        sim.put("X86SIM_A64_CLOCK", p.display().to_string());
+    }
     // two glibc malloc arenas for libarm64jit's process (one per thread kept tens of MB of freed JIT metadata)
     sim.put("GLIBC_TUNABLES", ["glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=1048576"].into_iter().chain(env.val("A64_GLIBC_TUNABLES_EXTRA")).collect::<Vec<_>>().join(":"));
     sim.put("SIMFB_RING", ring.clone());

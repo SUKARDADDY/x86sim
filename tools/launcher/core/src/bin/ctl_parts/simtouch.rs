@@ -126,7 +126,7 @@ fn run(a: &[String]) -> Result<i32> {
         "button" => {
             let name = a.get(1).context("button: which one")?;
             hd.button(name, true);
-            std::thread::sleep(Duration::from_secs_f64((opt(2, 100.0)? / 1000.0).max(0.0)));
+            hd.rest(Duration::from_secs_f64((opt(2, 100.0)? / 1000.0).max(0.0)));
             hd.button(name, false);
         }
         "orientation" => {

@@ -1821,13 +1821,13 @@ pub fn touch_at(inst: &Instance, sp: Space, x: f64, y: f64, hold_ms: u64) {
     h.touch("down", nx, ny, None);
     if hold_ms > 200 {
         // a still finger keeps reporting (a digitizer does at its scan rate)
-        let end = Instant::now() + Duration::from_millis(hold_ms);
+        let end = Instant::now() + h.time(Duration::from_millis(hold_ms));
         while Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(50));
+            h.rest(Duration::from_millis(50));
             h.touch("move", nx, ny, None);
         }
     } else {
-        std::thread::sleep(Duration::from_millis(hold_ms));
+        h.rest(Duration::from_millis(hold_ms));
     }
     h.touch("up", nx, ny, None);
 }
@@ -2619,7 +2619,7 @@ pub fn key(inst: &Instance, combo: &str, action: KeyAction, after: After) -> Res
         h.key(true, u);
     }
     if let KeyAction::Press { hold_ms } = action {
-        std::thread::sleep(Duration::from_millis(hold_ms));
+        h.rest(Duration::from_millis(hold_ms));
     }
     if action != KeyAction::Down {
         h.key(false, u);

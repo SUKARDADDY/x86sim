@@ -6,6 +6,7 @@ use x86sim_core::ax::{self, After, SnapOpts};
 use x86sim_core::instance;
 mod bgtask;
 mod capture;
+mod clock;
 mod compare;
 mod documents;
 mod gpu;
@@ -50,7 +51,7 @@ pub fn main(args: Vec<String>) -> std::process::ExitCode {
 fn run(mut args: Vec<String>) -> Result<()> {
     // the commands with options of their own (x86sim net ...)
     let first = if matches!(args.first().map(String::as_str), Some("--phone" | "-p")) { 2 } else { 0 };
-    if let Some(sub) = args.get(first).filter(|c| matches!(c.as_str(), "compare" | "net" | "documents" | "capture" | "translator" | "ps" | "gpu" | "motion" | "bgtask")).cloned() {
+    if let Some(sub) = args.get(first).filter(|c| matches!(c.as_str(), "compare" | "net" | "documents" | "capture" | "translator" | "ps" | "gpu" | "motion" | "clock" | "bgtask")).cloned() {
         let phone = (first == 2).then(|| args[1].clone());
         let rest = args.split_off(first + 1);
         let device = || pick(phone.as_deref());
@@ -59,6 +60,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             "capture" => capture::run(device, rest),
             "net" => net::run(&device()?, rest),
             "motion" => motion::run(&device()?, rest),
+            "clock" => clock::run(&device()?, rest),
             "bgtask" => bgtask::run(&device()?, rest),
             "documents" => documents::run(&device()?, rest),
             "translator" => translator::run(&device()?, rest),

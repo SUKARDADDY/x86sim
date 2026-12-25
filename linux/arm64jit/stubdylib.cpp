@@ -344,6 +344,7 @@ StubLib build_stub_dylib(const std::string &install, const std::vector<std::stri
         if (!native && (h == h_generic || h == h_generic_bool || h == h_variadic)) h = h_missing;
         if (h == h_missing) nmissing++;
         u32 idx = add_thunk(name, h, native, nfixed);
+        clock_wrap(idx);
         code.push_back(0); code.push_back(0);
         emit_stub(&code[code.size() - 2], idx);
         entries.push_back({name, 0, at}); nfunc++;

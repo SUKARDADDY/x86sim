@@ -939,6 +939,7 @@ static void h_tb_kevent(GuestThread &t, u32 i) {
 // 8 processes (its event log: the same EVFILT_TIMER idents ~400k times a second). Converted in place after the
 // callback (the list is the thread's own buffer; Darling finds it again by its address).
 void tb_convert_qos_changes(void *list, int n) {
+    clock_qos_changes(list, n);
     constexpr int16_t kTimer = -7;
     constexpr uint32_t kMachTime = 0x100, kLeeway = 0x10;
     for (int k = 0; list && k < n; k++) {
