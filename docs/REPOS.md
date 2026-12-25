@@ -423,6 +423,20 @@ as on v0.20.0), Settings, Calendar, Maps, Photos and Safari draw, and darling-xn
 phone says ok four times. libkqueue's `test/run-proc-track-host.sh` hangs: upstream's newer test expects EV_ADD|EV_ENABLE
 on an existing knote to modify it (upstream's kevent_copyin_one does), ours only enables it (timers excepted).
 
+
+### Non-root mode after the sync of 2026-12-25
+
+The sync broke Darling's non-root mode (no user or PID namespaces; reported by SUKARDADDY, #924-#926): the system
+launchd's jobs inherited `DARLING_NONROOT`, so the per-user launchd that upstream's launchd now starts took itself for
+the system launchd. It bootstrapped the system domain again (`darling shell` never returned) and, at its exit, sent
+SIGTERM to every "stray" in /proc, which without a PID namespace is every process of the user: a `darling shutdown`
+ended the user's whole session. Fixed in launchd (darling): the jobs do not inherit the role, and without a PID namespace
+launchd kills no strays. Older than the sync and fixed with it: a guest's `kill(-1)`, `kill(0)` and killpg went to the
+host's processes; libsystem_kernel now sends them through darlingserver's `signal_container`, which signals the
+container's own processes in non-root mode only. `tests/cli/nonroot-shell.sh` (a step of the AppImage build) checks
+`darling shell` and that a bystander survives a guest's `kill -9 -1` and the shutdown. Never run non-root mode on a
+machine you care about outside a PID namespace of its own while testing a Darling change (the script refuses to).
+
 ### metal2vulkan iDroid series and upstream sync 2026-12-21
 
 x86sim/metal2vulkan's `x86sim` took two merges (pin 247155721 -> e863e8072):
