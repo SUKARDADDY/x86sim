@@ -36,12 +36,16 @@ pub(crate) fn recorded_server(prefix: &Path) -> Option<u32> {
 /// (a64testprefix) and every phone boot or stop killed them, mid-build, and once while one was starting that
 /// container, which left its darlingserver without .init.pid: every AOT build after it refused to start (2026-11-29).
 /// A launcher whose environment cannot be read (a setuid one) is matched as before.
+/// In nonroot and userns mode bin/darling is a script (darling-nonroot.sh, darling-userns.sh) that execs Darling's
+/// launcher by another path, so that one is known by its name. By the path alone it was there only while the script ran:
+/// a boot that saw the script took its end for the launcher's, and stopped a container that was still setting up its
+/// prefix.
 pub fn launchers(darling: &Path, dev: &Path, st: &Path, prefix: &Path) -> Vec<u32> {
     let (dev, st, darling) = (format!("{}/", dev.display()), format!("{}/", st.display()), darling.to_string_lossy());
     Proc::all()
         .filter(|p| {
             let argv = p.argv();
-            if !argv.iter().any(|a| *a == darling) {
+            if !argv.iter().any(|a| *a == darling) && p.comm() != "darling" {
                 return false;
             }
             if argv.iter().any(|a| a.contains(&dev) || a.contains(&st)) {
@@ -413,6 +417,13 @@ mod tests {
         let builder = launcher(Some(&test), &s(&["shell", "env", "HOME=/Volumes/SystemRoot/x/a64home", "/x/aotbuilder"]));
         let noenv = launcher(None, &a64home);
         launcher(Some(&t.join("a64prefix-other")), &s(&["shell", "sh", "-c", &format!("cat {}/devices/other/sim.env", t.display())]));
+        // nonroot mode: the launcher the script at `darling` execs, by its own path
+        std::fs::create_dir_all(t.join("real")).unwrap();
+        let real = t.join("real/darling");
+        std::os::unix::fs::symlink("/bin/sh", &real).unwrap();
+        let nonroot = Command::new(&real).args(["-c", "while :; do sleep 0.2; done", "shell"]).arg(format!("{}/simhost.cmd", st.display())).env("DPREFIX", &phone).stdout(Stdio::null()).spawn().unwrap();
+        let p4 = nonroot.id();
+        kids.push(nonroot);
         std::thread::sleep(Duration::from_millis(300));
         let sorted = |mut v: Vec<u32>| {
             v.sort();
@@ -423,7 +434,8 @@ mod tests {
             let _ = k.kill();
             let _ = k.wait();
         }
-        assert_eq!(got.0, sorted(vec![p1, p2, p3, noenv]), "a phone's stop");
+        let _ = std::fs::remove_dir_all(&t);
+        assert_eq!(got.0, sorted(vec![p1, p2, p3, p4, noenv]), "a phone's stop");
         assert_eq!(got.1, sorted(vec![builder, noenv]), "the test prefix");
     }
 
