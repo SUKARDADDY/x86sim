@@ -27,7 +27,7 @@ inputs() { case $1 in
 	launcher) echo $SELF tools/launcher cli/libexec/arm64/features-def.json build/release/x86sim.desktop build/release/x86sim.png \
 		build/release/build.sh ;;
 	retail) echo $SELF external/idroid external/dynarmic external/metal2vulkan build/retail.sh build/release/build.sh build/release/deps-ubuntu.sh ;;
-	lavapipe) echo $SELF build/lavapipe.sh build/release/build.sh build/release/deps-ubuntu.sh ;;
+	lavapipe) echo $SELF build/lavapipe.sh build/lavapipe-check.c build/release/build.sh build/release/deps-ubuntu.sh ;;
 	vrooom) echo $SELF build/vrooom.sh build/release/build.sh ;;
 	dscbuilder) echo $SELF linux/dsc-builder build/dsc-builder.sh build/release/build.sh build/release/deps-ubuntu.sh ;;
 	*) echo "ci: unknown component $1" >&2; exit 1 ;;

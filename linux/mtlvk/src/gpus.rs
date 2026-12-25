@@ -91,7 +91,7 @@ pub fn want() -> String {
     }
 }
 
-/// A software driver that comes with x86Sim, by its manifest: "lavapipe/lvp_icd.json" (build/lavapipe.sh: Mesa's CPU
+/// A software driver that comes with x86Sim, by its manifest: "lavapipe/x86sim_lvp_icd.json" (build/lavapipe.sh: Mesa's CPU
 /// Vulkan driver with LLVM linked in, and a copy of the Vulkan loader) or "vrooom/vrooom_icd.json" (build/vrooom.sh),
 /// under `<mtlvk's dir>/..`, which is linux/mtlvk/target in a checkout and in an AppImage's payload
 fn bundled(manifest: &str) -> Option<std::path::PathBuf> {
@@ -113,9 +113,13 @@ fn system_lavapipe() -> bool {
     dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("lvp_icd"))
 }
 
+/// The manifest of the lavapipe that comes with x86Sim. Its name is not the distribution's (lvp_icd.json,
+/// lvp_icd.x86_64.json), so the loader can be told to leave theirs out by name and keep ours
+const OWN_LAVAPIPE: &str = "x86sim_lvp_icd.json";
+
 /// A software Vulkan driver's manifest to add to the loader's search: MTLVK_LAVAPIPE_ICD, else
-/// $XDG_DATA_HOME/x86sim/lavapipe/lvp_icd.json (a user's own unpacked lavapipe), else, when the distribution has none
-/// installed (the loader finds that one itself, and two would list the CPU twice), the one that comes with x86Sim.
+/// $XDG_DATA_HOME/x86sim/lavapipe/lvp_icd.json (a user's own unpacked lavapipe), else the one that comes with x86Sim,
+/// also when the distribution has one (`prefer_own_lavapipe`)
 fn lavapipe_icd() -> Option<String> {
     if let Some(p) = std::env::var_os("MTLVK_LAVAPIPE_ICD").filter(|p| !p.is_empty()) {
         return Some(p.to_string_lossy().into_owned());
@@ -123,10 +127,28 @@ fn lavapipe_icd() -> Option<String> {
     if let Some(p) = data_home().map(|d| d.join("x86sim/lavapipe/lvp_icd.json")).filter(|p| p.exists()) {
         return Some(p.to_string_lossy().into_owned());
     }
-    if system_lavapipe() {
-        return None;
+    bundled(&format!("lavapipe/{OWN_LAVAPIPE}")).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// When ours is the lavapipe to use and the distribution has one too: the loader leaves the distribution's out
+/// (VK_LOADER_DRIVERS_DISABLE, by manifest name; loaders before 1.3.234 ignore it and list the CPU twice) and loads
+/// ours, for every choice, as it loaded theirs for every choice before. Ours is built with an LLVM that is checked
+/// against x86sim#905 (LLVM 20, which Ubuntu 24.04's Mesa uses, drew no SwiftUI path fills in one winding direction).
+fn prefer_own_lavapipe() {
+    let Some(icd) = lavapipe_icd().filter(|p| p.ends_with(OWN_LAVAPIPE)) else { return };
+    if !system_lavapipe() {
+        return;
     }
-    bundled("lavapipe/lvp_icd.json").map(|p| p.to_string_lossy().into_owned())
+    let mut v = std::env::var("VK_LOADER_DRIVERS_DISABLE").unwrap_or_default();
+    if !v.split(',').any(|p| p == "lvp_icd*") {
+        if !v.is_empty() {
+            v.push(',');
+        }
+        v.push_str("lvp_icd*");
+        // main's first steps, before any other thread starts
+        std::env::set_var("VK_LOADER_DRIVERS_DISABLE", v);
+    }
+    add_driver(Some(icd));
 }
 
 /// A host with no Vulkan loader at all (a server, a container): load the copy beside the bundled lavapipe, so the
@@ -146,8 +168,9 @@ fn ensure_loader() {
 }
 
 /// Before the Vulkan instance: let the loader also find a lavapipe that is not installed system-wide, and vrooom, when
-/// the list or that device is wanted (a GPU choice loads neither)
+/// the list or that device is wanted (a GPU choice loads neither, but ours instead of a distribution's, as above)
 pub fn prepare_loader(listing: bool) {
+    prefer_own_lavapipe();
     let want = want();
     let vrooom = want.to_ascii_lowercase().contains(VROOOM);
     if !(listing || want == "cpu" || vrooom) {
