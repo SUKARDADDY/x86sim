@@ -74,7 +74,8 @@ daemons and the sound driver are iOS and macOS programs that x86Sim does not bui
 are taken from iDroid's release APK, pinned by its sha256 in build/retail.sh, and built by iDroid's CI from the tag of
 that release (`licenses/idroid-guest-SOURCE` says where). All of it is GPL-3.0-or-later (iDroid) or GPL-2.0-or-later
 OR LGPL-3.0-or-later (reims-vgpu); `licenses/` has the texts, [NOTICE](../NOTICE) the sources. Together about 16 MB
-more in the download.
+more in the download. x86Sim's own guest parts ([below](#x86sims-guest-parts): openurl, libsimshim's loading part, libsimax,
+built for real iOS; about 1 MB) are in its `host/`, as the simulator's are.
 
 ## How it fits
 
