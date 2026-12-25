@@ -84,7 +84,13 @@ impl Cap {
 
 /// Why `inst` cannot do `cap`: None when it can
 pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
-    inst.retail.as_ref().and_then(|_| cap.retail_lacks())
+    inst.retail.as_ref()?;
+    match cap {
+        // x86Sim's guest parts go into an iPhone's or iPad's root only (retail::guest): a Mac, Apple TV, Watch or
+        // HomeView has none of them, built or not
+        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
+        _ => cap.retail_lacks(),
+    }
 }
 
 /// What `inst` can do, by name (the hub's page shows a panel for each)
@@ -176,5 +182,17 @@ mod tests {
         assert_eq!(of_command("log", &v("show --last 5m")), Some(Cap::Log));
         assert_eq!(of_command("type", &v("hello --into id:name")), Some(Cap::Ax));
         assert_eq!(of_command("device", &v("list")), None);
+    }
+
+    #[test]
+    fn a_retail_mac_has_none_of_the_guest_parts_groups() {
+        let t = crate::dev::testutil::tmp("caps-retail-mac");
+        std::fs::write(t.join(crate::retail::MARKER), r#"{"firmware": "MacBookAir10-1_27.3.1_26C91"}"#).unwrap();
+        let mac = crate::instance::load(&t);
+        for c in [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax] {
+            assert!(lacks(&mac, c).is_some_and(|why| why.contains("iPhone")), "{c:?}");
+        }
+        assert_eq!(lacks(&mac, Cap::Log), Cap::Log.retail_lacks());
+        std::fs::remove_dir_all(t).unwrap();
     }
 }
