@@ -999,7 +999,12 @@ GuestThread::GuestThread() {
     if (stub_fixed_address("/usr/lib/system/libsystem_kernel.dylib")) {
         c.persist_svc_lo = kStubBase;
         c.persist_svc_hi = kStubBase + 3 * kStubSlot;
+        c.no_flags_returned[0] = {kStubBase, kStubBase + 3 * kStubSlot};
     }
+    // Perf 25: the code that was checked for functions which return the flags of a compare that they branched on: these stub
+    // dylibs, the dyld cache (placed files start at 0x2ac000000) and dyld_sim. Not an app's or its frameworks': Dart has one.
+    c.no_flags_returned[1] = {0x180000000ull, 0x2ac000000ull};
+    if (const Placement *p = placement_find("/usr/lib/dyld_sim")) c.no_flags_returned[2] = {p->addr, p->addr + p->slot};
     // #676: pointer authentication as an arm64 (not arm64e) process has it on Apple silicon (tests/arm64/pauth.c on
     // an M1): the IA/IB/DA/DB keys are off, so PAC*/AUT* leave the pointer unchanged and RETAA, BRAA, BLRAA, LDRAA act
     // as their plain forms; XPAC* strip bits 47 and up (XPACD keeps the top byte: data addresses ignore it); PACGA

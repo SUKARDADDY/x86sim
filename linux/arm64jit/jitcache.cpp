@@ -98,6 +98,9 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //        ISHLD / ISHST emit nothing and DMB ISH is lock or, 64-bit ADD / SUB / CMP take imm32 operands, CSEL / CSET on
 //        the live host flags, CBZ / TBZ branch on the flag alone, 32-bit zero-extensions skipped when already zero
 //        (0x49 is #264's raw svc)
+//   0x58 Perf 25: ccmp jumps over its compare; an address with an index, or near a constant a register holds, is one operand;
+//        more compares found whose flags nothing reads; rbit and clz are one tzcnt; a link that is not linked tries the
+//        small dispatch table first
 //   0x57 the string functions of guestlibc.cpp take 16 bytes at a time
 //   0x56 a register lost in UCVTF of an X register to an S one (#868), CLREX ends a reservation
 //   0x55 Perf 24: a small dispatch table in front of the large one; pinned registers read and written in place; a block of an
@@ -142,7 +145,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x00000057ull;
+constexpr u64 kCodegenVersion = 0x00000058ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).
