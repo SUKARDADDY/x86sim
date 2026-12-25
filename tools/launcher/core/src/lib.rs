@@ -132,6 +132,8 @@ pub mod mcpres;
 /// A folder made the same as another in place, only what differs written (a pool member's reset without reflinks)
 pub mod mirror;
 pub mod mksimdevice;
+/// Frames with their times on ffmpeg's stdin (io recordVideo)
+pub mod mkv;
 /// CoreMotion's sensors for apps (host/simmotion): constant samples and recordings apps read
 pub mod motion;
 /// Background work for apps (host/simbg): BGTaskScheduler tasks on demand, content-available pushes

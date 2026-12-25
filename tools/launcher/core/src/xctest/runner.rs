@@ -96,7 +96,7 @@ impl Recorder {
         let (stop, ring, out) = (Arc::new(AtomicBool::new(false)), self.ring.clone(), path.clone());
         let s2 = stop.clone();
         let h = std::thread::spawn(move || {
-            let o = crate::simctl::Record { fps: 30, ..Default::default() };
+            let o = crate::simctl::Record { codec: "h264".into(), secs: None };
             let _ = crate::simctl::record(&ring, &out, &o, &|| s2.load(Relaxed), &mut |_| {});
         });
         self.cur = Some((stop, h, key, path));
