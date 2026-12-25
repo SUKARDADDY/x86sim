@@ -224,7 +224,25 @@ pub fn install_at(dev: &Path, input: &str) -> Result<Installed> {
 /// so an uninstall writes no new image.
 pub fn uninstall_at(dev: &Path, bundle_id: &str) -> Result<String> {
     crate::simctl::need_booted(&Dev::new(dev))?;
+    if crate::retail::is_retail(dev) {
+        retail_remove(dev, bundle_id)?;
+    }
     line_request(&crate::devlife::data(dev), &format!("uninstall {bundle_id}"), |l| l.starts_with(&format!("uninstall {bundle_id}:")), 60)
+}
+
+/// A retail device's app out of its disk before openurl's uninstall rebuilds LaunchServices without it (host/openurl
+/// own.m): its bundle and data containers, root's in the device and the host's here. Only a user app, by the paths the
+/// device itself answers with.
+fn retail_remove(dev: &Path, bundle_id: &str) -> Result<()> {
+    let app = crate::simctl::app_info(&Dev::new(dev), bundle_id)?;
+    anyhow::ensure!(app["ApplicationType"] == "User", crate::exit::fail(3, format!("{bundle_id} is not an installed user app")));
+    let bundle = crate::devlife::host_path(dev, app["Path"].as_str().unwrap_or(""));
+    let container = bundle.parent().filter(|c| c.parent().is_some_and(|p| p.ends_with("containers/Bundle/Application"))).context("the app's bundle container")?;
+    std::fs::remove_dir_all(container).with_context(|| format!("{}", container.display()))?;
+    if let Some(d) = app["DataContainer"].as_str().filter(|d| !d.is_empty()) {
+        let _ = std::fs::remove_dir_all(crate::devlife::host_path(dev, d.trim_start_matches("file://")));
+    }
+    Ok(())
 }
 
 /// Installs an app on a running phone (install_at)

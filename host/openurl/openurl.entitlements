@@ -79,5 +79,9 @@
 	<true/>
 	<key>com.apple.private.security.delete.all</key>
 	<true/>
+	<key>com.apple.timed</key>
+	<true/>
+	<key>com.apple.tzlink.allow</key>
+	<true/>
 </dict>
 </plist>
