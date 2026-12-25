@@ -12,11 +12,12 @@
 #include <sys/uio.h>
 #include <unistd.h>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // Bump with every change to what dyld_sim_patches() writes or dyld_scan_read_code() answers: the launcher keys the AOT
 // image's dyld_sim chunk by it (tools/launcher key.rs, discover.rs), so an update translates that chunk again.
-extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 4;
+extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 5;
 
 namespace a64 {
 
@@ -65,7 +66,8 @@ static const uint32_t kCodeSection[] = {
 // Apple's: the block 34 words behind the function's start
 constexpr uint32_t kCodeSectionBlockSig[] = {0xf9401c28u, 0xf9401409u, 0xeb09011fu, 0x540001e8u, 0xf940202au, 0x8b080148u, 0xeb08013fu, 0x54000162u,
                                              0xb9402c28u, 0x52808009u, 0x72b00009u, 0x6a09011fu};
-constexpr u64 kTriePad = 0x5b100, kStringPad = 0x5b400, kSectionPad = 0x5b600;  // __unwind_info ends at 0x5914c, __TEXT at 0x5c000
+// Where our routines go, before the end of dyld_sim's __TEXT: 0x5c000 in iOS 27.2 (its last section ends at 0x5914c), 0x50000 in iOS 26.5
+constexpr u64 kTriePad = 0xf00, kStringPad = 0xc00, kSectionPad = 0xa00;
 
 // Speed 28: the loaded-image scans themselves. JustInTimeLoader::loadDependents (one per dependent path) and
 // Loader::getLoader (one per path variant) walk the whole loaded-loader vector calling Loader::matchesPath on each:
@@ -584,9 +586,27 @@ static void patch_overridden(u64 slide) {
     patch_found("dyld_sim some_image_overridden", false);
 }
 
-// Puts `code` at `pad` (zero padding at the end of __TEXT) and a branch to it at the function that starts `before` words in front of `sig`.
+// The end of the last section in dyld_sim's __TEXT and of __TEXT itself (it is linked at 0): zero padding lies between them
+static std::pair<u64, u64> text_padding(u64 slide) {
+    auto *h = (const mach_header_64 *)slide;
+    auto *lc = (const load_command *)(h + 1);
+    for (uint32_t i = 0; i < h->ncmds; i++, lc = (const load_command *)((const char *)lc + lc->cmdsize)) {
+        auto *seg = (const segment_command_64 *)lc;
+        if (lc->cmd != LC_SEGMENT_64 || strncmp(seg->segname, "__TEXT", 16)) continue;
+        auto *sect = (const section_64 *)(seg + 1);
+        u64 used = 0;
+        for (uint32_t k = 0; k < seg->nsects; k++) used = std::max(used, sect[k].addr + sect[k].size);
+        return {used, seg->vmsize};
+    }
+    return {};
+}
+
+// Puts `code` `from_end` bytes before the end of __TEXT, in its padding, and a branch to it at the function that starts `before` words in front of `sig`.
 // Code that ends in the function's first instruction and an empty word goes on in the function there
-template <size_t N, size_t M> static void replace_function(u64 slide, const char *what, const uint32_t (&sig)[M], const uint32_t (&code)[N], u64 pad, size_t before = 0) {
+template <size_t N, size_t M> static void replace_function(u64 slide, const char *what, const uint32_t (&sig)[M], const uint32_t (&code)[N], u64 from_end, size_t before = 0) {
+    const auto [used, end] = text_padding(slide);
+    if (end < used + from_end || from_end < sizeof code) return logf("%s: no room at the end of __TEXT; not replaced", what);
+    const u64 pad = end - from_end;
     auto *to = (uint32_t *)(slide + pad);
     for (size_t i = 0; i < N; i++)
         if (to[i]) return logf("%s: __TEXT padding in use; not replaced", what);
@@ -623,8 +643,8 @@ void dyld_sim_patches(u64 slide) {
     if (const char *e = getenv("X86SIM_A64_DYLD_ROUTINES"); !e || atoi(e) != 0) {
         replace_function(slide, "dyld_sim trie lookup", kTrieFindSig, kTrieFind, kTriePad);
         replace_function(slide, "dyld_sim strlen", kStrlenSig, kStrlen, kStringPad);
-        replace_function(slide, "dyld_sim strnlen", kStrnlenSig, kStrnlen, kStringPad + sizeof kStrlen);
-        replace_function(slide, "dyld_sim memcmp", kMemcmpSig, kMemcmp, kStringPad + sizeof kStrlen + sizeof kStrnlen);
+        replace_function(slide, "dyld_sim strnlen", kStrnlenSig, kStrnlen, kStringPad - sizeof kStrlen);
+        replace_function(slide, "dyld_sim memcmp", kMemcmpSig, kMemcmp, kStringPad - sizeof kStrlen - sizeof kStrnlen);
         replace_function(slide, "dyld_sim code section lookup", kCodeSectionBlockSig, kCodeSection, kSectionPad, 34);
     }
 }
