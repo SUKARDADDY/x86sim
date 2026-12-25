@@ -93,7 +93,7 @@ Inside libarm64jit (`linux/arm64jit`):
 - `dyldsim.cpp`: native shortcuts applied to `dyld_sim` before it runs. Like every place in Apple's code that x86sim replaces
   or steps into, they are found by their code. `tests/arm64/patches.sh` prints which ones each installed runtime has: run it
   when a new runtime comes out (`X86SIM_A64_PATCHES=1` logs them for one process).
-  `X86SIM_A64_DYLD_ROUTINES=0` keeps only Apple's trie and string routines (ours: `dyldsim.s`, `guest_strings.h`);
+  `X86SIM_A64_DYLD_ROUTINES=0` keeps Apple's trie, string and code section routines (ours: `dyldsim.s`, `guest_strings.h`);
   `X86SIM_A64_DYLD_SCAN_VERIFY=1` also walks the loaded libraries that the scan index skips and logs a match among them.
 - `atlas.cpp`: the compact image info ("atlas") a Mac's host dyld keeps for every process, written for
   `task_info(TASK_DYLD_INFO)` and dyld_sim's own struct, so Dyld.framework and CoreSymbolication find the process's
