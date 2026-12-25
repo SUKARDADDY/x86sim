@@ -22,6 +22,8 @@ use crate::now;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tracing::info;
@@ -42,6 +44,8 @@ const LAUNCH_MAX: f64 = 900.0;
 const NS_KEEP: f64 = 60.0;
 /// #308: a sweep of every process on the host at least this often; the ones between read the container's cgroup
 const FULL_EVERY: f64 = 30.0;
+/// How often stale mark files left by exited guest processes are pruned
+const MARK_GC_EVERY: f64 = 60.0;
 const VIEW: &str = "/Volumes/SystemRoot";
 
 /// daemons every app launch / the home screen talks to
@@ -120,6 +124,8 @@ pub trait World {
     fn procs(&mut self) -> Procs;
     /// the suspended (false) or jetsam (true) marks
     fn marks(&mut self, jetsam: bool) -> Marks;
+    /// periodically unlink stale mark files whose pid is not in `live`
+    fn prune_marks(&mut self, _live: &HashSet<i64>, _now: f64) {}
     fn ask_front(&mut self, pids: &[i64]);
     /// openurl's last answer (None: none, or stale)
     fn front_state(&mut self) -> Option<Front>;
@@ -273,34 +279,69 @@ impl Config {
     }
 }
 
+/// Parse one X86SIM_JETSAM_<knob> value, rejecting NaN, infinities, and negatives.
+fn parse_knob(k: &str, v: Option<&str>, default: f64) -> anyhow::Result<f64> {
+    v.map_or(Ok(default), |v| v.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).ok_or(()))
+        .map_err(|_| anyhow::anyhow!("X86SIM_JETSAM_{k}={v:?}: not a non-negative finite number"))
+}
+
 /// X86SIM_JETSAM_<knob>s over their defaults
 fn knobs() -> anyhow::Result<HashMap<&'static str, f64>> {
     let mut knobs = HashMap::new();
     for (k, d) in KNOBS {
         let v = env(&format!("X86SIM_JETSAM_{k}"));
-        knobs.insert(k, v.as_deref().map_or(Ok(d), |v| v.trim().parse()).map_err(|_| anyhow::anyhow!("X86SIM_JETSAM_{k}={v:?}: not a number"))?);
+        knobs.insert(k, parse_knob(k, v.as_deref(), d)?);
     }
     Ok(knobs)
 }
 
+/// Reads one regular mark file (`<d>/<pid>`), refusing symlinks and special files (FIFOs, sockets, dirs).
+fn read_one_mark(p: &Path, fields: bool) -> Option<(f64, Vec<i64>)> {
+    if !fields {
+        let meta = std::fs::symlink_metadata(p).ok()?;
+        if !meta.file_type().is_file() {
+            return None;
+        }
+        return Some((crate::secs(meta.modified().ok()?), vec![]));
+    }
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(p).ok()?;
+    let meta = f.metadata().ok()?;
+    if !meta.file_type().is_file() || meta.len() > 4096 {
+        return None;
+    }
+    let mt = crate::secs(meta.modified().ok()?);
+    let mut buf = Vec::with_capacity(128);
+    f.take(4096).read_to_end(&mut buf).ok()?;
+    let text = std::str::from_utf8(&buf).ok()?;
+    let nums = text.split_whitespace().map(str::parse).collect::<Result<Vec<i64>, _>>().ok()?;
+    Some((mt, nums))
+}
 
 /// A marks directory: pid -> (mtime, the numbers in the file when `fields`)
 pub fn read_marks(d: &Path, fields: bool) -> Marks {
     let mark = |e: std::fs::DirEntry| {
         let pid = e.file_name().to_string_lossy().parse::<i64>().ok()?;
-        let mt = crate::fsx::mtime_secs(&e.path())?;
-        let nums = if fields { std::fs::read_to_string(e.path()).ok()?.split_whitespace().map(str::parse).collect::<Result<_, _>>().ok()? } else { vec![] };
-        Some((pid, (mt, nums)))
+        Some((pid, read_one_mark(&e.path(), fields)?))
     };
     std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(mark).collect()
 }
 
-/// Removes a marks directory's files of pids not in `live` (all the container's processes): nothing else does before
-/// the next boot, and every sweep reads them all. One written in the last NS_KEEP s may be a newer process's.
-fn prune_marks(d: &Path, live: &IndexMap<i64, Proc>, now: f64) {
-    for (pid, (mt, _)) in read_marks(d, false) {
-        if !live.contains_key(&pid) && now - mt > NS_KEEP {
-            let _ = std::fs::remove_file(d.join(pid.to_string()));
+/// Removes a marks directory's regular numeric files of pids not in `live` whose mtime is older than NS_KEEP s
+/// (one written in the last NS_KEEP s may belong to a newly-spawning process; symlinks and special files are skipped).
+fn prune_marks(d: &Path, live: &HashSet<i64>, now: f64) {
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let Ok(pid) = e.file_name().to_string_lossy().parse::<i64>() else { continue };
+        if live.contains(&pid) {
+            continue;
+        }
+        let path = e.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let Ok(mt) = meta.modified().map(crate::secs) else { continue };
+        if now - mt > NS_KEEP {
+            let _ = std::fs::remove_file(&path);
         }
     }
 }
@@ -347,8 +388,8 @@ pub fn front_state(path: &Path, newer_than: f64) -> Option<Front> {
 
 /// The memory in a cgroup that only a kill or swap frees, and its cap (None: it has none), MB
 fn used_of_cap(cg: &Path) -> Option<(f64, f64)> {
-    let max: f64 = crate::fsx::read(&cg.join("memory.max")).trim().parse().ok()?;
-    let stat = crate::fsx::read(&cg.join("memory.stat"));
+    let max: f64 = crate::fsx::read_small_text(cg.join("memory.max"))?.trim().parse().ok()?;
+    let stat = crate::fsx::read_small_text(cg.join("memory.stat")).unwrap_or_default();
     let used: f64 = stat.lines().filter_map(|l| l.strip_prefix("anon ").or(l.strip_prefix("shmem "))?.parse::<f64>().ok()).sum();
     Some((used / 1048576.0, max / 1048576.0))
 }
@@ -400,6 +441,7 @@ pub struct Live {
     /// the container's darlingserver (container_ns_scan), whose cgroup that is
     server: Option<String>,
     full_t: f64,
+    gc_t: f64,
     /// the container was not found past the first NS_KEEP s (logged once)
     ns_missing: bool,
     /// `roomy`'s last answer and how many caps it saw (logged when either changes)
@@ -410,7 +452,7 @@ impl Live {
     pub fn new(cfg: Config, start: f64) -> Live {
         let up: f64 = std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split_whitespace().next()?.parse().ok()).unwrap_or(0.0);
         let clk = crate::boot::proc::hz();
-        Live { cfg, boot: now() - up, clk, start, ns: None, ns_t: 0.0, cg: None, server: None, full_t: 0.0, ns_missing: false, room: None }
+        Live { cfg, boot: now() - up, clk, start, ns: None, ns_t: 0.0, cg: None, server: None, full_t: 0.0, gc_t: 0.0, ns_missing: false, room: None }
     }
 
     /// The pid namespace of this prefix's container (most of its darlingserver's children are in it: several phones'
@@ -523,12 +565,12 @@ impl World for Live {
             if full {
                 seen.push(p.clone());
             }
-            let Ok(status) = std::fs::read_to_string(format!("/proc/{p}/status")) else { continue };
+            let Some(status) = crate::fsx::read_small_text(format!("/proc/{p}/status")) else { continue };
             let ns: Vec<&str> = status.lines().find_map(|l| l.strip_prefix("NSpid:")).map(|l| l.split_whitespace().collect()).unwrap_or_default();
             if ns.len() < 2 {
                 continue;
             }
-            let Ok(cmd) = std::fs::read(format!("/proc/{p}/cmdline")) else { continue };
+            let Some(cmd) = crate::fsx::read_small(format!("/proc/{p}/cmdline")) else { continue };
             let exe = String::from_utf8_lossy(cmd.split(|&b| b == 0).next().unwrap_or(&[])).into_owned();
             // a zombie is not a process to reclaim (its empty cmdline once had "" killed every 2 s)
             let Some(st) = p.parse().ok().and_then(|pid| crate::boot::proc::Proc(pid).stat()).filter(|s| !s.gone()) else { continue };
@@ -538,18 +580,21 @@ impl World for Live {
         }
         if full {
             self.check_cgroup(&seen);
-            // (none at all: the container went, and the next one's marks are not this list's to judge)
-            if !out.is_empty() {
-                let t = now();
-                prune_marks(&self.cfg.dir, &out, t);
-                prune_marks(&self.cfg.jdir, &out, t);
-            }
         }
         out.into_iter().collect()
     }
 
     fn marks(&mut self, jetsam: bool) -> Marks {
         read_marks(if jetsam { &self.cfg.jdir } else { &self.cfg.dir }, jetsam)
+    }
+
+    fn prune_marks(&mut self, live: &HashSet<i64>, now: f64) {
+        if self.gc_t != 0.0 && now - self.gc_t < MARK_GC_EVERY {
+            return;
+        }
+        self.gc_t = now;
+        prune_marks(&self.cfg.dir, live, now);
+        prune_marks(&self.cfg.jdir, live, now);
     }
 
     fn ask_front(&mut self, pids: &[i64]) {
@@ -605,6 +650,7 @@ pub struct Retail {
     exe: PathBuf,
     boot: f64,
     clk: f64,
+    gc_t: f64,
 }
 
 impl Retail {
@@ -612,7 +658,7 @@ impl Retail {
         let up: f64 = std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split_whitespace().next()?.parse().ok()).unwrap_or(0.0);
         // SAFETY: sysconf has no preconditions
         let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
-        Retail { cfg, cg, exe: dir.join("exe"), boot: now() - up, clk }
+        Retail { cfg, cg, exe: dir.join("exe"), boot: now() - up, clk, gc_t: 0.0 }
     }
 
     fn in_cgroup(&self, lpid: i64) -> bool {
@@ -628,7 +674,7 @@ impl World for Retail {
     fn procs(&mut self) -> Procs {
         let mut out = vec![];
         for p in crate::oom::cgroup_pids(&self.cg).unwrap_or_default() {
-            let Ok(status) = std::fs::read_to_string(format!("/proc/{p}/status")) else { continue };
+            let Some(status) = crate::fsx::read_small_text(format!("/proc/{p}/status")) else { continue };
             let Some(dpid) = status.lines().find_map(|l| l.strip_prefix("NSpid:")).and_then(|l| l.split_whitespace().last()?.parse::<i64>().ok()) else { continue };
             let Some(st) = crate::boot::proc::Proc(p).stat().filter(|s| !s.gone()) else { continue };
             let start = self.boot + st.start as f64 / self.clk;
@@ -646,6 +692,16 @@ impl World for Retail {
 
     fn marks(&mut self, jetsam: bool) -> Marks {
         read_marks(if jetsam { &self.cfg.jdir } else { &self.cfg.dir }, jetsam)
+    }
+
+    fn prune_marks(&mut self, live: &HashSet<i64>, now: f64) {
+        if self.gc_t != 0.0 && now - self.gc_t < MARK_GC_EVERY {
+            return;
+        }
+        self.gc_t = now;
+        prune_marks(&self.cfg.dir, live, now);
+        prune_marks(&self.cfg.jdir, live, now);
+        prune_marks(&self.exe, live, now);
     }
 
     fn ask_front(&mut self, _: &[i64]) {}
@@ -912,6 +968,10 @@ impl Jetsam {
     pub fn sweep(&mut self, w: &mut dyn World, verbose: bool, status: bool) -> Vec<i64> {
         let now = w.now();
         let (susp, js, procs) = (w.marks(false), w.marks(true), w.procs());
+        if !status && !procs.is_empty() {
+            let live_pids: HashSet<i64> = procs.iter().map(|(d, _)| *d).collect();
+            w.prune_marks(&live_pids, now);
+        }
         self.came_back(&procs);
         if !status {
             for l in self.watch(&procs, now) {
@@ -1254,7 +1314,7 @@ mod tests {
             let f = std::fs::File::create(d.join(pid.to_string())).unwrap();
             f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs_f64(t - age)).unwrap();
         }
-        let live = IndexMap::from([(1, Proc { lpid: 101, exe: String::new(), start: 0.0, cpu: 0.0 })]);
+        let live = HashSet::from([1]);
         prune_marks(&d, &live, t);
         let mut left: Vec<i64> = read_marks(&d, false).into_keys().collect();
         left.sort();
@@ -1459,5 +1519,123 @@ mod tests {
         assert_eq!(used("12884901888\n", 1_900_000_000), Some((1907, 12288)));
         assert_eq!(used("max\n", 1_900_000_000), None);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn knobs_reject_non_finite_and_negative_values() {
+        assert_eq!(parse_knob("APP", None, 30.0).unwrap(), 30.0);
+        assert_eq!(parse_knob("APP", Some("0"), 30.0).unwrap(), 0.0);
+        assert_eq!(parse_knob("APP", Some(" 12.5 "), 30.0).unwrap(), 12.5);
+        for bad in ["-1", "-0.01", "NaN", "inf", "-inf", "infinity", "", "abc"] {
+            assert!(parse_knob("APP", Some(bad), 30.0).is_err(), "expected error for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn marks_ignore_symlinks_special_files_and_oversized_entries() {
+        let d = std::env::temp_dir().join(format!("x86sim-marks-safe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let t = now();
+        let old = std::time::UNIX_EPOCH + Duration::from_secs_f64(t - 500.0);
+        let write_old = |p: &Path, body: &str| {
+            std::fs::write(p, body).unwrap();
+            std::fs::File::open(p).unwrap().set_modified(old).unwrap();
+        };
+        write_old(&d.join("10"), "10 3 0 0 0\n");
+        write_old(&d.join("target"), "10 3 0 0 0\n");
+        std::os::unix::fs::symlink(d.join("target"), d.join("11")).unwrap();
+        let fifo = d.join("12");
+        let fifo_c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: valid NUL-terminated path
+        assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+        std::fs::create_dir(d.join("13")).unwrap();
+        write_old(&d.join("14"), &"1 ".repeat(2500));
+
+        // Only regular mark 10 is accepted for fields=true (14 exceeds the 4 KiB cap).
+        let with_fields = read_marks(&d, true);
+        assert_eq!(with_fields.keys().copied().collect::<Vec<_>>(), [10]);
+        let mut without_fields: Vec<i64> = read_marks(&d, false).into_keys().collect();
+        without_fields.sort();
+        assert_eq!(without_fields, [10, 14]);
+
+        // Prune removes stale regular numeric marks but leaves symlinks, FIFOs, dirs and non-numeric files untouched.
+        prune_marks(&d, &HashSet::new(), t);
+        assert!(!d.join("10").exists());
+        assert!(!d.join("14").exists());
+        assert!(d.join("target").exists());
+        assert!(std::fs::symlink_metadata(d.join("11")).is_ok_and(|m| m.file_type().is_symlink()));
+        assert!(std::fs::symlink_metadata(&fifo).is_ok());
+        assert!(d.join("13").is_dir());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn status_is_read_only_and_prune_runs_on_its_own_cadence() {
+        struct CountingWorld {
+            now: f64,
+            procs: Procs,
+            pruned: Vec<(HashSet<i64>, f64)>,
+        }
+        impl World for CountingWorld {
+            fn now(&mut self) -> f64 { self.now }
+            fn procs(&mut self) -> Procs { self.procs.clone() }
+            fn marks(&mut self, _: bool) -> Marks { Marks::new() }
+            fn prune_marks(&mut self, live: &HashSet<i64>, now: f64) { self.pruned.push((live.clone(), now)); }
+            fn ask_front(&mut self, _: &[i64]) {}
+            fn front_state(&mut self) -> Option<Front> { None }
+            fn wait_front(&mut self, _: &[i64], _: &[(i64, String)]) -> Option<Front> { None }
+            fn start_of(&mut self, _: i64) -> f64 { 0.0 }
+            fn kill(&mut self, _: i64) -> bool { false }
+        }
+        let cfg = Config { knobs: KNOBS.into_iter().collect(), ..Default::default() };
+        let mut j = Jetsam::new(cfg, 0.0);
+        let one = vec![(7, Proc { lpid: 107, exe: "/usr/libexec/demo".into(), start: 1.0, cpu: 0.0 })];
+        let mut w = CountingWorld { now: 1000.0, procs: one.clone(), pruned: vec![] };
+        j.sweep(&mut w, false, true);
+        assert!(w.pruned.is_empty(), "--status must not prune marks");
+        w.procs.clear();
+        j.sweep(&mut w, false, false);
+        assert!(w.pruned.is_empty(), "empty proc list must not prune marks");
+        w.procs = one;
+        j.sweep(&mut w, false, false);
+        assert_eq!(w.pruned, vec![(HashSet::from([7]), 1000.0)]);
+
+        // Both Live and Retail enforce MARK_GC_EVERY independently of full /proc sweeps.
+        let root = std::env::temp_dir().join(format!("x86sim-gc-cadence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, jdir, exe) = (root.join("suspended"), root.join("jetsam"), root.join("exe"));
+        for d in [&dir, &jdir, &exe] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let touch_old = |d: &Path, pid: i64, now: f64| {
+            let f = std::fs::File::create(d.join(pid.to_string())).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs_f64(now - 500.0)).unwrap();
+        };
+        let live_set = HashSet::from([1]);
+        let mut live = Live::new(Config { dir: dir.clone(), jdir: jdir.clone(), ..Default::default() }, 900.0);
+        touch_old(&dir, 1, 1000.0);
+        touch_old(&dir, 2, 1000.0);
+        touch_old(&jdir, 2, 1000.0);
+        live.prune_marks(&live_set, 1000.0);
+        assert!(dir.join("1").exists() && !dir.join("2").exists() && !jdir.join("2").exists());
+        touch_old(&dir, 3, 1030.0);
+        live.prune_marks(&live_set, 1030.0);
+        assert!(dir.join("3").exists(), "within MARK_GC_EVERY");
+        live.prune_marks(&live_set, 1000.0 + MARK_GC_EVERY + 1.0);
+        assert!(!dir.join("3").exists(), "pruned after MARK_GC_EVERY");
+
+        let mut retail = Retail::new(Config { dir: dir.clone(), jdir: jdir.clone(), ..Default::default() }, &root, root.join("cg"));
+        for d in [&dir, &jdir, &exe] {
+            touch_old(d, 4, 2000.0);
+        }
+        retail.prune_marks(&live_set, 2000.0);
+        assert!(!dir.join("4").exists() && !jdir.join("4").exists() && !exe.join("4").exists());
+        touch_old(&exe, 5, 2030.0);
+        retail.prune_marks(&live_set, 2030.0);
+        assert!(exe.join("5").exists());
+        retail.prune_marks(&live_set, 2000.0 + MARK_GC_EVERY + 1.0);
+        assert!(!exe.join("5").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

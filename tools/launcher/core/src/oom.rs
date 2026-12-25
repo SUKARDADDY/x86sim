@@ -50,7 +50,7 @@ pub(crate) fn phone_scope(cgroup: &str) -> Option<PathBuf> {
 
 /// The pids in a cgroup and in the cgroups under it (None: unreadable, e.g. the scope is gone)
 pub(crate) fn cgroup_pids(dir: &Path) -> Option<Vec<u32>> {
-    let mut out: Vec<u32> = std::fs::read_to_string(dir.join("cgroup.procs")).ok()?.lines().filter_map(|l| l.trim().parse().ok()).collect();
+    let mut out: Vec<u32> = crate::fsx::read_small_text(dir.join("cgroup.procs"))?.lines().filter_map(|l| l.trim().parse().ok()).collect();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if e.file_type().is_ok_and(|t| t.is_dir()) {
             out.extend(cgroup_pids(&e.path()).unwrap_or_default());
@@ -62,7 +62,7 @@ pub(crate) fn cgroup_pids(dir: &Path) -> Option<Vec<u32>> {
 /// The share of the last 10 s in which some process of the boot's scope (state dir `st`) waited on disk IO, in %
 /// (`io.pressure` "some avg10": page reads and writes under the scope's X86SIM_IO_MAX cap count). None: no scope.
 pub(crate) fn io_pressure(st: &Path) -> Option<f64> {
-    some_avg10(&std::fs::read_to_string(cgroup_dir(&unit(st)?).join("io.pressure")).ok()?)
+    some_avg10(&crate::fsx::read_small_text(cgroup_dir(&unit(st)?).join("io.pressure"))?)
 }
 
 /// "some avg10=80.33 avg60=… total=…" (a PSI file) -> 80.33
@@ -72,7 +72,7 @@ fn some_avg10(psi: &str) -> Option<f64> {
 
 /// The scope's OOM kills so far (`memory.events` oom_kill), while it exists
 fn kills(unit: &str) -> Option<u64> {
-    std::fs::read_to_string(cgroup_dir(unit).join("memory.events")).ok()?.lines().find_map(|l| l.strip_prefix("oom_kill ")?.trim().parse().ok())
+    crate::fsx::read_small_text(cgroup_dir(unit).join("memory.events"))?.lines().find_map(|l| l.strip_prefix("oom_kill ")?.trim().parse().ok())
 }
 
 /// What the OOM killer did to this device's boot, if anything: `running` says whether the device still runs

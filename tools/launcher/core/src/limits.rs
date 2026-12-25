@@ -285,7 +285,7 @@ fn usage(lim: &Limits, claims: Claims, q: &Queue, run: &BTreeMap<String, u32>) -
 }
 
 fn meminfo_mb(key: &str) -> f64 {
-    let s = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let s = crate::fsx::read_small_text("/proc/meminfo").unwrap_or_default();
     s.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':')?.split_whitespace().next()?.parse::<f64>().ok()).map_or(0.0, |k| k / 1024.0)
 }
 
