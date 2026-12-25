@@ -1658,6 +1658,16 @@ pub fn log_sources(inst: &Instance, st: Option<&Status>) -> Vec<crate::logs::Src
     // one mtlvk log per GPU this state dir's boots started a helper on (mtlvk<key>.log; auto's is mtlvk.log)
     let mut gpu_logs: Vec<PathBuf> = crate::gpu::pidfiles_in(&state_dir).into_iter().map(|p| p.with_extension("log")).filter(|p| p.file_name() != Some(std::ffi::OsStr::new("mtlvk.log"))).collect();
     gpu_logs.insert(0, crate::rundir::sockets(&state_dir).join("mtlvk.log"));
+    // a retail device: ikernel's and gpu-host's logs, launchd's in the device, openurl's in its data
+    if inst.retail.is_some() {
+        return vec![
+            Src::Dir("System", crate::devlife::data(&inst.dir).join("var/log")),
+            Src::File("Boot", "start", boot_log(inst)),
+            Src::File("Boot", "ikernel", state_dir.join("ikernel.log")),
+            Src::File("Boot", "launchd", crate::retail::guest::at_root(&inst.dir, "/private/var/log/com.apple.xpc.launchd/launchd.log")),
+            Src::File("Graphics", "gpu-host", state_dir.join("gpu-host.log")),
+        ];
+    }
     let mut v = vec![
         Src::Dir("System", inst.log_dir.clone()),
         Src::Dir("Translator", prefix.join("private/var/tmp/x86sim-a64")),

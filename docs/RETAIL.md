@@ -101,7 +101,13 @@ A retail device draws with the host's GPU where it has one, through iDroid's pat
 - `gpu-host` (a child of the boot) runs reims-vgpu's library on x86Sim's metal2vulkan, on Vulkan, on the device
   that the device's `x86sim gpu` setting picks. It is the same choice the simulator phones make
   (`MESA_VK_DEVICE_SELECT` tells the library; its log, with `REIMS_VGPU_LOG=info`, names the pick). `cpu` means
-  software rendering: ikernel's own renderer is faster than lavapipe. On Dozen, gpu-host keeps the GPU awake
+  software rendering: ikernel's own renderer is faster than lavapipe. What it costs (an iPhone 14, one boot each,
+  2026-12-25): the Home Screen 71-74 s after the start instead of 45-64 s on Dozen; SBRendererService (the posters'
+  renderer) finds no Metal device and crashes five times at the boot; the status bar on a black band and no glass.
+  Idle afterwards is about the same: 7-12 % of a core from the fourth minute on, 10-15 % on Dozen. Four early boots
+  without a GPU had WeatherFace extensions starting again every few seconds at 100-140 % of a core each around the
+  fifth minute; two later ones had not, and the cause is not known. The list of GPUs comes from mtlvk: without it a
+  boot says so (`retail: no GPU list`) and draws in software. On Dozen, gpu-host keeps the GPU awake
   between frames as mtlvk does (`GPU_KEEPALIVE_MS`, 10 ms; `MTLVK_GPU_KEEPALIVE_MS` sets it).
 - Frames come back over ikernel's panel link into the frame ring. There is no window, and the library is built
   headless.
@@ -392,8 +398,9 @@ work on it (core `retail/guest.rs`):
 - **What a device can do** is one table in core, `caps.rs`: a group per set of commands (apps, spawn, settings, ax,
   network, web_inspector, features, clock, time_zone, simulate, log, debug, tests, copies, pairing). A simulator device has them all; a
   retail device those its guest parts serve. A command or MCP tool of a group the device lacks fails at once with exit
-  3 and says why (`x86sim ui: not on a retail device yet (...)`); the hub shows a panel when the device has its group
-  (`caps` in `GET /api/phones`).
+  3 and says why (`x86sim ui: not on a retail device yet (...)`); the hub shows a panel or a toolbar button when the
+  device has its group (`caps` in `GET /api/phones`: Rotate needs simulate). Its Logs panel shows a retail device's
+  own logs: ikernel's, gpu-host's, launchd's in the device and openurl's.
 
 ## Parity
 
@@ -412,29 +419,29 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `wait still` | works | |
 | `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says `iOS (retail)`, `--json` `"kind": "retail"`; `prune` not tried |
 | `firmware list`, `fetch`, `delete` | works | retail devices only |
-| `logs [label]` | not yet | not tried since the device's data is its user's home: openurl's log is there, the firmware's jobs log elsewhere ("A program's logs") |
-| `logs BUNDLEID` | not yet | group log: the app's os_log (see `log`) |
+| `logs [label]` | works | the log files in the device's data: openurl's (the firmware's daemons log through logd, not into files: "A program's logs") |
+| `logs BUNDLEID` | not yet | group log, refused (exit 3): an app's os_log and its translator logs, which a retail device has not (see `log`) |
 | `erase`, `clone` | not yet | group copies: a copy of a device's overlay over its firmware is not made yet |
-| `ui`, `status_bar`, `pbcopy`, `pbpaste`, `keychain reset`, `locale` | works | through openurl in the device (devctl.m), the same answers; a new device's languages are `en` where the simulator's are `en-US`. A `status_bar` override is listed on both; neither screenshot taken at once showed it |
-| `pbsync` | not yet | not tried |
+| `ui`, `status_bar`, `pbcopy`, `pbpaste`, `keychain reset`, `locale` | works | through openurl in the device (devctl.m), the same answers; a new device's languages are `en` where the simulator's are `en-US`. A `status_bar` override outlives a reboot on a retail device (SystemStatus keeps it; `status_bar clear` ends it), not on a simulator |
+| `pbsync` | not yet | not tried: it needs the host's desktop clipboard (a display), which the test host had not; refused the same way on a simulator there |
 | `timezone` | not yet | group time_zone: the boot wrote the zone into `/private/var/db/timezone/localtime` (Set Automatically off in timed's preferences), and iOS showed it only at the boot after: where it keeps its zone is not known yet |
 | `pair`, `unpair`, `pair_activate`, `pair_set`, `list pairs` | not yet | CoreSimulator's pairing; a retail iPhone and watch would pair over IDS and Bluetooth, which nothing carries between two devices yet |
-| `env` | not yet | not tried; its steps are `ui`, `locale`, `status_bar`, `location`, `privacy`, `keychain` (above) and `timezone` (not yet) |
+| `env` | works | each step at once on a running device, as on a simulator (`show` too) |
 | `saved` | not yet | a retail device's overlay is not saved or restored yet (`saved save` not tried) |
 | `fidelity` | not yet | reads `high (... 3x)`; `fast` (drawn at 2x) is the simulator's screen scale, not tried |
 | **Agents** | | |
 | `snapshot` (`--diff`, `--all`, `--json`, `--compact`, `--ocr`) | works | the same lines and JSON; `--json` and `--compact` checked |
 | `find` | works | |
-| `tap TARGET`, `type TEXT`, `type --into`, `fill`, `key`, `scroll`, `scroll-to`, `swipe up\|down\|left\|right\|home\|back` | works | answer with the screen after it, as on a simulator |
-| `long-press TARGET`, `drag`, `set-value`, `ax-action` | not yet | not tried (in the survey their targets had scrolled away) |
+| `tap TARGET`, `type TEXT`, `type --into`, `fill`, `key`, `scroll`, `scroll-to`, `swipe up\|down\|left\|right\|home\|back` | works | answer with the screen after it, as on a simulator. A hardware keyboard is connected from the boot on, as on a simulator, so no software keyboard covers a field (`fill` took the keyboard's search key for Settings' search bar while one did) |
+| `long-press TARGET`, `drag`, `set-value`, `ax-action` | works | Settings (a switch set and checked, activate and escape), SpringBoard (an icon's menu, Control Center dragged down). In Safari a long press on a page's text ends its web content ("A problem repeatedly occurred"): WebKit's GPU process aborts with "Metal failed to build render pipeline" on Dozen, with or without x86Sim's guest parts (without them, in that boot, at the page's load already): the GPU path's ("GPU"), not the command's |
 | `wait-for`, `expect` | works | |
 | `app-state` | works | the pid launch answers; front app / foreground of view services: see `open URL` |
 | `ps` | works | PIDs are the guest's own (ikernel records each process's beside its jetsam records), as launch, pidof and launchd's log give them |
 | `press BUTTON` | not yet | not tried (`home`, `button` work) |
 | `open URL` | works | the front app is the app (ChronoKit's widget renderers, in front on a retail device, are never it now) |
 | `ax-inspect`, `ax-audit` | works | |
-| `keyboard` | not yet | group simulate |
-| `flow run`, `flow shrink`, `flow record` | not yet | not tried; their steps are the commands above |
+| `keyboard` | not yet | group simulate. The hardware keyboard itself is there: connected from the boot on, and the hub's toolbar button connects or disconnects it (kept across boots, as on a simulator) |
+| `flow run`, `flow shrink`, `flow record` | works | as on a simulator. Settings' list on a retail iPhone still grows in the first seconds after its launch, so a flow's first tap can land on a row that moves; shrink then follows that failure |
 | **Display and input** | | |
 | `view`, `open`, `serve` | works | the hub shows the panels of the groups the device has (`caps`) |
 | `screenshot` (`--fresh`, `--populated`, `--json`, `--scale`, `--marks`, `--target`) | works | |
@@ -462,7 +469,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `audio` | works | |
 | `gpu` | works | ("GPU"); in this survey's lab it failed for want of a linux/mtlvk build |
 | `translator` | cannot | its settings are libarm64jit's; a retail device runs dynarmic under ikernel (`X86SIM_RETAIL_ARGS`) |
-| `documents` | not yet | not tried |
+| `documents` | works | list, add, remove: Files' storage in the device's data |
 | `capture`, `record`, `compare` | works | `capture`'s video needs the frame keeper, as on a simulator |
 | `net` | not yet | group network: host/simnet is not built for real iOS |
 | `xcresulttool` | not yet | group tests |

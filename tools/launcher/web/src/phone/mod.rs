@@ -619,6 +619,8 @@ fn ToolColumn(vertical: bool, #[props(default, into)] class: String, onwidth: Op
     let hl = v.hello.read().clone();
     let platform = hl["platform"].as_str().map(String::from).or(p.as_ref().map(|p| p.platform.clone())).unwrap_or_default();
     let ipad = hl["ipad"] == true || p.as_ref().is_some_and(|p| p.ipad);
+    // (rotation is the simulate group's, core caps.rs: a retail device has no orientation input yet)
+    let rotates = p.as_ref().is_some_and(|p| p.caps.iter().any(|c| c == "simulate"));
     let off = !v.running();
     let side: &'static str = if vertical { "right" } else { "bottom" };
     let engine = v.engine;
@@ -648,7 +650,7 @@ fn ToolColumn(vertical: bool, #[props(default, into)] class: String, onwidth: Op
     };
     let gestures: Vec<(&'static str, &'static str, &'static str, Value)> = if !control {
         vec![]
-    } else if platform == "ios" {
+    } else if platform == "ios" && rotates {
         vec![("rotate-left", "rotate-ccw", "Rotate left", json!({"t": "rotate", "dir": "left"})), ("rotate-right", "rotate-cw", "Rotate right", json!({"t": "rotate", "dir": "right"}))]
     } else if platform == "watchos" {
         vec![("double-tap", "hand", "Double tap (hand gesture)", json!({"t": "sys", "a": "double_tap"})), ("wrist-flick", "waves-horizontal", "Wrist flick (hand gesture)", json!({"t": "sys", "a": "wrist_flick"}))]

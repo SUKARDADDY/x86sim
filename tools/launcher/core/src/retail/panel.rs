@@ -117,6 +117,9 @@ pub struct Link {
     w: Arc<Mutex<Option<UnixStream>>>,
     /// the hardware keyboard is attached (slot 0)
     kb: Arc<AtomicBool>,
+    /// where the keyboard's connection is kept across boots, as host/indigohid keeps a simulator's (<data>/hwkeyboard,
+    /// crate::hid::Hid::hw_keyboard_connected): connected unless it says disconnected
+    kb_state: PathBuf,
     /// an Apple TV or a Mac: keys go on the buttons' record (the remote's, the built-in keyboard's), as from iDroid's
     /// app; neither takes those of an attached keyboard
     builtin: bool,
@@ -158,8 +161,14 @@ const WHEEL_LEAST: f32 = 0.1;
 const WHEEL_NOTCH: f32 = 3.0;
 
 impl Link {
-    pub fn new(builtin: bool, mouse: Option<(f32, f32)>) -> Link {
-        Link { builtin, mouse, ..Default::default() }
+    pub fn new(builtin: bool, mouse: Option<(f32, f32)>, kb_state: PathBuf) -> Link {
+        Link { builtin, mouse, kb_state, ..Default::default() }
+    }
+
+    /// Connect Hardware Keyboard (`hwkb`): attached or not now, and kept for the next boot
+    fn hw_keyboard(&self, on: bool) {
+        let _ = std::fs::write(&self.kb_state, if on { "connected\n" } else { "disconnected\n" });
+        self.keyboard(on);
     }
 
     fn send(&self, b: &[u8]) {
@@ -389,8 +398,12 @@ pub fn serve_frames(sock: PathBuf, ring: PathBuf, link: Link, alive: Arc<AtomicB
             said = true;
         }
         *link.w.lock().unwrap() = s.try_clone().ok();
-        // a keyboard attached before a respring is attached again by the next key
+        // a hardware keyboard is connected from the start, as in a simulator (a software keyboard shows only when
+        // disconnected); otherwise the next key attaches one
         link.kb.store(false, Ordering::SeqCst);
+        if !link.builtin && std::fs::read_to_string(&link.kb_state).map_or(true, |s| s.trim() != "disconnected") {
+            link.keyboard(true);
+        }
         *link.pointer.lock().unwrap() = Pointer::default();
         if link.mouse.is_some() {
             link.words(&[CURSOR_ON, 1, 0, 0, 0]);
@@ -539,7 +552,7 @@ pub fn command(link: &Link, line: &str) -> Result<(), String> {
                 link.key(page, usage, down);
             }
         }
-        "hwkb" => link.keyboard(w.next() != Some("disconnect")),
+        "hwkb" => link.hw_keyboard(w.next() != Some("disconnect")),
         // the Digital Crown: positive towards the bottom, on the link up
         "crown" => link.words(&[WHEEL, (-f(w.next()).ok_or("crown: DELTA")?).to_bits(), 0, 0, 0]),
         c @ ("pointer" | "wheel") => match link.mouse {
@@ -670,7 +683,7 @@ mod tests {
     fn a_macs_mouse() {
         let (a, mut b) = UnixStream::pair().unwrap();
         b.set_nonblocking(true).unwrap();
-        let one = Link { client: 1, ..Link::new(true, Some((1280.0, 800.0))) };
+        let one = Link { client: 1, ..Link::new(true, Some((1280.0, 800.0)), PathBuf::new()) };
         let two = Link { client: 2, ..one.clone() };
         *one.w.lock().unwrap() = Some(a);
         let mut sent = |link: &Link, line: &str| -> Vec<(u32, u32, u32, f32, f32)> {

@@ -32,7 +32,7 @@ pub fn title(inst: &Instance) -> String {
 /// The app group's container, by its metadata (containermanagerd makes it, with a random UUID, the first time
 /// anything asks for it: Files, or an app's document picker)
 fn group_dir(inst: &Instance) -> Option<PathBuf> {
-    let root = inst.dir.join("data/Containers/Shared/AppGroup");
+    let root = crate::devlife::data(&inst.dir).join("Containers/Shared/AppGroup");
     for e in std::fs::read_dir(&root).ok()?.flatten() {
         let meta = e.path().join(".com.apple.mobile_container_manager.metadata.plist");
         let Ok(b) = std::fs::read(&meta) else { continue };
