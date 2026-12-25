@@ -66,6 +66,24 @@ const USAGE: &str = "usage: x86sim aot [--jc DIR] [--device D] COMMAND [--json]
   app install APP... | app prune [DATA_DIR] | app drain | maintain | gc | export-training [--out F] [--cache DIR]
 D: a device's folder, name or path; --jc: another cache dir";
 
+/// The iOS version `aot` works on without --device: the configured device's. When that device does not exist, the one
+/// version of the devices there are (it used to be 27.2's then: an install with only a 27.3 phone built an image for a
+/// runtime it did not have, or one no phone of it reads); several: name one.
+fn implicit_runtime() -> Result<PathBuf> {
+    let dev = x86sim_core::devlife::configured_device();
+    if dev.join("runtime").exists() {
+        return Ok(sim::device_runtime(&dev));
+    }
+    let mut all: Vec<PathBuf> = instance::list().iter().filter(|i| i.dir.join("runtime").exists()).map(|i| sim::device_runtime(&i.dir)).collect();
+    all.sort();
+    all.dedup();
+    match all.len() {
+        0 => Ok(sim::device_runtime(&dev)),
+        1 => Ok(all.remove(0)),
+        _ => Err(x86sim_core::exit::fail(2, format!("the devices here run {} versions: name one with --device (x86sim device list)", all.len()))),
+    }
+}
+
 fn run(mut args: Vec<String>) -> Result<()> {
     if matches!(args.first().map(String::as_str), Some("help" | "--help" | "-h")) {
         println!("{USAGE}");
@@ -90,7 +108,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
     // #225: with neither --jc nor --device, the configured phone's iOS version and its cache dir (the one its boot
     // uses). The default dir is 27.0's: on a 27.2 install `aot update` rebuilt an image there that no phone reads
     // ($X86SIM_A64_JITCACHE_DIR still names the dir)
-    let implicit_rt = (dev.is_none() && jc_arg.is_none() && std::env::var_os("X86SIM_A64_JITCACHE_DIR").is_none()).then(|| sim::device_runtime(&x86sim_core::devlife::configured_device()));
+    let implicit_rt = (dev.is_none() && jc_arg.is_none() && std::env::var_os("X86SIM_A64_JITCACHE_DIR").is_none()).then(implicit_runtime).transpose()?;
     let jc = jc_arg.or_else(|| rt.as_deref().or(implicit_rt.as_deref()).map(sim::jc_for)).unwrap_or_else(aot::Paths::default_jc);
     let p = aot::Paths::new(&jc);
     let mut cfg = p.load_config();

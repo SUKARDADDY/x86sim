@@ -351,3 +351,10 @@ with the install's own cache and placement table (core `aot::shipped_texts`), dr
 code stays at the same offset. Profiles are keyed by the UUID of the cache they ran on, so when the runtime's cache has
 been rebuilt since, export with that cache: `--cache DIR` (a copy of its `com.apple.dyld` dir). Files written before
 this (`X86TRN01`, by absolute address for one cache UUID) are still read; Apple's iOS 27 caches are the same everywhere.
+
+A new runtime gets both files: the table first (training names a placed file's blocks by its row), from the previous
+version's keys and what its boot maps (`x86sim ctl mkplacement OUT LIST` while its phone is at the home screen,
+`PLACEMENT_RUNTIME` naming its RuntimeRoot), then a fresh cache dir with only that table, the image built for it, and the
+system really used (every app, the lock screen, Control Center, Spotlight and the keyboard, rotation, a second boot) before
+`export-training`. Leave at least ~150 MB of the placement window to apps (the table's last row is printed by
+`mkplacement`): every file a session maps would fill it.

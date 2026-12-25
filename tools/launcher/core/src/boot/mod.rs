@@ -705,12 +705,11 @@ impl Boot {
         self.write_prefix(&root, &dev, &prefix);
         self.start_services(&st, &prefix, &fm_mac, &dev);
         let cmdfile = self.write_cmdfile(&root, &dev, &st, &senv, &fm_mac)?;
-        // Speed 14: fixed placement of non-cache Mach-Os (core placement.rs): the jitcache dir gets the committed table
-        // when it has none (it is part of the JIT cache key: the AOT image must be built with the same one)
-        std::fs::create_dir_all(&jc)?;
-        if !jc.join("placement.txt").exists() {
-            let b = if self.build.is_empty() { "24A434" } else { &self.build };
-            let _ = std::fs::copy(root.join(format!("cli/libexec/arm64/placement-{b}.txt")), jc.join("placement.txt"));
+        // Speed 14: fixed placement of non-cache Mach-Os (core placement.rs): the jitcache dir gets a table when it has
+        // none (it is part of the JIT cache key: the AOT image must be built with the same one)
+        let b = if self.build.is_empty() { "24A434" } else { &self.build };
+        if let Err(e) = crate::placement::ensure(&jc, b, &self.runtime) {
+            eprintln!("placement: {e}");
         }
         // Speed 14: the early set (pages in first-touch order up to ~home) is read in that order here, outside the
         // IO-capped scope: ~1-2 s of sequential reads instead of ~10-20 s at 40 MB/s; ranges already in the page cache

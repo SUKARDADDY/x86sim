@@ -96,8 +96,8 @@ pub fn app_prune(p: &Paths, cfg: &Config, data: Option<&Path>, workers: usize) -
 }
 
 /// A copy of the placement table to edit: (its dir, the copy)
-fn stage_table(p: &Paths) -> Result<(PathBuf, PathBuf)> {
-    p.ensure_table()?;
+fn stage_table(p: &Paths, cfg: &Config) -> Result<(PathBuf, PathBuf)> {
+    p.ensure_table(&cfg.runtime_root)?;
     let stage = p.aot.join("stage");
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage)?;
@@ -122,7 +122,7 @@ pub fn without_apps(p: &Paths, cfg: &Config, build: impl FnOnce(&Paths) -> Resul
     if crate::apps::app_aot_mode() != crate::apps::AppAot::Off || !discover::read_placement(&p.placement()).iter().any(|r| r.key.starts_with("Containers/")) {
         return Ok(None);
     }
-    let (stage, _) = stage_table(p)?;
+    let (stage, _) = stage_table(p, cfg)?;
     let sp = Paths::staged(&p.jc, &stage);
     let r = crate::placement::place_apps(&stage, &p.jc, Job::Clear, &mut |l| eprintln!("{l}")).map_err(Into::into).and_then(|_| build(&sp));
     let name = image_for(cfg, &sp.placement())?;
@@ -136,7 +136,7 @@ pub fn without_apps(p: &Paths, cfg: &Config, build: impl FnOnce(&Paths) -> Resul
 
 fn transact(p: &Paths, cfg: &Config, job: Job, only: Vec<String>, workers: usize) -> Result<String> {
     let _lock = Lock::acquire(&aot::jc_lock_path(p), "the AOT cache")?;
-    let (stage, staged) = stage_table(p)?;
+    let (stage, staged) = stage_table(p, cfg)?;
     let is_install = matches!(job, Job::Install(_));
     // its lines go to the install log (stdout's last line is the result)
     let placed = crate::placement::place_apps(&stage, &p.jc, job, &mut |l| eprintln!("{l}"));

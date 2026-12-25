@@ -117,7 +117,9 @@ Inside libarm64jit (`linux/arm64jit`):
 
 Non-cache Mach-Os (runtime binaries, apps) get fixed addresses from a placement table
 (`cli/libexec/arm64/placement-<build>.txt`, `x86sim ctl mkplacement`), copied into the cache dir; the AOT image must be built
-with the same table.
+with the same table. A runtime with no shipped table (a newer iOS version than the release) gets one made from its own files
+with the keys of the shipped table that has the most of them (core `placement::ensure`); without any, nothing outside the dyld
+cache is placed and the image holds a fraction of the system code.
 
 **Tiers.** Code that is not in the AOT image is first run by a small A64 interpreter in dynarmic: a block is
 translated only after `X86SIM_A64_INTERP` runs (default 2; `0` = translate at once). Most blocks a starting process

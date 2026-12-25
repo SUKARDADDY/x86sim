@@ -265,6 +265,37 @@ pub fn place_apps(dir: &Path, jc: &Path, job: Job, say: &mut dyn FnMut(String)) 
     Ok(true)
 }
 
+/// The cache dir's table when it has none: the shipped one of its build, else one made from `runtime`'s files with the
+/// keys of the shipped table whose files are here in the largest share (a new iOS version keeps nearly all of its
+/// predecessor's paths; another platform's table shares many frameworks, but not its apps and daemons).
+/// Without a table nothing outside the dyld cache is placed, and the image holds a fraction of the code: iOS 27.3's was a
+/// seventh of 27.2's, and its boots took a third more CPU, until it had a table of its own.
+pub fn ensure(jc: &Path, ios: &str, runtime: &Path) -> std::io::Result<()> {
+    let table = jc.join("placement.txt");
+    if table.exists() {
+        return Ok(());
+    }
+    let shipped = crate::aot::repo_root().join("cli/libexec/arm64");
+    std::fs::create_dir_all(jc)?;
+    let own = shipped.join(format!("placement-{ios}.txt"));
+    if own.exists() {
+        return std::fs::copy(&own, &table).map(drop);
+    }
+    // (files here, files) of a shipped table, compared as shares
+    let share = |t: &Path| {
+        let rows = read_placement(t);
+        (rows.iter().filter(|r| runtime.join(&r.key).is_file()).count(), rows.len())
+    };
+    let tables = std::fs::read_dir(&shipped)?.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("placement-")));
+    let nearest = tables.map(|p| (share(&p), p)).filter(|((here, _), _)| *here > 0).max_by(|((a, n), _), ((b, m), _)| (a * m).cmp(&(b * n)));
+    if let Some(((here, n), list)) = nearest {
+        let (files, _, warn) = build(&table, Some(&list), Some(runtime))?;
+        warn.iter().for_each(|w| eprintln!("placement: {w}"));
+        eprintln!("placement: no table ships for {ios}: made one of {files} files from {} ({here} of its {n} files are here)", list.display());
+    }
+    Ok(())
+}
+
 /// The file path of a /proc/<pid>/maps line (after its five fields)
 fn maps_path(l: &str) -> Option<&str> {
     let mut s = l;
@@ -296,10 +327,11 @@ pub fn build(out: &Path, list: Option<&Path>, runtime: Option<&Path>) -> std::io
         None => files.iter().filter_map(|p| p.find("/RuntimeRoot/").map(|i| p[..i + "/RuntimeRoot/".len()].to_string())).next_back(),
     };
     if let Some(l) = list {
-        for k in std::fs::read_to_string(l)?.lines().filter_map(|l| l.split_whitespace().last()) {
+        // its keys (the line's fifth field: paths may have spaces)
+        for k in read_placement(l).into_iter().map(|r| r.key) {
             files.insert(match &root {
                 Some(r) if !k.starts_with('/') => format!("{r}{k}"),
-                _ => k.to_string(),
+                _ => k,
             });
         }
     }
@@ -326,6 +358,20 @@ pub fn build(out: &Path, list: Option<&Path>, runtime: Option<&Path>) -> std::io
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The runtime x86sim offers for each platform when none is installed ships its placement table and training: without
+    /// them a new install's image holds a fraction of the system code (a newer runtime gets a table at its first boot,
+    /// `ensure`, but its training only from use)
+    #[test]
+    fn default_runtimes_ship_their_tables() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../cli/libexec/arm64");
+        for p in crate::sim::PLATFORMS {
+            let (_, build) = crate::sim::platform_default_build(p);
+            for f in [format!("placement-{build}.txt"), format!("training-{build}.x86t")] {
+                assert!(dir.join(&f).is_file(), "{p}'s default runtime has no {f}");
+            }
+        }
+    }
 
     fn row(addr: u64, slot: u64, key: &str) -> Placement {
         Placement { addr, slot, fsize: 0, mtime: 0, key: key.into() }
