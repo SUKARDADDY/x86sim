@@ -1,5 +1,7 @@
 // Speed 9: the guest's clocks side by side. Swift Concurrency's deadlines come from clock_gettime(CLOCK_UPTIME_RAW /
 // CLOCK_MONOTONIC_RAW) and must be in mach_absolute_time / mach_continuous_time's epoch and units for dispatch.
+// So must a deadline: __ulock_wait2 with ULF_DEADLINE, 100 ms ahead. Exit 1: it ended before that.
+#include <dlfcn.h>
 #include <stdio.h>
 #include <time.h>
 #include <mach/mach_time.h>
@@ -17,5 +19,11 @@ int main(void) {
 		printf("%-26s r=%d %lld.%09ld  nsec_np %llu\n", cs[i].n, r, (long long)ts.tv_sec, ts.tv_nsec, (unsigned long long)clock_gettime_nsec_np(cs[i].c));
 	}
 	printf("mach_absolute_time    %llu\n", (unsigned long long)mach_absolute_time());
-	return 0;
+	int (*wait2)(uint32_t, void*, uint64_t, uint64_t, uint64_t) = (int (*)(uint32_t, void*, uint64_t, uint64_t, uint64_t))dlsym(RTLD_DEFAULT, "__ulock_wait2");
+	uint32_t word = 1;
+	const uint64_t start = mach_absolute_time(), end = start + 100000000ull * tb.denom / tb.numer;
+	const int r = wait2(1 /* UL_COMPARE_AND_WAIT */ | 0x02000000 /* ULF_DEADLINE */, &word, 1, end, 0);
+	const uint64_t now = mach_absolute_time();
+	printf("__ulock_wait2, a deadline 100 ms ahead: r=%d after %.3f ms%s\n", r, (double)(now - start) * tb.numer / tb.denom / 1e6, now < end ? "  EARLY" : "");
+	return now < end;
 }
