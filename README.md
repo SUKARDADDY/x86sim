@@ -205,6 +205,14 @@ Apple's license allows its simulators only on Apple-branded computers. Read
 Simulators come straight from Apple's own catalogue. Each copy is downloaded on your machine and is never
 redistributed. iOS 27.2 is the default; the Versions page lists the other releases Apple offers.
 
+**Retail devices (experimental).** x86Sim can also run Apple's real device firmware instead of a simulator: iOS
+27.3.1 on an iPhone 14 or an iPad mini, watchOS, tvOS, HomeView, and macOS on a MacBook Air (M1), with
+[iDroid](https://github.com/tiann/iDroid)'s stand-in for Apple's kernel. They boot to their home screens and take
+touches, keys, sound and app installs, but they are new, slow to start the first time and far heavier than a simulator:
+each firmware is a 5 to 14 GB download from Apple and 12 to 30 GB on disk (an iPhone's: 11 and 22 GB), and many simulator
+features are missing. The Vision Pro's firmware does not reach its home screen yet and is not offered.
+[RETAIL.md](docs/RETAIL.md) has what works and what does not.
+
 ## How it works
 
 x86Sim downloads a simulator from Apple and runs it as it is. Three things make that possible on a Linux PC:

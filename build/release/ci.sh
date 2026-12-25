@@ -64,16 +64,19 @@ collect)
 	# x86sim: the one program (appimage.sh copies only it)
 	launcher) cp -p "$OUT/cargo-launcher/release/x86sim" "$P/" ;;
 	retail)
-		cp -p "$OUT/retail/ikernel" "$OUT/retail/fwprep" "$P/"
+		# all of build/retail.sh's output (appimage.sh packs it): the programs, gpu/, the guest's parts and its licenses/
+		cp -a "$OUT/retail/ikernel" "$OUT/retail/fwprep" "$OUT/retail/gpu" "$OUT/retail/guest" "$OUT/retail/guest-mac" "$P/"
+		cp -a "$OUT/retail/licenses/." "$P/licenses/"
 		cp "$X/external/idroid/LICENSE" "$P/licenses/idroid-LICENSE"
 		cp "$X/external/dynarmic/LICENSE.txt" "$P/licenses/dynarmic-LICENSE" ;;
 	lavapipe) cp -a "$OUT/lavapipe" "$P/lavapipe" ;;  # its LICENSE is inside
 	vrooom) cp -a "$OUT/vrooom" "$P/vrooom" ;;  # its LICENSE is inside
 	dscbuilder) cp -a "$OUT/dscbuilder" "$P/dscbuilder" ;;  # its LICENSE is inside
 	esac
-	# mtlvk's and the launcher's debug info (appimage.sh strips it too): a smaller cache. Nothing in destdir: appimage.sh
-	# strips only some of it, and DARLING_ID hashes the rest as built
-	case $2 in mtlvk|launcher) find "$P" -maxdepth 1 -type f -perm -u+x -exec strip --strip-debug {} + ;; esac
+	# mtlvk's, the launcher's and retail's debug info (appimage.sh strips it too): a smaller cache. Nothing in destdir:
+	# appimage.sh strips only some of it, and DARLING_ID hashes the rest as built
+	case $2 in mtlvk|launcher) find "$P" -maxdepth 1 -type f -perm -u+x -exec strip --strip-debug {} + ;;
+	retail) strip --strip-debug "$P/ikernel" "$P/gpu/bin/gpu-host" "$P/gpu/bin/reims-vgpu-compile" "$P/gpu/lib/libreims_vgpu.so" ;; esac
 	echo "ci: $2: $(du -sh "$P" | cut -f1) collected"
 	;;
 stage)
@@ -86,7 +89,9 @@ stage)
 	arm64jit) mkdir -p "$L" && cp -p "$P/libarm64jit.so" "$P/a64hugecopy" "$L/" ;;
 	mtlvk) mkdir -p "$OUT/cargo-mtlvk/release" && cp -p "$P/mtlvk" "$OUT/cargo-mtlvk/release/" ;;
 	launcher) mkdir -p "$OUT/cargo-launcher/release" && cp -p "$P/x86sim" "$OUT/cargo-launcher/release/" ;;
-	retail) mkdir -p "$OUT/retail" && cp -p "$P/ikernel" "$P/fwprep" "$OUT/retail/" ;;
+	retail)
+		mkdir -p "$OUT/retail/licenses" && cp -a "$P/ikernel" "$P/fwprep" "$P/gpu" "$P/guest" "$P/guest-mac" "$OUT/retail/"
+		cp -a "$P/licenses/." "$OUT/retail/licenses/" ;;
 	lavapipe) rm -rf "$OUT/lavapipe" && cp -a "$P/lavapipe" "$OUT/lavapipe" ;;
 	vrooom) rm -rf "$OUT/vrooom" && cp -a "$P/vrooom" "$OUT/vrooom" ;;
 	dscbuilder) rm -rf "$OUT/dscbuilder" && cp -a "$P/dscbuilder" "$OUT/dscbuilder" ;;

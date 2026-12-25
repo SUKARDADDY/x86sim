@@ -91,7 +91,7 @@ x86sim device create --model "iPhone 17 Pro" work   # Siri/Search assets reflink
 x86sim runtime list all                       # runtimes in Apple's catalogue
 x86sim runtime delete 24K150 --dry-run        # what deleting a version frees (--all: its caches too)
 x86sim device delete work --stop              # the device's folder, state, prefix and frame ring
-x86sim firmware fetch iPhone14,7              # Apple's iPhone firmware for a retail device (RETAIL.md)
+x86sim firmware fetch iPhone14,7              # experimental: Apple's iPhone firmware for a retail device, 10.9 GB, 22 GB on disk (RETAIL.md)
 x86sim device create --retail phone1          # a retail device: the firmware itself, not the Simulator
 x86sim device prune --dry-run                 # LaunchAngels, work folders and run-dir sockets of deleted devices
 x86sim gpu work list                          # the host's GPUs and the one this device renders on

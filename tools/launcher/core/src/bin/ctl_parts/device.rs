@@ -75,10 +75,10 @@ pub fn main(a: Vec<String>) -> Result<i32> {
                 let plat = if m.platform == "ios" { String::new() } else { format!("  {}", sim::platform_name(&m.platform)) };
                 println!("{:34} {:12} {}x{} @{scale}x{plat}", m.name, m.model, m.w, m.h);
             }
-            // retail devices (device create --retail): Apple's firmware itself
+            // retail devices (device create --retail): Apple's firmware itself, experimental
             for f in x86sim_core::retail::offered() {
-                let state = if f.ready() { "" } else { ", not downloaded: x86sim firmware fetch" };
-                println!("{:34} {:12} {}x{} @{}x  retail, {}{state}", format!("{} (retail)", f.model), f.model_id, f.screen.0, f.screen.1, f.scale, f.os());
+                let state = if f.ready() { String::new() } else { format!(", not downloaded: x86sim firmware fetch ({:.1} GB, {} GB on disk)", f.download_bytes() as f64 / 1e9, f.disk_gb) };
+                println!("{:34} {:12} {}x{} @{}x  retail (experimental), {}{state}", format!("{} (retail)", f.model), f.model_id, f.screen.0, f.screen.1, f.scale, f.os());
             }
         }
         Cmd::List { json: true } => x86sim_core::json::print(&instance::Phones::now())?,

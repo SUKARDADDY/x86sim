@@ -92,9 +92,18 @@ ln -s 7zz "$S/bin/7z"
 [ -x "$OUT/dscbuilder/x86sim-dsc-builder" ] && [ -x "$OUT/dscbuilder/x86sim-dsc-builder-1323" ] || DSCBUILDER_DL=$OUT/dscbuilder-build "$X/build/dsc-builder.sh" "$OUT/dscbuilder"
 cp "$OUT/dscbuilder/x86sim-dsc-builder" "$S/bin/x86sim-dsc-builder"
 cp "$OUT/dscbuilder/x86sim-dsc-builder-1323" "$S/bin/x86sim-dsc-builder-1323"
-# retail devices (core retail/): iDroid's ikernel and fwprep (build/retail.sh; core retail::bin finds them beside x86sim)
-[ -x "$OUT/retail/ikernel" ] && [ -x "$OUT/retail/fwprep" ] || RETAIL_BUILD=$OUT/build-ikernel "$X/build/retail.sh" "$OUT/retail"
+# retail devices (core retail/, experimental): the whole of build/retail.sh's output, which core retail::bin finds in bin/
+# (retail::complete offers them only with guest/ there): iDroid's ikernel and fwprep; gpu/ (gpu-host, its compile helper
+# reims-vgpu-compile, libreims_vgpu.so, the guest's Metal driver for each platform); guest/ and guest-mac/ (the guest's
+# daemons and sound driver). The guest's parts are iOS and macOS Mach-Os of iDroid's release APK (pinned in retail.sh);
+# no file of Apple's firmware is among them (the check below), the user's x86sim downloads that from Apple
+[ -x "$OUT/retail/ikernel" ] && [ -x "$OUT/retail/fwprep" ] && [ -x "$OUT/retail/gpu/bin/gpu-host" ] && [ -d "$OUT/retail/guest" ] \
+	|| RETAIL_BUILD=$OUT/build-ikernel "$X/build/retail.sh" "$OUT/retail"
 cp "$OUT/retail/ikernel" "$OUT/retail/fwprep" "$S/bin/"
+cp -a "$OUT/retail/gpu" "$OUT/retail/guest" "$OUT/retail/guest-mac" "$S/bin/"
+# their debug info (ikernel keeps its symbols for its own backtraces; its build ID, which keys the saved translations,
+# stays): 210 MB less in the AppDir. fwprep is Go, built -trimpath
+strip --strip-debug "$S/bin/ikernel" "$S/bin/gpu/bin/gpu-host" "$S/bin/gpu/bin/reims-vgpu-compile" "$S/bin/gpu/lib/libreims_vgpu.so"
 # x86sim inspect's frontend (share/inspect.rs), so the AppImage needs no WebKitGTK; AppRun copies it next to the payload
 WEBINSPECTOR_DL=$DL "$X/build/webinspector.sh" "$OUT/webinspector"
 cp -a "$OUT/webinspector" "$S/webinspector"
@@ -111,6 +120,9 @@ lic() {  # <licenses/ name> <checkout path> <component>
 lic darling-LICENSE "$X/external/darling/LICENSE" darling
 lic dynarmic-LICENSE "$X/external/dynarmic/LICENSE.txt" arm64jit
 lic idroid-LICENSE "$X/external/idroid/LICENSE" retail
+# reims-vgpu's (the retail devices' graphics), and where the source of the guest's parts taken from iDroid's APK is
+# (build/retail.sh writes both)
+cp "$OUT/retail/licenses/"* "$S/licenses/"
 if [ -f "$X/external/metal2vulkan/LICENSE" ]; then
 	for f in "$X"/external/metal2vulkan/LICENSE*; do cp "$f" "$S/licenses/metal2vulkan-$(basename "$f")"; done
 else lic metal2vulkan-LICENSE "$X/external/metal2vulkan/LICENSE" mtlvk; cp "$OUT"/parts/mtlvk/licenses/metal2vulkan-* "$S/licenses/"; fi
@@ -125,10 +137,15 @@ cp "$OUT/dscbuilder/LICENSE" "$S/licenses/dscbuilder-LICENSE"
 cp "$X/NOTICE" "$S/NOTICE"
 
 echo "== Apple content check"
-# no Apple runtime / SDK / host data: none of their marker paths, no dyld shared cache
+# no Apple runtime / SDK / host data: none of their marker paths, no dyld shared cache; and nothing of a device's firmware
+# (its IPSW, images, device tree, shared cache), which only the user's own x86sim fetches
 bad=$(find "$A" \( -name 'dyld_sim_shared_cache_*' -o -name '*.simruntime' -o -name 'iPhoneSimulator.sdk' -o -name 'MacOSX.sdk' \
-	-o -name 'GeoServicesData' -o -name 'RuntimeRoot' -o -path '*/CoreSimulator/Profiles/*' \) -print | head -5)
+	-o -name 'GeoServicesData' -o -name 'RuntimeRoot' -o -path '*/CoreSimulator/Profiles/*' \
+	-o \( \( -name 'dyld_shared_cache_*' -o -name '*.ipsw' -o -name '*.aea' -o -name '*.dmg' -o -name '*.im4p' \) ! -name 'LICENSE.*' \) \) \
+	-print | head -5)
 [ -z "$bad" ] || { echo "appimage: refusing, Apple content found:"; echo "$bad"; exit 1; } >&2
+# the retail parts, each file with its size and hash (the log says what went in)
+(cd "$S/bin" && find gpu guest guest-mac -type f | LC_ALL=C sort | while read -r f; do echo "  $f $(stat -c %s "$f") $(sha256sum < "$f" | cut -c1-16)"; done)
 
 echo "== AppDir"
 cp "$X/build/release/AppRun" "$A/AppRun"
