@@ -323,14 +323,15 @@ fn place(slice: u64, level: u64, origin: [u32; 3]) -> TexturePlace {
     TexturePlace { slice: slice as u32, level: level as u32, origin }
 }
 
-/// Whether `device`'s driver is Dozen (WSL 2: Vulkan on the host's Direct3D 12).
-fn on_dozen(device: &Device) -> bool {
+/// Whether `device` is an integrated GPU whose driver is Dozen (WSL 2: Vulkan on the host's Direct3D 12).
+fn on_integrated_dozen(device: &Device) -> bool {
     let raw = device.raw();
     let mut driver = ash::vk::PhysicalDeviceDriverProperties::default();
     let mut props = ash::vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
     // SAFETY: a query of the device's own physical device (Vulkan 1.2 is in the runtime's floor).
     unsafe { raw.instance.get_physical_device_properties2(raw.physical_device, &mut props) };
-    driver.driver_id == ash::vk::DriverId::MESA_DOZEN
+    let integrated = props.properties.device_type == ash::vk::PhysicalDeviceType::INTEGRATED_GPU;
+    driver.driver_id == ash::vk::DriverId::MESA_DOZEN && integrated
 }
 
 /// The device's name and the `registryID` mtlvk answers for it: Vulkan's vendor and device ids (the old runtime's
@@ -781,8 +782,10 @@ pub struct State {
     /// Textures over the same surface pages (`buf_keys`: buffer -> memfd dev/inode/offset) share one VRAM texture;
     /// views of a proxied texture count as it (`proxy_views`).
     vram_targets: bool,
-    /// Dozen: the copy back runs as the runtime's own kernel. Intel's Direct3D 12 driver takes 1.8 ms of GPU time to copy
-    /// an iPhone's screen from its texture into a buffer, the kernel 0.4 ms (Core Ultra 7 155U, WSL 2).
+    /// Dozen on an integrated GPU: the copy back runs as the runtime's own kernel. Intel's Direct3D 12 driver takes 1.8 ms
+    /// of GPU time to copy an iPhone's screen from its texture into a buffer, the kernel 0.4 ms (Core Ultra 7 155U, WSL 2).
+    /// Not on a discrete GPU, where that buffer is across the PCIe bus: the kernel takes about 400 ms there (GeForce RTX
+    /// 5070 Ti Laptop, WSL 2), every present waits behind the last and the screen stands still.
     kernel_copies: bool,
     proxies: HashMap<u64, Proxy>,
     /// the set-1 index each texture object holds (given back at OBJ_DEL and when the connection ends)
@@ -1040,7 +1043,7 @@ impl State {
         if vram_targets {
             eprintln!("mtlvk: render targets over IOSurfaces are drawn in VRAM (MTLVK_VRAM_TARGETS)");
         }
-        let kernel_copies = on_dozen(&device);
+        let kernel_copies = on_integrated_dozen(&device);
         Ok(State {
             device,
             objs: HashMap::new(),
