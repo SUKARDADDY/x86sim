@@ -78,6 +78,10 @@ fn copy(src: &Path, dst: &Path) -> Result<()> {
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p)?;
     }
+    if crate::retail::is_retail(src) {
+        anyhow::ensure!(!dst.exists(), fail(1, format!("{} exists", dst.display())));
+        return crate::retail::copies::copy(src, dst);
+    }
     std::fs::create_dir(dst).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { fail(1, format!("{} exists", dst.display())) } else { anyhow::anyhow!("{}: {e}", dst.display()) })?;
     let ok = Command::new("cp").args(["-a", "--reflink=auto"]).arg(src.join(".")).arg(dst).stdin(Stdio::null()).status().is_ok_and(|s| s.success());
     if !ok {
@@ -116,7 +120,7 @@ pub fn save(phone: &str, name: &str, replace: bool) -> Result<String> {
     let from = crate::instance::device_name(&src);
     let home = src.join(".home-reached").exists();
     let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let m = Meta { name: name.into(), from: from.clone(), from_path: src.display().to_string(), model: crate::fsx::read(src.join("model")).trim().into(), runtime: crate::fsx::read(src.join("runtime")).trim().into(), home_reached: home, created };
+    let m = Meta { name: name.into(), from: from.clone(), from_path: src.display().to_string(), model: crate::fsx::read(src.join("model")).trim().into(), runtime: crate::retail::of_dir(&src).map_or_else(|| crate::fsx::read(src.join("runtime")).trim().into(), |f| format!("{} (retail)", f.os())), home_reached: home, created };
     std::fs::write(dst.join("saved.json"), serde_json::to_string_pretty(&m)?).with_context(|| dst.display().to_string())?;
     let note = if home { "" } else { "; it never reached its home screen: its copies boot as new" };
     Ok(format!("saved {from} as {name} ({}, {:.1} s){note}", dst.display(), t0.elapsed().as_secs_f64()))
@@ -186,8 +190,11 @@ pub fn restore(name: &str, new: &str, replace: bool) -> Result<(PathBuf, String)
     let t0 = Instant::now();
     copy(&saved_dir().join(&s).join("device"), &dst)?;
     std::fs::write(dst.join("name"), format!("{new}\n")).with_context(|| dst.display().to_string())?;
-    // the copy's stores hold the saved device's absolute paths: rewritten to its own, then its sim.env and UDID
-    let _ = crate::repath::repath(&dst, Path::new(&m.from_path), false, &mut std::io::sink());
+    // the copy's stores hold the saved device's absolute paths: rewritten to its own (a retail device's hold the
+    // device's own), then its sim.env and UDID
+    if !crate::retail::is_retail(&dst) {
+        let _ = crate::repath::repath(&dst, Path::new(&m.from_path), false, &mut std::io::sink());
+    }
     devlife::regenerate(&dst, &repo_root())?;
     Ok((dst, format!("made {new} from {} in {:.1} s", m.name, t0.elapsed().as_secs_f64())))
 }

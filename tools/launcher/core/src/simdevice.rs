@@ -242,6 +242,9 @@ pub fn runtime_for(arg: &str) -> Option<(&'static str, Runtime)> {
 /// migrates it). Apple's answers: the same version: nothing; booted: 405; older: 401; another platform or a model the
 /// runtime refuses: 403; unknown: "Invalid runtime: X" (145).
 pub fn upgrade(dev: &Path, runtime: &str) -> Result<()> {
+    if crate::retail::is_retail(dev) {
+        return Err(fail(3, "a retail device's system is the firmware its overlay lies on: there is nothing to upgrade it to that keeps its data valid. Make a new device on another firmware (x86sim device create --retail --model ...)"));
+    }
     let real = crate::devlife::realpath(dev);
     let i = instance::load(&real);
     let (plat, new) = runtime_for(runtime).ok_or_else(|| fail(145, format!("Invalid runtime: {runtime}")))?;

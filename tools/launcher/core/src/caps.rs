@@ -36,13 +36,11 @@ pub enum Cap {
     Debug,
     /// XCTest (x86sim test, xcresulttool: the simulator runtime's xctest)
     Tests,
-    /// copies of a device: erase, clone, saved states, upgrade, the pool
-    Copies,
     /// CoreSimulator's watch pairing
     Pairing,
 }
 
-pub const ALL: [Cap; 14] = [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::WebInspector, Cap::Features, Cap::Clock, Cap::Simulate, Cap::Log, Cap::Debug, Cap::Tests, Cap::Copies, Cap::Pairing];
+pub const ALL: [Cap; 13] = [Cap::Apps, Cap::Spawn, Cap::Settings, Cap::Ax, Cap::Network, Cap::WebInspector, Cap::Features, Cap::Clock, Cap::Simulate, Cap::Log, Cap::Debug, Cap::Tests, Cap::Pairing];
 
 impl Cap {
     pub fn name(self) -> &'static str {
@@ -59,7 +57,6 @@ impl Cap {
             Cap::Log => "log",
             Cap::Debug => "debug",
             Cap::Tests => "tests",
-            Cap::Copies => "copies",
             Cap::Pairing => "pairing",
         }
     }
@@ -80,7 +77,6 @@ impl Cap {
             Cap::Log => Some("the firmware has no log tool and its logd store is not read yet (docs/RETAIL.md \"A program's logs\")"),
             Cap::Debug => Some("LLDB and the profiler work through the simulator's translator, not ikernel's"),
             Cap::Tests => Some("XCTest runs in the simulator runtime; a retail device has none"),
-            Cap::Copies => Some("a retail device's copies (its overlay over the firmware) are not made yet"),
             Cap::Pairing => Some("a retail device has no CoreSimulator pairing"),
         }
     }
@@ -125,7 +121,6 @@ pub fn of_command(c: &str, a: &[String]) -> Option<Cap> {
         "debug" | "profile" => Cap::Debug,
         "test" | "xcresulttool" => Cap::Tests,
         // (saved, pool and pair name their devices themselves, and check them: pairs::can_pair)
-        "erase" | "clone" | "upgrade" => Cap::Copies,
         _ => return None,
     })
 }
@@ -152,7 +147,6 @@ pub fn of_tool(name: &str) -> Option<Cap> {
         "app_logs" => Cap::Log,
         "debug_start" | "debug_command" | "debug_stop" | "profile_start" | "profile_stop" => Cap::Debug,
         "xctest_run" => Cap::Tests,
-        "sim_erase" | "sim_clone" | "sim_saved" | "sim_upgrade" => Cap::Copies,
         "sim_pair" | "sim_unpair" | "sim_pair_activate" | "sim_pair_set" => Cap::Pairing,
         _ => return None,
     })
