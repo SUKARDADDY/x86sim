@@ -289,6 +289,11 @@ Apps (as xcrun simctl install/uninstall/launch)
                        every output stream mixed) as a 48 kHz stereo WAV, with peak / RMS and the stretches that had
                        sound: an app's sounds checked without listening; --json: the same answer as MCP
                        sim_record_audio. start: in the background until stop (at most --max s, 300); JSON answers
+  clock [PHONE] | clock [PHONE] SPEED | catchup
+                       the speed of the device's clock, 0.05 to 1: every clock, timer and animation in it together, for
+                       motion that is not shown whole in real time (the device feature "clock", off by
+                       default). 1: real time again, behind by what was lost; catchup: twice as fast until the clock is
+                       right. Network, GPU and file dates stay on real time
   haptics [PHONE] on | off | log [--follow] [--json] | clear
                        a virtual haptics device (the device feature "haptics", off by default as in Apple's simulator;
                        on / off from the next start): apps see haptics hardware (as on an iPhone), and every Core
@@ -358,7 +363,8 @@ Apps (as xcrun simctl install/uninstall/launch)
                        as simctl: no iCloud account on a device (BRCloudDocsErrorDomain 153, Apple's answer then); no
                        darwinup here (-n prints what it would get)
   io screenshot [out.png] | io recordVideo [--codec h264|hevc] [--secs N] OUT.mp4
-                       as simctl io: newest frame / MP4 from the frame ring until Ctrl-C
+                       as simctl io: newest frame / MP4 from the frame ring until Ctrl-C (each frame once, at its own
+                       time; it says how many were lost)
 
 Tests (as xcodebuild test-without-building; `x86sim test --help`)
   test [PHONE] --xctestrun FILE.xctestrun [--only-testing T] [--skip-testing T] [--json F] [--junit F]

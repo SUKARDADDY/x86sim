@@ -476,6 +476,8 @@ A recording's state (`x86sim record`, MCP sim_record_video action=start|stop|sta
 |---|---|---|---|
 | `bytes` | integer | optional | its size so far |
 | `duration_ms` | integer | optional | how long it has recorded |
+| `frames` | integer | optional | the finished video's frames |
+| `lost_frames` | integer | optional | how many frames the phone showed that are not in the video |
 | `max_ms` | integer | optional | when it stops by itself |
 | `note` | string | optional |  |
 | `path` | string | optional | the .mp4 |

@@ -347,7 +347,7 @@ What still differs from Xcode 27.2 on a Mac, measured with the fixtures above (n
   what needs the session (its identifier, `reportResultsToIDE`, the capabilities, `testApplicationDependencies`:
   with it, `XCUIApplication` asks Xcode to launch the app); its results then have no activities, attachments or
   metrics (XCTest sends those only to an IDE).
-- **Screen recordings** are made by x86Sim from the device's frame ring (`x86sim io recordVideo`, 30 fps), not by
+- **Screen recordings** are made by x86Sim from the device's frame ring (`x86sim io recordVideo`), not by
   Xcode; the runner is told so (`-DisableDiagnosticScreenshots YES`), and XCTest then records the UI snapshot Xcode's
   run has instead of screenshots.
 - **Result bundles**: tests, attachments and targets carry the times they really ran (`started` in `results.json`,

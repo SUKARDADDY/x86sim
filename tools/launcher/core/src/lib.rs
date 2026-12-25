@@ -56,6 +56,7 @@ pub mod bootwatch;
 pub mod fsx;
 /// The virtual camera (host/simcam): its source (an image, a video, a webcam) and what streams to the phone
 pub mod camera;
+pub mod clock;
 // ---- captures: a device's screen, last seconds, snapshot and logs in one folder (x86sim capture, sim_capture) ----
 pub mod capture;
 pub mod appcache;
@@ -134,6 +135,8 @@ pub mod mcpres;
 /// A folder made the same as another in place, only what differs written (a pool member's reset without reflinks)
 pub mod mirror;
 pub mod mksimdevice;
+/// Frames with their times on ffmpeg's stdin (io recordVideo)
+pub mod mkv;
 /// CoreMotion's sensors for apps (host/simmotion): constant samples and recordings apps read
 pub mod motion;
 /// Background work for apps (host/simbg): BGTaskScheduler tasks on demand, content-available pushes

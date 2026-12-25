@@ -42,7 +42,7 @@ usr/share/x86sim/
   bin/ipsw (MIT), bin/7zz + 7z (7-Zip, LGPL-2.1 + unRAR), bin/rcodesign (MPL-2.0: re-signs converted .ipa / device
                                builds)
   payload/linux/mtlvk/target/lavapipe/
-                               lavapipe for a device's GPU setting "cpu" (build/lavapipe.sh: Mesa 26.2.5 from source,
+                               lavapipe for a device's GPU setting "cpu" (build/lavapipe.sh: Mesa 26.2.8 from source,
                                sha256 pinned, LLVM 23 from apt.llvm.org linked in; MIT + Apache-2.0 with LLVM
                                exceptions, its LICENSE), with libdrm.so.2 and the Vulkan loader beside it. About 76
                                MiB unpacked, 18 MiB of the AppImage ([METAL.md](METAL.md#gpu-selection))

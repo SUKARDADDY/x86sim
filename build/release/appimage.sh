@@ -141,7 +141,8 @@ echo "== Apple content check"
 # (its IPSW, images, device tree, shared cache), which only the user's own x86sim fetches
 bad=$(find "$A" \( -name 'dyld_sim_shared_cache_*' -o -name '*.simruntime' -o -name 'iPhoneSimulator.sdk' -o -name 'MacOSX.sdk' \
 	-o -name 'GeoServicesData' -o -name 'RuntimeRoot' -o -path '*/CoreSimulator/Profiles/*' \
-	-o -name 'dyld_shared_cache_*' -o -name '*.ipsw' -o -name '*.aea' -o -name '*.dmg' -o -name '*.im4p' \) -print | head -5)
+	-o \( \( -name 'dyld_shared_cache_*' -o -name '*.ipsw' -o -name '*.aea' -o -name '*.dmg' -o -name '*.im4p' \) ! -name 'LICENSE.*' \) \) \
+	-print | head -5)
 [ -z "$bad" ] || { echo "appimage: refusing, Apple content found:"; echo "$bad"; exit 1; } >&2
 # the retail parts, each file with its size and hash (the log says what went in)
 (cd "$S/bin" && find gpu guest guest-mac -type f | LC_ALL=C sort | while read -r f; do echo "  $f $(stat -c %s "$f") $(sha256sum < "$f" | cut -c1-16)"; done)

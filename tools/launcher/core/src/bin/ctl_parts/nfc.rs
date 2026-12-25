@@ -7,8 +7,7 @@
 use crate::x86sim_parts::args::flag;
 use anyhow::{bail, Context, Result};
 use std::io::Write;
-use std::time::{SystemTime, UNIX_EPOCH};
-use x86sim_core::{exit, features, logs, nfc, simctl::Dev};
+use x86sim_core::{clock, exit, features, logs, nfc, simctl::Dev};
 
 const USAGE: &str = "x86sim nfc on | off | tap FILE | log [--follow] | clear";
 
@@ -27,7 +26,7 @@ pub fn main(mut a: Vec<String>) -> Result<i32> {
                 bail!(exit::fail(1, "the phone's nfc feature is off: x86sim nfc on, then x86sim restart"));
             }
             let text = std::fs::read(f).with_context(|| f.clone())?;
-            let tap = nfc::tap_json(&text, SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64()).map_err(|e| exit::fail(2, format!("{f}: {e}")))?;
+            let tap = nfc::tap_json(&text, clock::date(&dev.dir)).map_err(|e| exit::fail(2, format!("{f}: {e}")))?;
             let Some(ack) = nfc::tap(&dev.dir, &tap)? else {
                 eprintln!("no app read the tag in {} s: none had an NFC reader session active (x86sim nfc log)", nfc::TAP_SECS);
                 return Ok(1);

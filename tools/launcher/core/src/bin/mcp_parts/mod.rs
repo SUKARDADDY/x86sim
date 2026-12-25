@@ -907,7 +907,7 @@ fn call_json(name: &str, a: &Value) -> anyhow::Result<Answer> {
             let target = a["target"].as_str().filter(|t| !t.is_empty());
             let frame = if since.is_some() || (target.is_none() && marks.is_none()) { Some(ax::newest_frame(&inst, since)?) } else { None };
             let note = frame.as_ref().map(|f| {
-                let age = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64).saturating_sub(f.t_ns) / 1_000_000;
+                let age = ((x86sim_core::clock::date(&inst.dir) * 1e9) as u64).saturating_sub(f.t_ns) / 1_000_000;
                 format!(", frame {} ({age} ms old{})", f.seq, match since {
                     Some((s0, _)) if f.seq > s0 => ", published after this call".to_string(),
                     Some((_, t)) => format!(", none newer came within {} ms", t.as_millis()),

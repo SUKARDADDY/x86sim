@@ -99,6 +99,12 @@ pub struct Recording {
     /// when it stops by itself
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_ms: Option<u64>,
+    /// the finished video's frames
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames: Option<u64>,
+    /// how many frames the phone showed that are not in the video
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lost_frames: Option<u64>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note: String,
 }
@@ -203,22 +209,24 @@ fn finish(inst: &Instance, kind: Kind) -> Result<Rec> {
     Ok(r)
 }
 
-/// The length the recorder reported: "x86sim: wrote <path> with <encoder> (<n> frames, <s> s)" (and the earlier forms
-/// "... (<n> frames, <s> s)" and "... (<n> frames, <s> s, <encoder>)"): the seconds of the last parenthesis
-fn wrote_secs(line: &str) -> Option<f64> {
+/// What the recorder reported: "x86sim: wrote <path> with <encoder> (<n> frames, <s> s, <n> lost)" (and the earlier
+/// forms "... (<n> frames, <s> s)" and "... (<n> frames, <s> s, <encoder>)"), from the last parenthesis
+fn wrote(line: &str) -> Option<Recording> {
     let l = line.strip_prefix("x86sim: wrote ")?;
-    let inner = &l[l.rfind('(')? + 1..];
-    inner.trim_end_matches(')').split(", ").find_map(|f| f.strip_suffix(" s")?.parse::<f64>().ok())
+    let inner = l[l.rfind('(')? + 1..].trim_end_matches(')');
+    let field = |unit: &str| inner.split(", ").find_map(|f| f.strip_suffix(unit));
+    let count = |unit| field(unit)?.parse().ok();
+    Some(Recording { duration_ms: ms(field(" s")?.parse().ok()?), frames: count(" frames"), lost_frames: count(" lost"), ..Default::default() })
 }
 
 /// Stops the screen recording (ffmpeg finishes the file) and answers the file: path, length, size
 pub fn stop(inst: &Instance) -> Result<Recording> {
     let r = finish(inst, Kind::Video)?;
     let log = std::fs::read_to_string(&r.log).unwrap_or_default();
-    let secs = log.lines().filter_map(wrote_secs).next_back();
+    let w = log.lines().filter_map(wrote).next_back().unwrap_or_else(|| Recording { duration_ms: ms((crate::now() - r.started).min(r.max_secs)), ..Default::default() });
     let v = file_info(inst, &r.path);
     anyhow::ensure!(v.bytes.unwrap_or(0) > 0, "no video written: {}", log.trim());
-    Ok(Recording { stopped: true, duration_ms: ms(secs.unwrap_or((crate::now() - r.started).min(r.max_secs))), ..v })
+    Ok(Recording { stopped: true, duration_ms: w.duration_ms, frames: w.frames, lost_frames: w.lost_frames, ..v })
 }
 
 /// Stops the sound recording (the recorder writes the WAV with what it has) and answers what `x86sim audio record
@@ -236,12 +244,14 @@ pub fn stop_audio(inst: &Instance) -> Result<audio::Recorded> {
 mod tests {
     #[test]
     fn stop_reads_the_length_the_recorder_wrote() {
-        assert_eq!(super::wrote_secs("x86sim: wrote /x/out.mp4 with libx264 (117 frames, 1.9 s)"), Some(1.9));
+        let wrote = |l: &str| super::wrote(l).map(|w| (w.frames, w.duration_ms, w.lost_frames));
+        assert_eq!(wrote("x86sim: wrote /x/out.mp4 with libx264 (117 frames, 1.9 s)"), Some((Some(117), Some(1900), None)));
+        assert_eq!(wrote("x86sim: wrote /x/out.mp4 with libx264 (590 frames, 10.0 s, 2 lost)"), Some((Some(590), Some(10000), Some(2))));
         // a path with parentheses, and the earlier forms (before and with #384)
-        assert_eq!(super::wrote_secs("x86sim: wrote /x/a (2).mp4 with h264_nvenc (60 frames, 1.0 s)"), Some(1.0));
-        assert_eq!(super::wrote_secs("x86sim: wrote out.mp4 (117 frames, 1.9 s)"), Some(1.9));
-        assert_eq!(super::wrote_secs("x86sim: wrote out.mp4 (117 frames, 1.9 s, libx264)"), Some(1.9));
-        assert_eq!(super::wrote_secs("x86sim: recording out.mp4 (Ctrl-C to stop)"), None);
+        assert_eq!(wrote("x86sim: wrote /x/a (2).mp4 with h264_nvenc (60 frames, 1.0 s)"), Some((Some(60), Some(1000), None)));
+        assert_eq!(wrote("x86sim: wrote out.mp4 (117 frames, 1.9 s)"), Some((Some(117), Some(1900), None)));
+        assert_eq!(wrote("x86sim: wrote out.mp4 (117 frames, 1.9 s, libx264)"), Some((Some(117), Some(1900), None)));
+        assert_eq!(wrote("x86sim: recording out.mp4 (Ctrl-C to stop)"), None);
     }
 
     /// A recorder is its pid and start time: a reused pid, or a state file without the start, is never signalled; a

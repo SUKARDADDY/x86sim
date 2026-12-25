@@ -112,6 +112,10 @@
     {"id": "nfc", "title": "NFC", "default": false,
      "desc": "NFC tag reading for apps, with virtual tags (x86sim nfc on, then x86sim nfc tap). Off: no NFC, as in Apple's simulator (readingAvailable false).",
      "tech": "libsimshim (simshim_nfc.c) fills in the simulator's stub CoreNFC in third-party apps: reader sessions begin, and a tag from <device>/data/x86sim-nfc/tap.json is delivered, connected to, read and written (docs/protocols/NFC.md). No process of its own; iOS only. Off: readingAvailable is false and no session begins, as in Apple's simulator.",
+     "when": "use"},
+    {"id": "clock", "title": "Slow clock", "default": false,
+     "desc": "A clock that can be slowed (x86sim clock 0.5): every clock, timer and animation of the device together, for motion of an app whose frames take too long to show in real time. Off: real time, as in Apple's simulator.",
+     "tech": "The arm64 translator (linux/arm64jit/clock.cpp) reads the speed from <device>/clock wherever the device's programs read a clock or wait for one. No process of its own. Off: no such file, and every call goes as before.",
      "when": "use"}
   ],
   "presets": {

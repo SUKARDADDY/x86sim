@@ -153,10 +153,20 @@ impl Hid {
         Ok(())
     }
 
+    /// How long `d` of the phone's time is (the socket is in <device>/data): a touch's pace goes with the phone's clock
+    pub fn time(&self, d: Duration) -> Duration {
+        self.path.parent().and_then(Path::parent).map_or(d, |dir| crate::clock::real(dir, d))
+    }
+
+    /// Waits `d` of the phone's time
+    pub fn rest(&self, d: Duration) {
+        std::thread::sleep(self.time(d));
+    }
+
     /// A tap at normalized (x, y): down, 80 ms, up (Apple's Simulator's click)
     pub fn tap(&mut self, x: f32, y: f32) {
         self.touch("down", x, y, None);
-        std::thread::sleep(Duration::from_millis(80));
+        self.rest(Duration::from_millis(80));
         self.touch("up", x, y, None);
     }
 
@@ -175,15 +185,15 @@ impl Hid {
         let (x, y) = at(0.0);
         self.touch("down", x, y, edge);
         for i in 1..=n {
-            std::thread::sleep(Duration::from_secs_f64((ms / 1000.0 / n as f64).max(0.0)));
+            self.rest(Duration::from_secs_f64((ms / 1000.0 / n as f64).max(0.0)));
             let f = i as f64 / n as f64;
             let (x, y) = at(if hold_ms > 0.0 { 1.0 - (1.0 - f).powi(3) } else { f });
             self.touch("move", x, y, None);
         }
         let (x, y) = at(1.0);
-        let end = std::time::Instant::now() + Duration::from_secs_f64((hold_ms / 1000.0).max(0.0));
+        let end = std::time::Instant::now() + self.time(Duration::from_secs_f64((hold_ms / 1000.0).max(0.0)));
         while std::time::Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(16));
+            self.rest(Duration::from_millis(16));
             self.touch("move", x, y, None);
         }
         self.touch("up", x, y, None);
@@ -196,11 +206,11 @@ impl Hid {
         let (x1, y1, x2, y2) = at(0.0);
         self.touch2("down", x1, y1, x2, y2);
         for i in 1..=n {
-            std::thread::sleep(Duration::from_secs_f64((ms / 1000.0 / n as f64).max(0.0)));
+            self.rest(Duration::from_secs_f64((ms / 1000.0 / n as f64).max(0.0)));
             let (x1, y1, x2, y2) = at(i as f64 / n as f64);
             self.touch2("move", x1, y1, x2, y2);
         }
-        std::thread::sleep(Duration::from_millis(50));
+        self.rest(Duration::from_millis(50));
         let (x1, y1, x2, y2) = at(1.0);
         self.touch2("up", x1, y1, x2, y2);
     }
@@ -214,17 +224,17 @@ impl Hid {
         for s in strokes {
             if s.shift {
                 self.key(true, 225);
-                std::thread::sleep(hold);
+                self.rest(hold);
             }
             self.key(true, s.usage);
-            std::thread::sleep(hold);
+            self.rest(hold);
             self.key(false, s.usage);
             if s.shift {
-                std::thread::sleep(hold);
+                self.rest(hold);
                 self.key(false, 225);
-                std::thread::sleep(hold);
+                self.rest(hold);
             }
-            std::thread::sleep(gap);
+            self.rest(gap);
         }
         Ok(())
     }
@@ -298,7 +308,7 @@ impl Hid {
     pub fn crown_steps(&mut self, delta: f64, steps: u32) {
         for _ in 0..steps {
             self.send(&format!("crown {delta} y"));
-            std::thread::sleep(Duration::from_millis(30));
+            self.rest(Duration::from_millis(30));
         }
     }
 
@@ -309,7 +319,7 @@ impl Hid {
     /// A key pressed and let go after `ms`
     pub fn key_tap(&mut self, usage: u32, ms: u64) {
         self.key(true, usage);
-        std::thread::sleep(Duration::from_millis(ms));
+        self.rest(Duration::from_millis(ms));
         self.key(false, usage);
     }
 
@@ -343,7 +353,7 @@ impl Hid {
     /// playpause tv select menu back mute; host/indigohid button_usage)
     pub fn press_for(&mut self, name: &str, ms: u64) {
         self.button(name, true);
-        std::thread::sleep(Duration::from_millis(ms));
+        self.rest(Duration::from_millis(ms));
         self.button(name, false);
     }
 

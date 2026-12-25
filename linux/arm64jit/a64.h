@@ -257,6 +257,10 @@ bool strict_monitor();      // X86SIM_A64_STRICT_MONITOR=1: dynarmic's global ex
 bool timebase_apple();       // X86SIM_A64_TIMEBASE=apple: guest mach time at 24 MHz (handlers.cpp)
 void tb_convert_qos_changes(void *list, int n);  // kevent_qos_s timer changes: guest ticks -> ns (handlers.cpp)
 u64 tb_ns_to_ticks(u64 ns);
+// clock.cpp: the phone's clock at another speed ($X86SIM_A64_CLOCK; without it these change nothing)
+u64 clock_counter(u64 ns);                  // CLOCK_MONOTONIC -> the phone's, for the counter register
+void clock_wrap(u32 thunk);                 // the thunk of a clock or a timed wait gets the handler that converts its times
+void clock_qos_changes(void *list, int n);  // kevent_qos_s timer changes, before tb_convert_qos_changes makes them ns
 void gsample_start(GuestThread *t);
 void gsample_forget(GuestThread *t);  // X86SIM_A64_GSAMPLE (jit.cpp)
 // Generic handlers: integer/pointer/fp arguments straight through (x0-x7 -> rdi..r9 + stack, d0-d7 -> xmm0-7).

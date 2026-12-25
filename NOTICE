@@ -39,7 +39,7 @@ rcodesign (tool)     MPL-2.0                                   https://github.co
 Web Inspector        BSD-2-Clause (WebKit; with CodeMirror MIT,    https://webkitgtk.org/releases/webkitgtk-2.54.3.tar.xz
 frontend             Esprima BSD-2-Clause, three.js MIT, CSS    (Source/WebInspectorUI; files taken from the
 (WebInspectorUI)     documentation MIT)                        built webkit2gtk-4.1 2.54.3-1 package)
-lavapipe             MIT and others (Mesa); LLVM linked in:      https://archive.mesa3d.org/mesa-26.2.5.tar.xz
+lavapipe             MIT and others (Mesa); LLVM linked in:      https://archive.mesa3d.org/mesa-26.2.8.tar.xz
 (libvulkan_lvp.so)   Apache-2.0 WITH LLVM-exception             (built by build/lavapipe.sh; licenses/lavapipe-LICENSE)
 vrooom               Apache-2.0; Cranelift linked in:           https://github.com/x86sim/vrooom (branch x86sim; built by
 (libvulkan_vrooom.so) Apache-2.0 WITH LLVM-exception             build/vrooom.sh; licenses/vrooom-LICENSE lists its crates)

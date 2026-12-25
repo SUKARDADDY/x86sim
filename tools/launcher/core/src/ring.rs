@@ -196,6 +196,21 @@ fn seq_after(b: &[u8], o: usize) -> u64 {
     seq_at(b, o)
 }
 
+/// Slot `i`'s frame, copied; None: it holds none, or it was written again while it was copied
+fn copy_slot(mm: &[u8], i: usize) -> Option<Frame> {
+    let (o, slot_bytes) = (64 + 32 * i, u32_at(mm, 12) as usize);
+    let seq = seq_at(mm, o);
+    let t_ns = u64_at(mm, o + 8);
+    let (w, h, stride) = (u32_at(mm, o + 16), u32_at(mm, o + 20), u32_at(mm, o + 24));
+    let len = stride as usize * h as usize;
+    if seq == 0 || len > slot_bytes {
+        return None;
+    }
+    let base = HDR + i * slot_bytes;
+    let bgra = mm.get(base..base + len)?.to_vec();
+    (seq_after(mm, o) == seq).then_some(Frame { w, h, stride, seq, t_ns, bgra })
+}
+
 impl Ring {
     pub fn new(path: &Path) -> Ring {
         Ring { path: path.to_path_buf(), mm: None, ino: None, fx: None, stamped: None }
@@ -275,9 +290,15 @@ impl Ring {
 
     /// Every slot's record that holds a frame: (seq, time_ns, age_us), in slot order
     pub fn slots(&mut self) -> Vec<(u64, u64, u32)> {
+        self.slots_at().into_iter().map(|(_, s)| s).collect()
+    }
+
+    /// [`Ring::slots`] with each one's slot
+    fn slots_at(&mut self) -> Vec<(usize, (u64, u64, u32))> {
         let Some(mm) = self.header() else { return vec![] };
         let n = (u32_at(mm, 8) as usize).min((HDR - 64) / 32);
-        (0..n).map(|i| 64 + 32 * i).map(|o| (u64_at(mm, o), u64_at(mm, o + 8), u32_at(mm, o + 28))).filter(|s| s.0 != 0).collect()
+        let rec = |o: usize| (seq_at(mm, o), u64_at(mm, o + 8), u32_at(mm, o + 28));
+        (0..n).map(|i| (i, rec(64 + 32 * i))).filter(|(_, s)| s.0 != 0).collect()
     }
 
     /// simfb's present statistics (header offset 192, u64 each: submits, superseded,
@@ -303,31 +324,31 @@ impl Ring {
             return None;
         }
         let nslots = u32_at(mm, 8) as usize;
-        let slot_bytes = u32_at(mm, 12) as usize;
         for _ in 0..4 {
             let seq = seq_at(mm, 32);
             let latest = latest_at(mm);
             if seq == 0 || latest >= nslots {
                 return None;
             }
-            let o = 64 + 32 * latest;
-            let sseq = seq_at(mm, o);
-            let t_ns = u64_at(mm, o + 8);
-            let (w, h, stride) = (u32_at(mm, o + 16), u32_at(mm, o + 20), u32_at(mm, o + 24));
-            if sseq == 0 || (stride as usize) * (h as usize) > slot_bytes {
-                continue;
-            }
-            let base = HDR + latest * slot_bytes;
-            let end = base + stride as usize * h as usize;
-            if end > mm.len() {
-                return None;
-            }
-            let bgra = mm[base..end].to_vec();
-            if seq_after(mm, o) == sseq {
-                return Some(Frame { w, h, stride, seq: sseq, t_ns, bgra });
+            if let Some(f) = copy_slot(mm, latest) {
+                return Some(f);
             }
         }
         None
+    }
+
+    /// The oldest frame published after frame `seq` that the ring still holds; None: no newer one. A reader that asks
+    /// on with the seq it got has every frame once and in order; it holds the last few, so a reader that comes too late
+    /// finds a jump in seq: the frames it lost. A ring made anew (backboardd started again) begins with its newest.
+    pub fn next(&mut self, seq: u64) -> Option<Frame> {
+        if self.seq() < seq {
+            return self.latest();
+        }
+        // (a slot written again while it was copied: the oldest is another one now)
+        (0..4).find_map(|_| {
+            let i = self.slots_at().into_iter().filter(|(_, s)| s.0 > seq).min_by_key(|(_, s)| s.0)?.0;
+            copy_slot(self.mm.as_ref()?, i).filter(|f| f.seq > seq)
+        })
     }
 
     /// Share: runs `f` on the newest slot in place, without copying the frame (a Frame whose `bgra` is empty; the pixels

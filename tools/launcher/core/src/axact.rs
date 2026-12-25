@@ -521,9 +521,9 @@ pub fn drag(inst: &Instance, from: &str, to: &str, hold_ms: u64, ms: u64, after:
     let mut h = ax::hid_for(inst, sp);
     let still = |h: &mut crate::hid::Hid, p: (f32, f32), d: u64| {
         // a still finger keeps reporting (a digitizer does at its scan rate)
-        let end = Instant::now() + Duration::from_millis(d);
+        let end = Instant::now() + h.time(Duration::from_millis(d));
         while Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(30));
+            h.rest(Duration::from_millis(30));
             h.touch("move", p.0, p.1, None);
         }
     };
@@ -531,7 +531,7 @@ pub fn drag(inst: &Instance, from: &str, to: &str, hold_ms: u64, ms: u64, after:
     still(&mut h, na, hold_ms);
     let n = (ms / 16).max(4);
     for i in 1..=n {
-        std::thread::sleep(Duration::from_millis(ms / n));
+        h.rest(Duration::from_millis(ms / n));
         // ease in and out: a lifted item follows a finger that starts and stops gently
         let t = i as f32 / n as f32;
         let f = t * t * (3.0 - 2.0 * t);

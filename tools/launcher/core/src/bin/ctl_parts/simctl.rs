@@ -156,8 +156,6 @@ enum IoCmd {
         codec: String,
         #[arg(long)]
         secs: Option<f64>,
-        #[arg(long, default_value_t = 60)]
-        fps: u32,
         out: PathBuf,
     },
 }
@@ -265,11 +263,11 @@ pub fn main(a: Vec<String>) -> Result<i32> {
             sc::screenshot(&sc::device_ring(&dev), Path::new(&o))?;
             out(&o);
         }
-        Cmd::Io { cmd: IoCmd::RecordVideo { codec, secs, fps, out } } => {
+        Cmd::Io { cmd: IoCmd::RecordVideo { codec, secs, out } } => {
             catch(&[libc::SIGINT, libc::SIGTERM]);
             // SAFETY: signal() with SIG_IGN, for the rest of this command (sc::record)
             unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
-            sc::record(&sc::device_ring(&dev), &out, &sc::Record { codec, secs, fps }, &stopped, &mut |l| eprintln!("{l}"))?;
+            sc::record(&sc::device_ring(&dev), &dev.dir, &out, &sc::Record { codec, secs }, &stopped, &mut |l| eprintln!("{l}"))?;
         }
         Cmd::Appinfo { bundle } => out(&sc::appinfo(&dev, &bundle)?),
         Cmd::InstallAppData { path } => sc::install_app_data(&dev, &path)?,
