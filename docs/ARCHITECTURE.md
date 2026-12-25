@@ -635,6 +635,11 @@ recvmsg (Darling's `dserver-rpc-defs.h`, default 24). Where waking a sleeping th
 about a third of darlingserver's time went to `sock_def_readable` wake-ups), 256 made the app-close animation 24 ->
 21.5 ms a frame and darlingserver's own CPU lower, with no idle cost measured.
 
+`DARLING_LAZY_PORT_SETS=0` in the boot's environment reaches them the same way. A run loop takes the main queue's port out
+of its port set each time it wakes and puts it back before it sleeps. libsystem_kernel only notes the first and drops
+the note at the second, and has darlingserver do it when anything could see the difference (`mach_lazy_set.c` in
+darling-xnu); with 0 every one is a call to darlingserver again.
+
 simctl's developer commands (`x86sim ctl simctl`, `tools/launcher/core/src/simctl.rs`: `x86sim launch|terminate|
 get_app_container|listapps|push|location|addmedia|log stream|io|pidof|spawn|appinfo|install_app_data`) go to the same job as one-line JSON requests (`req <id> <json>`, answered by a
 `result <id> <json>` log line). The job does what CoreSimulatorBridge does inside a Mac's device, with the Bridge's
