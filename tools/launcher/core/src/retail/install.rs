@@ -10,15 +10,20 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The device's root as its running system sees it (/proc/<ikernel>/root/<device>/root), None when it does not run
-pub fn root_view(inst: &crate::instance::Instance) -> Option<PathBuf> {
+/// The running device's ikernel (pid 1 of its PID namespace, launchd's parent): the boot's middle process' child
+pub fn ikernel_pid(inst: &crate::instance::Instance) -> Option<u32> {
     let boot = super::boot_pid(&inst.state_dir, &inst.dir)?;
     let kids = |p: u32| -> Vec<u32> {
         std::fs::read_dir(format!("/proc/{p}/task")).into_iter().flatten().flatten().flat_map(|t| std::fs::read_to_string(t.path().join("children")).unwrap_or_default().split_whitespace().filter_map(|s| s.parse().ok()).collect::<Vec<u32>>()).collect()
     };
-    // the boot's middle process (comm x86sim-retail, as the boot's), then ikernel, pid 1 of its namespace
+    // the boot's middle process (comm x86sim-retail, as the boot's), then ikernel
     let middle = kids(boot).into_iter().find(|&p| crate::boot::proc::Proc(p).comm() == super::COMM)?;
-    let ik = kids(middle).into_iter().next()?;
+    kids(middle).into_iter().next()
+}
+
+/// The device's root as its running system sees it (/proc/<ikernel>/root/<device>/root), None when it does not run
+pub fn root_view(inst: &crate::instance::Instance) -> Option<PathBuf> {
+    let ik = ikernel_pid(inst)?;
     let dir = crate::devlife::realpath(&inst.dir);
     let r = PathBuf::from(format!("/proc/{ik}/root")).join(dir.strip_prefix("/").ok()?).join("root");
     r.join("private/var").is_dir().then_some(r)

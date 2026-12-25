@@ -161,9 +161,21 @@ pub(crate) fn ns_pid(p: u32) -> u32 {
     crate::simctl::nspid(p).unwrap_or(p)
 }
 
-/// Read the phone's command lines once per query, even when matching every installed bundle.
+/// The pid a process has in the device, which launchd's log, FrontBoard and `launch` call it by: its pid in the
+/// device's PID namespace; on a retail device ikernel's own, which it records beside its jetsam records
+pub(crate) fn guest_pid(inst: &Instance, host: u32) -> u32 {
+    let ns = ns_pid(host);
+    if inst.retail.is_none() {
+        return ns;
+    }
+    crate::fsx::read(inst.state_dir.join(format!("jetsam/pid/{ns}"))).trim().parse().unwrap_or(ns)
+}
+
+/// Read the phone's command lines once per query, even when matching every installed bundle. (A retail device's
+/// processes all run ikernel: their executable, crate::procs::program, stands for the command line.)
 fn phone_cmdlines(inst: &Instance, procs: &HashMap<u32, Row>) -> Vec<(u32, String)> {
-    phone_pids(inst, procs).into_iter().map(|p| (p, crate::fsx::read(&format!("/proc/{p}/cmdline")))).collect()
+    let line = |p: u32| if inst.retail.is_some() { format!("{}\0", crate::procs::program(inst, p)) } else { crate::fsx::read(&format!("/proc/{p}/cmdline")) };
+    phone_pids(inst, procs).into_iter().map(|p| (p, line(p))).collect()
 }
 
 /// The Linux pids of an app's process(es) on the phone: its executable (or arm64host loading it) by path
@@ -476,7 +488,7 @@ pub fn states(inst: &Instance, bundle: Option<&str>) -> Result<AppStates> {
             .iter()
             .filter_map(|&p| {
                 let (row, cpu_pct) = samples.get(&p)?;
-                let pid = ns_pid(p);
+                let pid = guest_pid(inst, p);
                 let start = row.start as f64 / hz + btime;
                 Some(Proc {
                     pid,
@@ -556,7 +568,7 @@ fn launched_process(inst: &Instance, pid: u32) -> Option<ProcId> {
     let procs = scan();
     phone_pids(inst, &procs).into_iter().find_map(|host| {
         let r = procs.get(&host)?;
-        (r.state != 'Z' && r.state != 'X' && ns_pid(host) == pid).then_some(ProcId { pid: host, start: r.start })
+        (r.state != 'Z' && r.state != 'X' && guest_pid(inst, host) == pid).then_some(ProcId { pid: host, start: r.start })
     })
 }
 
@@ -616,7 +628,7 @@ pub fn kill_app(inst: &Instance, bundle: &str) -> Result<Vec<u32>> {
     let procs = scan();
     let hp = app_pids(app, &phone_cmdlines(inst, &procs));
     anyhow::ensure!(!hp.is_empty(), "{bundle} is not running");
-    let pids: Vec<u32> = hp.iter().map(|p| ns_pid(*p)).collect();
+    let pids: Vec<u32> = hp.iter().map(|p| guest_pid(inst, *p)).collect();
     let targets: Vec<_> = hp.iter().map(|&pid| ProcId { pid, start: procs[&pid].start }).collect();
     for p in &targets {
         if p.alive() {

@@ -172,14 +172,29 @@ pub fn simctl_child_env(env: &mut Map<String, Value>) {
 struct Guest {
     ns: PathBuf,
     scope: Option<PathBuf>,
+    inst: Instance,
 }
 
 impl Guest {
     fn of(dev: &Dev) -> Option<Self> {
+        let inst = crate::instance::load(&dev.dir);
         let pid = crate::devlife::launchd_pid(&dev.dir)?;
-        let ns = std::fs::read_link(format!("/proc/{pid}/ns/pid")).ok()?;
+        // (a retail device's processes are in the PID namespace of its ikernel, the boot's grandchild)
+        let in_ns = if inst.retail.is_some() { crate::retail::install::ikernel_pid(&inst)? } else { pid };
+        let ns = std::fs::read_link(format!("/proc/{in_ns}/ns/pid")).ok()?;
         let scope = crate::boot::proc::Proc(pid).cgroup().and_then(|cg| crate::oom::phone_scope(&cg));
-        Some(Self { ns, scope })
+        Some(Self { ns, scope, inst })
+    }
+
+    /// A process's command line: argv[0] to argv[2] (a retail device's: its executable, crate::procs::program)
+    fn argv(&self, pid: u32) -> Vec<String> {
+        if self.inst.retail.is_some() {
+            return vec![crate::procs::program(&self.inst, pid)];
+        }
+        let Ok(f) = std::fs::File::open(format!("/proc/{pid}/cmdline")) else { return vec![] };
+        let mut b = vec![];
+        let _ = f.take(8192).read_to_end(&mut b);
+        b.splitn(4, |c| *c == 0).take(3).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
     }
 
     fn find<T>(&self, mut check: impl FnMut(u32) -> Option<T>) -> Option<T> {
@@ -206,8 +221,8 @@ struct AppProcess {
 }
 
 impl AppProcess {
-    fn new(host: u32) -> Option<Self> {
-        Some(Self { host: ProcId::of(host)?, guest: nspid(host)? })
+    fn new(g: &Guest, host: u32) -> Option<Self> {
+        Some(Self { host: ProcId::of(host)?, guest: crate::appstate::guest_pid(&g.inst, host) })
     }
 
     fn alive(self) -> bool {
@@ -224,7 +239,7 @@ impl AppWatch {
         if let Some(p) = self.0.get().filter(|p| p.guest as i64 == pid) {
             return p.alive();
         }
-        let p = Guest::of(dev).and_then(|g| g.find(|d| AppProcess::new(d).filter(|p| p.guest as i64 == pid)));
+        let p = Guest::of(dev).and_then(|g| g.find(|d| AppProcess::new(&g, d).filter(|p| p.guest as i64 == pid)));
         self.0.set(p);
         p.is_some()
     }
@@ -270,11 +285,8 @@ fn app_process(dev: &Dev, bid: &str, wait: f64) -> Result<Option<AppProcess>> {
     let end = Instant::now() + Duration::from_secs_f64(wait.max(0.0));
     for tries in 1.. {
         let found = Guest::of(dev).and_then(|g| g.find(|d| {
-            let f = std::fs::File::open(format!("/proc/{d}/cmdline")).ok()?;
-            let mut b = vec![];
-            let _ = f.take(8192).read_to_end(&mut b);
-            let argv: Vec<String> = b.splitn(4, |c| *c == 0).take(3).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
-            is_app(&argv).then(|| AppProcess::new(d)).flatten()
+            let argv = g.argv(d);
+            (!argv.is_empty() && is_app(&argv)).then(|| AppProcess::new(&g, d)).flatten()
         }));
         if found.is_some() {
             return Ok(found);
