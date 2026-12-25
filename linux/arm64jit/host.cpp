@@ -1960,6 +1960,13 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
         std::none_of(genv.begin(), genv.end(), [](const char *v) { return !strncmp(v, "DYLD_SHARED_REGION=", sizeof("DYLD_SHARED_REGION=") - 1); }))
         genv.push_back(strdup("DYLD_SHARED_REGION=private"));
     genv.push_back(nullptr);
+    // launchd_sim starts every job as xpcproxy_sim, which sets the job up and then becomes its program. It needs libSystem and libobjc (~45
+    // images); with the device's DYLD_INSERT_LIBRARIES dyld loaded ~460 into it, in half of a boot's processes. So dyld does not see
+    // that variable there, and it is back before main: the job's program gets it. X86SIM_A64_PROXY_INSERT=1: xpcproxy_sim loads them too.
+    char *insert = nullptr;
+    if (const char *e = getenv("X86SIM_A64_PROXY_INSERT"); exe.ends_with("/xpcproxy_sim") && !(e && atoi(e) == 1))
+        for (char *v : genv)
+            if (v && !strncmp(v, "DYLD_INSERT_LIBRARIES=", 22)) insert = v, *insert = '_';
     Mapped dyld = map_macho(root + "/usr/lib/dyld_sim", true);
     g_dyld_path = root + "/usr/lib/dyld_sim";
     dyld_sim_patches(dyld.slide);
@@ -2001,6 +2008,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     u64 glue = 0;
     u64 args[9] = {(u64)argc, gargv, genvp, gapple, main_exe.mh, dyld.mh, dyld.slide, helpers, (u64)&glue};
     u64 main_fn = t.call(dyld.entry, args, 9).rax;
+    if (insert) *insert = 'D';
     install_handed_hook();
     g_stub_guard_armed = true;  // stub dylibs are mapped now: refuse later unmaps of them (handlers.cpp)
     logf("stubs %.1f ms, setup %.1f ms, dyld_sim prepare done at %.1f ms; thunk calls %lu", t_stubs, t_setup, ms_since(g_t0),
