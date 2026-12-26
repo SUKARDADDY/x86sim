@@ -53,7 +53,8 @@ x86sim firmware list [--json] | delete iPhone14,7
 ```
 
 In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.3.1"). Its screen and sound
-stream, and touches, buttons and keys from the page reach it. Its page shows the panels of the groups of commands it
+stream, and touches, buttons and keys from the page reach it. A Watch that has blanked its display at rest wakes at the first tap, which
+ikernel turns into a press of the Digital Crown; the taps after it go through as usual. Its page shows the panels of the groups of commands it
 has ([Parity](#parity)): Accessibility, network capture and Web Inspector, not yet Features, Simulate, Location or watch
 pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`. The app commands and the agents'
 commands that name elements work on an iPhone or iPad as on a simulator ([x86Sim's guest parts](#x86sims-guest-parts)):
@@ -582,7 +583,6 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
 
 ## Not done yet
 
-- **A Watch ignores taps after half a minute at rest** until its crown is pressed. Carousel blanks the display (the panel still shows it) and sets the touchscreen to wake on touch (`TouchDetectionMode` 0xFE); backboardd then takes only a contact whose finger reports carry the tap-to-wake flag (bit 17 of the event mask). iDroid's branch `t3/watch-tap-to-wake` sets it, which alone does not wake the Watch: still missing are MultitouchSupport's tap-to-wake flag of the device, MobileGestalt's `DeviceSupportsTapToWake` or Carousel's own handling. Carousel's `DisableAutoDim` (suite `com.apple.system.prefs`, managed or the user's; branch `t3/watch-stays-awake`) did not stop the blanking of a Watch in setup.
 - **Web pages, what is left:** apple.com, en.wikipedia.org and github.com draw on Dozen with no pipeline refused
   (2026-12-25; before x86sim/metal2vulkan#18 they ended in "A problem repeatedly occurred", the Dozen section's
   cause). WebKit's GPU process has a buffer-to-texture copy into a two-plane `RGB10A8_2P_XR10`
