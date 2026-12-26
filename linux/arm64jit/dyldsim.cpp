@@ -15,10 +15,10 @@
 #include <utility>
 #include <vector>
 
-// Bump with every change to what dyld_sim_patches() writes, dyld_scan_read_code() or objc_hfa_read_code() (objc.cpp)
-// answers: the launcher keys the AOT image's dyld_sim and libobjc chunks by it (tools/launcher key.rs, discover.rs), so an
-// update translates them again.
-extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 6;
+// Bump with every change to what dyld_sim_patches() writes, dyld_scan_read_code(), objc_hfa_read_code() (objc.cpp) or
+// audio_read_code() (audio.cpp) answers: the launcher keys the AOT image's dyld_sim, libobjc and CoreAudio chunks by it
+// (tools/launcher key.rs, discover.rs), so an update translates them again.
+extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 7;
 
 namespace a64 {
 

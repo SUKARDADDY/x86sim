@@ -108,9 +108,9 @@ simax)
 	devsign lib "$X/host/simax/arm64$SUF/libsimax.dylib" ;;
 simaudio)
 	# Speed 27: the audio devices (CoreAudio HAL stand-in, host/simaudio) for arm64 processes:
-	# flat namespace + dynamic lookup, CoreAudio references weak (inert in processes without CoreAudio)
-	tar cf - -C "$X/host/simaudio" simaudio.c playing.h | build a64sa "$X/host/simaudio/arm64$SUF/libsimaudio.dylib" "$CC \
-		-O2 -Wall -Wno-unused-function -dynamiclib -framework CoreFoundation -Wl,-flat_namespace -Wl,-undefined,dynamic_lookup \
+	# no CoreAudio references: the translator redirects CoreAudio's entries to it (entries.h, linux/arm64jit/audio.cpp)
+	tar cf - -C "$X/host/simaudio" simaudio.c playing.h entries.h | build a64sa "$X/host/simaudio/arm64$SUF/libsimaudio.dylib" "$CC \
+		-O2 -Wall -Wno-unused-function -dynamiclib -framework CoreFoundation \
 		-o libsimaudio.dylib simaudio.c" ;;
 simfb)
 	tar cf - -C "$X/host/simfb" simfb.c | build a64fb "$X/host/simfb/arm64$SUF/SimFramebuffer.framework/SimFramebuffer" "$CC \

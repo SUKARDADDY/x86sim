@@ -1973,6 +1973,7 @@ extern "C" __attribute__((visibility("default"))) int a64_host_main(int argc, ch
     native_objc_prepare(cache);
     astc_prepare(cache);  // Speed 31: libate's ASTC decode entry (astc.cpp)
     lzfse_prepare(cache);  // Speed 32: libcompression's LZFSE buffer decode entries (lzfse.cpp)
+    audio_prepare(cache);  // CoreAudio's HAL entries for libsimaudio (audio.cpp)
     ax_euid_prepare(cache, exe);  // libAccessibility & fileproviderd root check (handlers.cpp h_geteuid)
     cache_exports_done();
     jitcache_prepare(cache, exe);

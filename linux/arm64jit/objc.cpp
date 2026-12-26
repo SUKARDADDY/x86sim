@@ -345,7 +345,7 @@ void sim_service_patches(GuestThread &t) {
         }
     }
     patch_rb_image_provider_timeout();
-    if (patch_report()) swiftconf_found(), swifttype_found(), astc_found(), lzfse_found(), objc_hfa_found();
+    if (patch_report()) swiftconf_found(), swifttype_found(), astc_found(), lzfse_found(), objc_hfa_found(), audio_found();
 }
 
 // libobjc's _headerForAddress(addr): the header_info of the image whose __DATA, __DATA_CONST, ... (four names, a table in

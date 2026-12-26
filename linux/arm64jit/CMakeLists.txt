@@ -21,7 +21,7 @@ if(X86SIM_JIT_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND X86SIM_LLD)
 endif()
 add_subdirectory(${DYNARMIC_SRC} dynarmic EXCLUDE_FROM_ALL)
 add_executable(a64hugecopy a64hugecopy.c)
-add_library(arm64jit SHARED host.cpp atlas.cpp jit.cpp boundary.cpp handlers.cpp malloc.cpp objc.cpp gheap.cpp signals.cpp fp16.cpp stubdylib.cpp jitcache.cpp dyldsim.cpp guestlibc.cpp swiftconf.cpp swiftscan.cpp astc.cpp lzfse.cpp clock.cpp gdbstub.cpp prof.cpp xnulog.cpp callconv.S)
+add_library(arm64jit SHARED host.cpp atlas.cpp jit.cpp boundary.cpp handlers.cpp malloc.cpp objc.cpp gheap.cpp signals.cpp fp16.cpp stubdylib.cpp jitcache.cpp dyldsim.cpp guestlibc.cpp swiftconf.cpp swiftscan.cpp astc.cpp lzfse.cpp audio.cpp clock.cpp gdbstub.cpp prof.cpp xnulog.cpp callconv.S)
 target_compile_options(arm64jit PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O2 -mcx16 -Wall -fvisibility=hidden>)
 # --exclude-libs: the static libraries' symbols (dynarmic, libstdc++, fmt: ~15,800) stay out of the dynamic symbol table,
 # so the library's references to them are bound when it is linked; otherwise ld.so looked up ~5,300 of them by name in

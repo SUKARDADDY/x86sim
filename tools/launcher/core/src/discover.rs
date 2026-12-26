@@ -64,8 +64,10 @@ pub fn cache_sources(cache: &Cache) -> Vec<Source> {
             let ranges = h.code_ranges();
             let code_bytes = ranges.iter().map(|r| r.1 - r.0).sum();
             let mut ident = h.uuid.map(|u| hex(&u)).unwrap_or_else(|| format!("addr:{:x}", img.addr));
-            // the translator reads libobjc's _headerForAddress entry as a call of its own (objc.cpp)
-            if let ("/usr/lib/libobjc.A.dylib", Some(rev)) = (img.path.as_str(), crate::key::translator_facts().dyld_patches) {
+            // the translator reads some of their entries as calls of its own: libobjc's _headerForAddress (objc.cpp),
+            // CoreAudio's HAL functions (audio.cpp)
+            const READ_DIFFERENTLY: [&str; 2] = ["/usr/lib/libobjc.A.dylib", "/System/Library/Frameworks/CoreAudio.framework/CoreAudio"];
+            if let (true, Some(rev)) = (READ_DIFFERENTLY.contains(&img.path.as_str()), crate::key::translator_facts().dyld_patches) {
                 ident = format!("{ident}.p{rev}");
             }
             Some(Source {
