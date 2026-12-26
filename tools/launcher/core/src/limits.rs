@@ -504,6 +504,11 @@ pub fn release(device: &str, owner: Option<i64>) -> Result<()> {
     Ok(())
 }
 
+/// (free, total) swap in MB
+pub(crate) fn swap_mb() -> (f64, f64) {
+    (meminfo_mb("SwapFree"), meminfo_mb("SwapTotal"))
+}
+
 /// Active swap devices from /proc/swaps: (name, is zram)
 pub fn swaps() -> Vec<(String, bool)> {
     let s = std::fs::read_to_string("/proc/swaps").unwrap_or_default();

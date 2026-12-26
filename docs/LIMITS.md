@@ -153,11 +153,19 @@ echo fs.inotify.max_user_instances=1024 | sudo tee /etc/sysctl.d/60-x86sim.conf 
 
 **Idle pool members.** A device at its home screen that nobody uses still takes about a tenth of a core (0.11 measured
 on an iPhone 17 Pro, iOS 27.2, 2026-12-17): its timers and its services' polls. A pool freezes its free members (the
-scope's cgroup freezer, as `x86sim pause`; no root): 0.000 cores while frozen, the memory kept, thawed by a take in
+scope's cgroup freezer, as `x86sim pause`; no root): 0.000 cores while frozen, thawed by a take in
 about 0.1 s ([USAGE.md](USAGE.md#device-pool), `pool up --freeze off` to keep them running). Time goes on while a
 device is frozen: at the thaw its clock reads the real time, so timers that came due meanwhile fire at once and an
-app sees the jump, as after a Mac's sleep. A frozen member still counts as running for the device limit and its memory;
+app sees the jump, as after a Mac's sleep. A frozen member still counts as running for the device limit;
 a boot that waits for room may still have it stopped (it is thawed first).
+
+**A paused device's memory.** A minute after a device was paused (a pool's free member, `x86sim pause`), its anonymous
+and shared pages go to zram (cgroup v2 `memory.reclaim`, no root; core `pause.rs`): nothing touches them until it is
+resumed, but in RAM they count against `X86SIM_MIN_FREE_MEM` and `pool up`'s reserve. Measured on an iPhone 18 Pro, iOS
+27.2 (2026-12-26): 1441 MB anonymous + 131 MB shared to 0, at zram's 4.3:1 about 1.2 GB of RAM back; an idle device
+that resumes takes about 0.5 GB of it into RAM again. The first screen read after the resume took 0.4-1.0 s
+instead of 0.1-0.6 s (once 5.9 s, on a host at load 46). Only where devices may swap (`X86SIM_DEVICE_SWAP`) and all swap is zram, with
+Linux 6.11 or newer, and while a tenth of the swap is free. A device resumed within the minute keeps its memory in RAM.
 
 ## At a limit
 

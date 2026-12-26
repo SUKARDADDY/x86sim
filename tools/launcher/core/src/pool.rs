@@ -618,13 +618,14 @@ fn remeasure(st: &mut State, lv: &BTreeMap<String, instance::Summary>) {
     }
 }
 
-/// Measured memory of one booted pool phone: its PSS plus its share of the GPU helper (0 if none is up)
+/// Measured memory of one booted pool phone: its PSS plus its share of the GPU helper (0 if none is up). Not a frozen
+/// one's: its memory goes to zram (crate::pause) and comes back when it is taken
 fn measure(st: &State, lv: &BTreeMap<String, instance::Summary>) -> f64 {
     let v: Vec<f64> = st
         .members
         .keys()
         .filter_map(|id| lv.get(id))
-        .filter(|s| s.state == "running" && s.home)
+        .filter(|s| s.state == "running" && s.home && !s.paused)
         .map(|s| {
             let one = |s: &instance::Summary| s.memory_mb + s.gpu_memory_mb.unwrap_or(0.0) / s.gpu_shared_by.unwrap_or(1).max(1) as f64;
             let w = st.members.get(&s.id).and_then(|m| m.watch.as_ref()).and_then(|w| lv.get(w)).filter(|w| w.state == "running").map(one).unwrap_or(0.0);

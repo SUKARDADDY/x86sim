@@ -7,9 +7,14 @@
 //! lives in the kernel: whoever asks sees it, and it ends with the scope. A stop thaws first (instance::stop_container):
 //! `darling shutdown` talks to a darlingserver that has to answer. Only a phone at its home screen can be paused: the
 //! boot's stall watch (bootwatch) would read a frozen boot as stalled and restart it.
+//!
+//! A phone that stays paused gives its memory back too: PAGE_OUT_AFTER later its anonymous and shared pages go to zram
+//! (`memory.reclaim`; page_out), where they take about a quarter of the room, and come back page by page as the
+//! resumed phone touches them.
 use crate::instance::{Instance, Monitor, Phase};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// The scope's cgroup directory of the boot recorded in `st`, while it exists
@@ -51,6 +56,89 @@ fn set(dir: &Path, on: bool) -> Result<()> {
     bail!("{}: did not thaw within 5 s", dir.display())
 }
 
+/// How long a phone stays paused before its memory goes to zram: one resumed sooner (a pool's member taken again at
+/// once) finds it in RAM
+const PAGE_OUT_AFTER: Duration = Duration::from_secs(60);
+/// Bytes asked for at once: a resume ends the paging after at most this much
+const PAGE_OUT_STEP: u64 = 64 << 20;
+
+/// A detached `x86sim ctl boot pageout DIR` (page_out): it outlives the CLI call or the pool worker that paused the
+/// phone, and runs outside its scope, which is frozen
+fn page_out_later(dir: &Path) {
+    if !pages_out(dir) {
+        return;
+    }
+    let mut c = crate::aot::tool("ctl");
+    c.args(["boot", "pageout"]).arg(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Err(e) = crate::boot::proc::spawn_detached(&mut c, true, false) {
+        tracing::warn!("{}: its memory stays in RAM while it is paused: {e}", dir.display());
+    }
+}
+
+/// The scope may swap (X86SIM_DEVICE_SWAP, its MemorySwapMax) and all swap is zram: on a disk a resume would wait for
+/// every page
+fn pages_out(dir: &Path) -> bool {
+    let swaps = crate::limits::swaps();
+    !swaps.is_empty() && swaps.iter().all(|s| s.1) && crate::fsx::read(dir.join("memory.swap.max")).trim() != "0"
+}
+
+/// The bytes only swap can take, from a memory.stat (the page cache stays: the kernel drops it when it needs room)
+fn swappable(stat: &str) -> u64 {
+    stat.lines().filter_map(|l| l.strip_prefix("anon ").or_else(|| l.strip_prefix("shmem "))).filter_map(|v| v.trim().parse::<u64>().ok()).sum()
+}
+
+/// Waits until the phone was paused for `d`; false as soon as it is resumed or gone (the kernel wakes a poll of
+/// cgroup.events when `frozen` or `populated` changes)
+fn stays_paused(dir: &Path, d: Duration) -> bool {
+    use std::io::{Read, Seek};
+    use std::os::fd::AsRawFd;
+    let Ok(mut f) = std::fs::File::open(dir.join("cgroup.events")) else { return false };
+    let end = Instant::now() + d;
+    while paused_dir(dir) {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        // (a read arms the next wake)
+        if f.rewind().and_then(|_| f.read_to_string(&mut String::new())).is_err() {
+            return false;
+        }
+        let mut p = libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLPRI, revents: 0 };
+        // SAFETY: one valid pollfd
+        unsafe { libc::poll(&mut p, 1, left.as_millis() as i32 + 1) };
+    }
+    false
+}
+
+/// `x86sim ctl boot pageout DIR`: the memory of the phone whose scope is `dir` goes to zram once it stayed paused for
+/// PAGE_OUT_AFTER. A tenth of the swap stays free for the running phones. Ends when the phone is resumed.
+pub fn page_out(dir: &Path) {
+    if !pages_out(dir) || !stays_paused(dir, PAGE_OUT_AFTER) {
+        return;
+    }
+    let file = dir.join("memory.reclaim");
+    let before = swappable(&crate::fsx::read(dir.join("memory.stat")));
+    let mut left = before;
+    // anonymous and shared pages only (Linux 6.16); "200" prefers them (6.11). An older kernel takes neither: it
+    // would drop the page cache first, which the resumed phone reads back from the disk
+    let mut only = "max";
+    while left > 0 && paused_dir(dir) {
+        let (free, total) = crate::limits::swap_mb();
+        if free < total / 10.0 {
+            break;
+        }
+        let n = left.min(PAGE_OUT_STEP);
+        match std::fs::write(&file, format!("{n} swappiness={only}")) {
+            Ok(()) => left -= n,
+            Err(e) if e.raw_os_error() == Some(libc::EINVAL) && only == "max" => only = "200",
+            // EAGAIN: less than asked could go (the rest is in use by the kernel, or there is no more)
+            Err(_) => break,
+        }
+    }
+    let after = swappable(&crate::fsx::read(dir.join("memory.stat")));
+    tracing::info!("{}: paused, {} MB of its memory to zram", dir.display(), before.saturating_sub(after) >> 20);
+}
+
 /// The running device's scope, or why it cannot be paused / resumed
 fn running_scope(inst: &Instance, what: &str) -> Result<PathBuf> {
     let s = Monitor::default().poll(std::slice::from_ref(inst)).into_iter().next().context("no status")?;
@@ -70,6 +158,7 @@ pub fn pause(inst: &Instance) -> Result<bool> {
         return Ok(false);
     }
     set(&dir, true)?;
+    page_out_later(&dir);
     tracing::info!(device = %inst.name, "paused");
     Ok(true)
 }
@@ -103,6 +192,26 @@ mod tests {
         assert_eq!(frozen("populated 1\nfrozen 1\n"), Some(true));
         assert_eq!(frozen("populated 1\nfrozen 0\n"), Some(false));
         assert_eq!(frozen("populated 0\n"), None);
+    }
+
+    #[test]
+    fn counts_what_only_swap_takes() {
+        assert_eq!(swappable("anon 4096\nfile 999\nshmem 8192\nshmem_thp 7\nanon_thp 5\ninactive_anon 3\n"), 12288);
+        assert_eq!(swappable(""), 0);
+    }
+
+    /// A phone resumed (or gone) while the page-out waits keeps its memory in RAM
+    #[test]
+    fn a_resumed_phone_is_not_paged_out() {
+        let d = std::env::temp_dir().join(format!("x86sim-pageout-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!stays_paused(&d, Duration::ZERO));
+        std::fs::write(d.join("cgroup.events"), "populated 1\nfrozen 1\n").unwrap();
+        std::fs::write(d.join("cgroup.freeze"), "1\n").unwrap();
+        assert!(stays_paused(&d, Duration::ZERO));
+        std::fs::write(d.join("cgroup.freeze"), "0\n").unwrap();
+        assert!(!stays_paused(&d, Duration::from_secs(60)));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
