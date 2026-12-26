@@ -4,6 +4,7 @@
 // It initializes normally with Darling's libSystem, then dlopens this ELF library through Darling's elfcalls and calls
 // a64_host_main(). Guest and host share one identity-mapped address space: guest pointer == host pointer.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -315,6 +316,10 @@ bool guest_sig_handled(GuestThread &t, int dsig);  // a handler that may run now
 // Records a synchronous signal for the handler (pc: the faulting instruction) and halts the Jit: delivered when Run()
 // returns. False if the guest has no handler that may run now.
 bool guest_sync_signal(GuestThread &t, int dsig, int dcode, u64 addr, u64 pc, u64 far, uint32_t esr);
+// The general registers of a Linux signal's context by their x86-64 numbers: what Jit::LoadPinnedFromHost / StorePinnedToHost take
+// (which of them hold guest registers is dynarmic's to know).
+std::array<u64, 16> context_registers(const void *host_ctx);
+void set_context_registers(void *host_ctx, const std::array<u64, 16> &regs);
 // A fault in guest code (JIT block: pinned registers loaded from host_ctx) or in a thunk's native code: runs the
 // guest's handler now, from the Linux SIGSEGV/SIGBUS handler, on the interrupted stack.
 // 0: no handler that may run; 1: it returned with the context unchanged (retry the access); 2: it changed the context
