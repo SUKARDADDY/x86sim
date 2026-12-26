@@ -13,11 +13,18 @@ struct Args {
 }
 
 pub fn main(a: Vec<String>) -> Result<i32> {
-    // the boot's own steps: `inner` (in the systemd scope, becomes the container), `join` (its cgroup sweep), and
-    // `scope [--device DIR] CMD...` (CMD in a device's scope, as a boot runs its container)
+    // the boot's own steps: `inner` (in the systemd scope, becomes the container), `join` (its cgroup sweep),
+    // `scope [--device DIR] CMD...` (CMD in a device's scope, as a boot runs its container), and `pageout SCOPE_DIR` (a
+    // paused phone's memory to zram, core pause.rs)
     match a.first().map(String::as_str) {
         Some("inner") => return boot::container::inner(),
         Some("join") => return boot::container::join_loop(),
+        Some("pageout") => {
+            if let Some(d) = a.get(1) {
+                x86sim_core::pause::page_out(std::path::Path::new(d));
+            }
+            return Ok(0);
+        }
         Some("scope") => {
             let (dev, cmd) = match a.get(1).map(String::as_str) {
                 Some("--device") => (a.get(2).map(std::path::PathBuf::from), &a[3.min(a.len())..]),

@@ -423,7 +423,8 @@ does the same).
   after the measured cost of one device; it stops short rather than risk the out-of-memory killer (`--force`).
 - **Frozen while free**: a free member at its home screen is frozen (as `x86sim pause`: its scope's cgroup freezer)
   once `pool up` booted it or its reset is done, and its paired watch with it: it uses no CPU (an idle phone at its
-  home screen otherwise uses about a tenth of a core) and keeps its memory. A take thaws it before handing it out
+  home screen otherwise uses about a tenth of a core), and after a minute its memory is in zram where devices may swap
+  ([LIMITS.md](LIMITS.md#many-devices-on-one-host)). A take thaws it before handing it out
   (about 0.1 s), as does anything the pool does to it; a stop (`pool down`, a boot that needs its room) thaws it
   first. `pool up` leaves the frozen ones frozen. `pool status` shows it `frozen`. While frozen its clock goes on: on thaw, timers that came due fire at once
   and apps see the time jump, as after `x86sim pause` ([LIMITS.md](LIMITS.md#many-devices-on-one-host)). A command
