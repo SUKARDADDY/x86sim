@@ -431,12 +431,11 @@ pub fn button_usage(name: &str) -> Option<(u32, u32)> {
         "mute" => (0x0c, 0xe2),
         "siri" => (0x0c, 0xcf),
         "playpause" => (0x0c, 0xcd),
-        // an Apple TV's Siri Remote (host/indigohid's usages): the TV button, select, back, Menu (Generic Desktop's
-        // System Menu)
+        // an Apple TV's Siri Remote (host/indigohid's usages): the TV button, select, and Back as its Menu (Generic
+        // Desktop's System Menu): tvOS on the panel link takes no Consumer AC Back (0x224)
         "tv" => (0x0c, 0x60),
         "select" => (0x0c, 0x80),
-        "back" => (0x0c, 0x224),
-        "menu" => (0x01, 0x86),
+        "back" | "menu" => (0x01, 0x86),
         _ => return None,
     })
 }
