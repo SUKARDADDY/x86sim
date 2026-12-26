@@ -582,6 +582,7 @@ Measured 2026-12-23 on a MacBook Air (M1) with macOS 27.3.1, a Ryzen 9800X3D and
 
 ## Not done yet
 
+- **A Watch ignores taps after half a minute at rest** until its crown is pressed. Carousel blanks the display (the panel still shows it) and sets the touchscreen to wake on touch (`TouchDetectionMode` 0xFE); backboardd then takes only a contact whose finger reports carry the tap-to-wake flag (bit 17 of the event mask). iDroid's branch `t3/watch-tap-to-wake` sets it, which alone does not wake the Watch: still missing are MultitouchSupport's tap-to-wake flag of the device, MobileGestalt's `DeviceSupportsTapToWake` or Carousel's own handling. Carousel's `DisableAutoDim` (suite `com.apple.system.prefs`, managed or the user's; branch `t3/watch-stays-awake`) did not stop the blanking of a Watch in setup.
 - **Web pages, what is left:** apple.com, en.wikipedia.org and github.com draw on Dozen with no pipeline refused
   (2026-12-25; before x86sim/metal2vulkan#18 they ended in "A problem repeatedly occurred", the Dozen section's
   cause). WebKit's GPU process has a buffer-to-texture copy into a two-plane `RGB10A8_2P_XR10`
