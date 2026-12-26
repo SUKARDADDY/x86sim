@@ -114,12 +114,19 @@ static void ownInstall(NSString* path) {
 
 #if !TARGET_OS_SIMULATOR
 // x86Sim (retail): iDroid's installer installs without installd (the bundle in a container of containermanagerd's,
-// then a rebuild of LaunchServices' database, which finds it), and InstallCoordination drops an uninstall's request
-// there (NSCocoaErrorDomain 4097). The other way round: core has removed the app's containers from the device's disk
-// (core apps.rs; they are root's in the device, this job is the mobile user), and the rebuild forgets the app, as
-// SpringBoard then does.
-static BOOL rebuildWithout(NSString* bid, NSError** err) {
+// then registered with LaunchServices), and InstallCoordination drops an uninstall's request there
+// (NSCocoaErrorDomain 4097). The other way round: core has removed the app's containers from the device's disk (core
+// apps.rs; they are root's in the device, this job is the mobile user), and LaunchServices forgets the app, as
+// SpringBoard then does: the app alone, as installd's uninstall does (unregisterApplication: with its bundle's URL,
+// which LaunchServices still has; installd's entitlements com.apple.private.coreservices.can-register-install-results
+// and can-perform-rebuild-registration: 0.2 s), else a rebuild of the database (installd enumerates every installed
+// item for that: some 30 s on an iPhone 14).
+static BOOL forgetApp(NSString* bid, NSError** err) {
 	id ws = MSG(id, id, SEL)(NSClassFromString(@"LSApplicationWorkspace"), sel_getUid("defaultWorkspace"));
+	id proxy = MSG(id, id, SEL, id)(NSClassFromString(@"LSApplicationProxy"), sel_getUid("applicationProxyForIdentifier:"), bid);
+	NSURL* url = MSG(id, id, SEL)(proxy, sel_getUid("bundleURL"));
+	if (url && MSG(BOOL, id, SEL, id)(ws, sel_getUid("unregisterApplication:"), url) && !MSG(BOOL, id, SEL, id)(ws, sel_getUid("applicationIsInstalled:"), bid))
+		return YES;
 	MSG(BOOL, id, SEL, BOOL, BOOL, BOOL)(ws, sel_getUid("_LSPrivateRebuildApplicationDatabasesForSystemApps:internal:user:"), YES, NO, NO);
 	if (!MSG(BOOL, id, SEL, id)(ws, sel_getUid("applicationIsInstalled:"), bid)) return YES;
 	if (err) *err = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:@{ NSLocalizedDescriptionKey: @"LaunchServices still lists the app (is its bundle still there?)" }];
@@ -134,7 +141,7 @@ static void ownUninstall(NSString* bid) {
 	BOOL ok = MSG(BOOL, id, SEL, id, BOOL, BOOL, NSError**)(NSClassFromString(@"IXAppInstallCoordinator"),
 		sel_getUid("uninstallAppWithBundleID:requestUserConfirmation:waitForDeletion:error:"), bid, NO, YES, &err);
 #else
-	BOOL ok = rebuildWithout(bid, &err);
+	BOOL ok = forgetApp(bid, &err);
 #endif
 	saveApps();
 	fprintf(logf_, "uninstall %s: %s %s\n", bid.UTF8String, ok ? "ok" : "failed", err.description.UTF8String ?: "");
