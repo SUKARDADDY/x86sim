@@ -309,7 +309,7 @@ static int open_rooted_dir(const char *path, int flags) {
     g_rooted_dir_fds[fd] = real + g_sim_root.size();
     return fd;
 }
-// x86sim#946: dyld_sim keeps the shared cache's file (and its images') by its file system ID and inode (FileIdTuple) and asks
+// x86sim#951: dyld_sim keeps the shared cache's file (and its images') by its file system ID and inode (FileIdTuple) and asks
 // fsgetpath for the path again: _dyld_shared_cache_file_path() answered NULL, and CloudKit's cloudd, which makes a string of it,
 // ended at every start on iOS 26.5. Darling's fsgetpath finds no file by its ID, so it answers from the files dyld_sim opened.
 static std::mutex g_opened_mu;
