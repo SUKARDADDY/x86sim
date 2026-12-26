@@ -549,6 +549,13 @@ void jit_fork_unlock() {
     g_fork_shared.reset();
 }
 
+void jit_fork_child() {
+    if (auto sp = g_fork_shared) {
+        jit_fork_unlock();
+        Dynarmic::A64::Jit::ForgetBackgroundTranslation(*sp);
+    }
+}
+
 void jitcache_set_shared(const std::shared_ptr<Dynarmic::A64::Jit::SharedCode> &sp) {
     g_shared = sp;
     g_saved_blocks = Dynarmic::A64::Jit::GetSharedStats(*sp).blocks;  // what the load brought in

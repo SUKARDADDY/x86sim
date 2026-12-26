@@ -158,7 +158,8 @@ tests/perf.py all               # short performance run (idle CPU, launch times,
 
 Useful environment variables: `X86SIM_METAL=all|backboardd|0` (GPU for every process, the default / backboardd only /
 software rendering), `MTLVK_DEVICE_ID=auto|cpu|<id>` (the GPU, [METAL.md](METAL.md#gpu-selection)),
-`X86SIM_A64_INTERP=N` (the interpreter tier's threshold, 0 = off), `X86SIM_A64_JITCACHE=0` / `X86SIM_A64_AOT=0` (no
+`X86SIM_A64_INTERP=N` (the interpreter tier's threshold, 0 = off), `X86SIM_A64_BACKGROUND=0` (no translation on a thread
+of its own), `X86SIM_A64_JITCACHE=0` / `X86SIM_A64_AOT=0` (no
 translation cache / no image), `A64_JOBS=min|slim|std|full`, `A64_DROP="label ..."`, `X86SIM_NODT=all,-<label>` (os_log
 text for one job), `X86SIM_INSERT=host/simshim/diag/...` (diagnostic shims, built with `make mac-diag`),
 `X86SIM_MDNS=0`, `X86SIM_JETSAM=0`, `X86SIM_MEM_MAX`. Debugging: `tools/debug/` (`lastcrash.sh`, `stuck.sh <process>`,

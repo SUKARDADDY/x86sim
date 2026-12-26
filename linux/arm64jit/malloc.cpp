@@ -213,7 +213,7 @@ void h_malloc_init(GuestThread &t, u32) { t.set_x(0, 0); }
 const bool g_fork_hooks = [] { const char *e = getenv("X86SIM_A64_MALLOC_FORK"); return !(e && *e == '0'); }();
 void h_fork_prepare(GuestThread &, u32) { if (g_fork_hooks) { jit_fork_lock(); g_mu.lock(); gheap_fork_lock(); } }
 void h_fork_parent(GuestThread &, u32) { if (g_fork_hooks) { gheap_fork_unlock(); g_mu.unlock(); jit_fork_unlock(); } }
-void h_fork_child(GuestThread &, u32) { if (g_fork_hooks) { gheap_fork_unlock(); g_mu.unlock(); jit_fork_unlock(); } }
+void h_fork_child(GuestThread &, u32) { if (g_fork_hooks) { gheap_fork_unlock(); g_mu.unlock(); jit_fork_child(); } }
 void h_unknown(GuestThread &t, u32 i) {
     static std::mutex mu; static std::set<u32> seen;
     { std::lock_guard l(mu); if (seen.insert(i).second) logf("native malloc: %s not implemented (returns 0)", g_thunks[i].name.c_str()); }

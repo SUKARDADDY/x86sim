@@ -391,6 +391,7 @@ void objc_cache_gc_guard(GuestThread &t);
 void sim_service_patches(GuestThread &t);
 extern std::atomic<bool> g_stub_guard_armed;
 void jitcache_save_on_exit();
+void stop_background_translation();  // jit.cpp: before exit() destroys what it uses
 // RAM 6: held shared by every guest call that can make memory writable or map over it (mprotect, vm_protect, mmap,
 // vm_map, vm_remap, vm_allocate); exclusive while the file trim drops clean pages of the dyld cache's writable-max
 // (read-only now) mappings, so no write can land between its pagemap check and the MADV_DONTNEED.
@@ -427,6 +428,7 @@ void gheap_set_native(void (*nfree)(void *), size_t (*nsize)(const void *));
 void gheap_fork_lock();    // x86Sim: around fork() (gheap.cpp)
 void jit_fork_lock();      // x86Sim: around fork() (jitcache.cpp)
 void jit_fork_unlock();
+void jit_fork_child();
 void gheap_fork_unlock();
 void *gh_malloc(size_t); void *gh_calloc(size_t, size_t); void *gh_realloc(void *, size_t); void gh_free(void *);
 void *gh_memalign(size_t align, size_t size); size_t gh_size(const void *); size_t gh_good_size(size_t);
