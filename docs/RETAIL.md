@@ -53,7 +53,9 @@ x86sim firmware list [--json] | delete iPhone14,7
 ```
 
 In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.3.1"). Its screen and sound
-stream, and touches, buttons and keys from the page reach it. Its page shows the panels of the groups of commands it
+stream, and touches, buttons and keys from the page reach it. A Watch that has blanked its display at rest wakes at the
+first tap, which ikernel turns into a press of the Digital Crown; the taps after it go through as usual. Its page shows
+the panels of the groups of commands it
 has ([Parity](#parity)): Accessibility, network capture, Web Inspector, Simulate and Location, not yet Features or watch
 pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`, and its platform is the
 firmware's: `ios` (iPhone, iPad), `watchos`, `tvos`, `macos`, `xros`, and `homeos` for HomeView (tvOS underneath, but a
