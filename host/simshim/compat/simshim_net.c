@@ -1,6 +1,6 @@
 // x86Sim (agents): network capture, the part in libsimshim (docs/protocols/NET.md).
 //
-// In a third-party app (its executable under .../Containers/Bundle/Application/) whose capture file
+// In a third-party app (shim_app_exe) whose capture file
 // <X86SIM_NET_DIR>/capture/<bundle id> exists at launch:
 //   - dlopens X86SIM_NET_DYLIB (host/simnet: the recording NSURLProtocol for URLSession) and calls its simnet_start;
 //   - records TCP connections made by any stack (dart:io, gRPC, raw sockets, also Network.framework's when it uses
@@ -8,6 +8,8 @@
 //     with a Linux system call when the socket is closed), duration. One "conn" line per connection in
 //     <X86SIM_NET_DIR>/log/<bundle>-<pid>.conn.jsonl.
 // Every other process: the interposed connect / close / getaddrinfo test one flag and call through.
+// A retail device's libsimshim has it too (in every program, launchd's as well: so CoreFoundation is looked up, in apps
+// only, not linked).
 #include "simshim_real.h"
 #include "simshim_log.h"
 #include <CoreFoundation/CoreFoundation.h>
@@ -15,7 +17,6 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <mach-o/dyld.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -27,7 +28,11 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <TargetConditionals.h>
 #include <unistd.h>
+#if !TARGET_OS_SIMULATOR
+#include <netinet/tcp.h>
+#endif
 
 static bool g_on;                // this process is a capturing app
 static char g_capfile[1024];     // its capture file (removed: capture off)
@@ -36,6 +41,7 @@ static int g_connfd = -1;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long g_nconn;
 
+#if TARGET_OS_SIMULATOR
 // a Linux system call (Darling processes are Linux processes): under libarm64jit "svc #0xfffe" is one, x8 = the
 // x86_64 system call number (as in simfb / openurl)
 static long linux_syscall5(long n, long a, long b, long c, long d, long e) {
@@ -44,6 +50,7 @@ static long linux_syscall5(long n, long a, long b, long c, long d, long e) {
 	__asm__ volatile("svc #0xfffe" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x8) : "memory");
 	return x0;
 }
+#endif
 
 static double now_s(void) {
 	struct timeval tv;
@@ -110,18 +117,31 @@ static void json_str(char* out, size_t n, const char* s) {
 }
 
 static void conn_done(int fd, struct conn* c, const char* how) {
+	uint64_t out = 0, in = 0;
+#if TARGET_OS_SIMULATOR
 	// Linux TCP_INFO (struct tcp_info: bytes_acked at 120, bytes_received at 128, bytes_sent at 200)
 	unsigned char ti[232];
 	memset(ti, 0, sizeof ti);
 	unsigned int len = sizeof ti;
 	long r = linux_syscall5(55 /* getsockopt */, fd, 6 /* IPPROTO_TCP */, 11 /* TCP_INFO */, (long) ti, (long) &len);
-	uint64_t out = 0, in = 0, sent = 0;
+	uint64_t sent = 0;
 	if (r == 0) {
 		memcpy(&out, ti + 120, 8);
 		memcpy(&in, ti + 128, 8);
 		if (len >= 208) memcpy(&sent, ti + 200, 8);
 		if (sent > out) out = sent;
 	}
+#else
+	// Darwin's own (ikernel answers it from Linux's TCP_INFO)
+	struct tcp_connection_info ti;
+	memset(&ti, 0, sizeof ti);
+	socklen_t len = sizeof ti;
+	int r = getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &ti, &len);
+	if (r == 0) {
+		out = ti.tcpi_txbytes;
+		in = ti.tcpi_rxbytes;
+	}
+#endif
 	char host[420], line[1024];
 	json_str(host, sizeof host, c->host);
 	double t1 = now_s();
@@ -195,13 +215,15 @@ static void flush_conns(void) {
 __attribute__((constructor)) static void shim_net_init(void) {
 	const char* dir = getenv("X86SIM_NET_DIR");
 	if (!dir || !*dir) return;
-	char exe[1024];
-	uint32_t exelen = sizeof exe;
-	if (_NSGetExecutablePath(exe, &exelen) != 0 || !strstr(exe, "/Containers/Bundle/Application/")) return;
-	CFBundleRef b = CFBundleGetMainBundle();
-	CFStringRef id = b ? CFBundleGetIdentifier(b) : NULL;
+	if (!shim_app_exe()) return;
+	void* cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_NOW);
+	__typeof__(&CFBundleGetMainBundle) main_bundle = cf ? dlsym(cf, "CFBundleGetMainBundle") : NULL;
+	__typeof__(&CFBundleGetIdentifier) bundle_id = cf ? dlsym(cf, "CFBundleGetIdentifier") : NULL;
+	__typeof__(&CFStringGetCString) c_string = cf ? dlsym(cf, "CFStringGetCString") : NULL;
+	CFBundleRef b = main_bundle && bundle_id && c_string ? main_bundle() : NULL;
+	CFStringRef id = b ? bundle_id(b) : NULL;
 	char bundle[256];
-	if (!id || !CFStringGetCString(id, bundle, sizeof bundle, kCFStringEncodingUTF8) || strchr(bundle, '/')) return;
+	if (!id || !c_string(id, bundle, sizeof bundle, kCFStringEncodingUTF8) || strchr(bundle, '/')) return;
 	snprintf(g_capfile, sizeof g_capfile, "%s/capture/%s", dir, bundle);
 	if (!capture_still_on()) return;
 	char logdir[1024], logpath[1024], mocks[1024];

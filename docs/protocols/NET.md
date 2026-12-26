@@ -6,7 +6,7 @@ An app's network traffic, seen from inside its process: no proxy, no certificate
 (`bin/mcp_parts/net.rs`), `x86sim net` (`bin/ax_parts/net.rs`), and the hub.
 
 Everything goes through files in the device's data folder, `<device>/data/x86sim-net/` (the guest's
-`X86SIM_NET_DIR`, set by `mksimdevice`):
+`X86SIM_NET_DIR`, set by `mksimdevice`; a retail device's is `/private/var/mobile/x86sim-net`, core retail/guest.rs):
 
 ```
 capture/<bundle id>            capture is on for that app: {"body_limit": <bytes>, "since": <unix time>}

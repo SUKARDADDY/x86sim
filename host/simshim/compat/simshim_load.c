@@ -51,6 +51,20 @@ void shim_logf(const char* fmt, ...)
 		shim_log(line, (size_t) n < sizeof(line) ? (size_t) n : sizeof(line) - 1);
 }
 
+// The executable's path when this process is a third-party app or one of its extensions, else NULL: those are the
+// code developers test, where x86Sim's per-app parts load; system processes keep Apple's behaviour. Their executables
+// are in a container of Bundle/Application: a simulator's data/Containers/..., a real iOS's /private/var/containers/...
+const char* shim_app_exe(void)
+{
+	static char exe[1024];
+	static int known; // 1: an app, 2: not
+	if (!known) {
+		uint32_t n = sizeof exe;
+		known = _NSGetExecutablePath(exe, &n) == 0 && strcasestr(exe, "/containers/Bundle/Application/") ? 1 : 2;
+	}
+	return known == 1 ? exe : NULL;
+}
+
 // x86Sim (agents): host/simax, the accessibility reader agents read the screen through (x86sim snapshot, the MCP
 // server's snapshot / tap tools), runs in every process with UIKit: apps, SpringBoard, view services. It links UIKit
 // and WebKit, so it is not inserted everywhere: processes that have UIKitCore at launch dlopen it here
@@ -97,8 +111,7 @@ __attribute__((constructor)) static void shim_ax_init(void)
 }
 
 // x86Sim: libraries mksimdevice names, each with its device feature (off by default), for third-party apps
-// (executables under .../Containers/Bundle/Application/, as simnet), the code developers test; system processes keep
-// Apple's simulator behaviour. Each is dlopened once the image it works with is loaded: at launch (a UIKit app has
+// (shim_app_exe, as simnet). Each is dlopened once the image it works with is loaded: at launch (a UIKit app has
 // UIKitCore, and CoreMotion, which UIKitCore links), or right after the dlopen that brought it (a Unity app's
 // UnityFramework; shim_metal_dlopen).
 //   - libsimmotion (X86SIM_MOTION_DYLIB, feature "motion", with CoreMotion; apps and their extensions): CoreMotion's
@@ -136,11 +149,8 @@ static void shim_applibs_load(void)
 	for (size_t i = 0; i < sizeof shim_applibs / sizeof *shim_applibs; i++) {
 		struct shim_applib* a = &shim_applibs[i];
 		if (a->wanted < 0) {
-			const char* lib = getenv(a->env);
-			char exe[1024];
-			uint32_t exelen = sizeof exe;
-			a->wanted = lib && *lib && _NSGetExecutablePath(exe, &exelen) == 0 && strstr(exe, "/Containers/Bundle/Application/") &&
-				!(a->no_extensions && strstr(exe, ".appex/"));
+			const char *lib = getenv(a->env), *exe = shim_app_exe();
+			a->wanted = lib && *lib && exe && !(a->no_extensions && strstr(exe, ".appex/"));
 		}
 		if (!a->wanted || __atomic_load_n(&a->loaded, __ATOMIC_ACQUIRE) || !shim_has_image(a->image) ||
 		    __atomic_exchange_n(&a->loaded, 1, __ATOMIC_ACQ_REL))
