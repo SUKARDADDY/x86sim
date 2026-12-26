@@ -414,17 +414,23 @@ void fault_backtrace(GuestThread &t) {
     }
 }
 }  // namespace
+static constexpr int kContextRegisters[16] = {REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
+                                              REG_R8,  REG_R9,  REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
+std::array<u64, 16> context_registers(const void *host_ctx) {
+    std::array<u64, 16> r;
+    for (size_t i = 0; i < r.size(); i++) r[i] = (u64)((const ucontext_t *)host_ctx)->uc_mcontext.gregs[kContextRegisters[i]];
+    return r;
+}
+void set_context_registers(void *host_ctx, const std::array<u64, 16> &regs) {
+    for (size_t i = 0; i < regs.size(); i++) ((ucontext_t *)host_ctx)->uc_mcontext.gregs[kContextRegisters[i]] = (greg_t)regs[i];
+}
 int guest_fault_now(GuestThread &t, int sig, int code, u64 addr, u64 pc, uint32_t esr, void *host_ctx, bool in_jit, bool need_alt,
                     int host_sig, int host_code) {
     if (!guest_sig_handled(t, sig)) return 0;
     // a stack overflow: only a handler on the alternate stack can run (XNU kills the process otherwise)
     if (need_alt && (!(g_act[sig].flags.load() & kSA_ONSTACK) || !t.alt_size)) return 0;
     auto *uc = (ucontext_t *)host_ctx;
-    if (in_jit) {
-        const u64 h[4] = {(u64)uc->uc_mcontext.gregs[REG_R12], (u64)uc->uc_mcontext.gregs[REG_R13],
-                          (u64)uc->uc_mcontext.gregs[REG_R14], (u64)uc->uc_mcontext.gregs[REG_RBP]};
-        t.jit->LoadPinnedFromHost(h);
-    }
+    if (in_jit) t.jit->LoadPinnedFromHost(context_registers(uc));
     fill_siginfo(t, sig, code, addr);
     t.sig_sync[sig] = {true, pc, addr, esr};
     // the guest's handler (and the native calls it makes) runs on the interrupted thread's stack below its red zone,

@@ -16,11 +16,15 @@ pull_request run, nothing in another Actions run, else the merge base with origi
   - a binary changes only with a source of its group
   - a changed binary carries no builder's home directory (the build scripts build in a fixed directory)
 
+A group's source can be a folder of a submodule ("external/idroid:guest/installer", for a binary built from a
+submodule's source): it changed when the folder's tree in the new pin is not the one in the old (from the submodule's
+objects, else from GitHub's API).
+
 A deliberate exception (a comment-only source change that leaves the binary as it was, a rebuild of unchanged source
 that fixes an older build) is a line in the pull request's description or a commit message of the change:
   Guest-binaries: <group> <why>
 CI cannot rebuild the binaries itself: their SDKs (sdks/) come from each developer's Xcode.xip."""
-import fnmatch, hashlib, json, os, re, struct, subprocess, sys, tomllib
+import fnmatch, hashlib, json, os, re, struct, subprocess, sys, tomllib, urllib.request
 from fitlib import ROOT, base_rev, error, git, tracked, warning
 
 CONFIG = "tests/ci/guest-binaries.toml"
@@ -97,15 +101,57 @@ def with_common(srcs):
     return out
 
 
-def groups(config, files):
-    """[(name, build, binaries, sources)] with the {n} groups expanded over the binaries they match"""
+def pins():
+    """the submodules' paths (their pins: git's gitlinks)"""
+    return [line.split("\t", 1)[1] for line in git("ls-files", "-s").splitlines() if line.startswith("160000 ")]
+
+
+def folder_tree(module, commit, folder):
+    """the git tree id of `folder` in submodule `module` at `commit`: from the submodule's objects where it has them,
+    else from GitHub's API (a fresh CI checkout has no submodules); None when neither answers"""
+    r = subprocess.run(["git", "-C", os.path.join(ROOT, module), "rev-parse", f"{commit}:{folder}"], capture_output=True,
+                       text=True)
+    if r.returncode == 0:
+        return r.stdout.strip()
+    url = git("config", "-f", ".gitmodules", f"submodule.{module}.url").strip()
+    m = re.search(r"github\.com[:/]([^/]+)/(.+?)(?:\.git)?$", url)
+    if not m:
+        return None
+    parent, _, name = folder.rpartition("/")
+    req = urllib.request.Request(f"https://api.github.com/repos/{m[1]}/{m[2]}/contents/{parent}?ref={commit}",
+                                 headers={"Accept": "application/vnd.github+json"})
+    if os.environ.get("GITHUB_TOKEN"):
+        req.add_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as f:
+            return next((e["sha"] for e in json.load(f) if e["name"] == name and e["type"] == "dir"), None)
+    except OSError:
+        return None
+
+
+def folder_changed(source, base):
+    """whether a submodule folder source ("external/idroid:guest/installer") differs between the base's pin and the
+    working tree's (an unknown tree counts as changed)"""
+    module, folder = source.split(":", 1)
+    old = git("ls-tree", base, module).split()
+    new = git("ls-files", "-s", module).split()
+    if not old or not new or old[2] == new[1]:
+        return bool(old) != bool(new)
+    a, b = folder_tree(module, old[2], folder), folder_tree(module, new[1], folder)
+    return a is None or a != b
+
+
+def groups(config, files, subs=()):
+    """[(name, build, binaries, sources)] with the {n} groups expanded over the binaries they match; `subs`, the
+    submodules a source can name"""
     out = []
     for g in config["group"]:
         bins = [pattern(b) for b in g["binaries"]]
         if "{n}" not in g["name"]:
             srcs = [pattern(s) for s in g["sources"]]
             out.append((g["name"], g["build"], [f for f in files if any(b.match(f) for b in bins)],
-                        with_common([f for f in files if any(s.match(f) for s in srcs)])))
+                        with_common([f for f in files if any(s.match(f) for s in srcs)]) +
+                        [s for s in g["sources"] if s.split(":", 1)[0] in subs and ":" in s]))
             continue
         found = {m["n"] for f in files for b in bins if (m := b.match(f))}
         names = sorted(n for n in found if not any(fnmatch.fnmatchcase(n, x) for x in g.get("except", [])))
@@ -160,7 +206,7 @@ def main(argv):
         config = tomllib.load(f)
     files = tracked()
     machos = [f for f in files if is_macho(f)]
-    gs = groups(config, files)
+    gs = groups(config, files, pins())
     fixtures = [pattern(p) for p in config.get("fixtures", [])]
     owner = {}
     bad = 0
@@ -207,6 +253,7 @@ def main(argv):
     else:
         # the working tree, not HEAD: a local run sees the change before it is committed (CI's tree is HEAD)
         changed = set(git("diff", "--name-only", "--no-renames", base, "--").split())
+        changed |= {s for g in gs for s in g[3] if ":" in s and folder_changed(s, base)}
         ok = notes(base)
         for name, build, bins, srcs in gs:
             cb, cs = [b for b in bins if b in changed], [s for s in srcs if s in changed]

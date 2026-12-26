@@ -166,10 +166,12 @@ for g in guest guest-mac; do
 	rm -rf "$DEST/$g" && mkdir -p "$DEST/$g/usr/libexec" "$DEST/$g/Library/Audio/Plug-Ins/HAL"
 	cp -a "$GD/assets/audio${g#guest}/iDroidAudio.driver" "$DEST/$g/Library/Audio/Plug-Ins/HAL/"
 done
-for d in dns installd location; do cp "$GD/assets/daemons/idroid-$d" "$DEST/guest/usr/libexec/"; done
+for d in dns location; do cp "$GD/assets/daemons/idroid-$d" "$DEST/guest/usr/libexec/"; done
+# the installer, built by x86Sim from its fork (build/mac-build-arm64-shims.sh idroid-installd: it registers an app alone)
+cp "$X/host/idroid/arm64-iphoneos/idroid-installd" "$DEST/guest/usr/libexec/"
 cp "$GD/assets/daemons-mac/idroid-dns" "$GD/assets/daemons-mac/idroid-mac-input" "$DEST/guest-mac/usr/libexec/"
 chmod 755 "$DEST/guest/usr/libexec/"* "$DEST/guest-mac/usr/libexec/"*
-echo "retail: $DEST/guest (idroid-dns, idroid-installd, idroid-location, iDroidAudio.driver) and guest-mac (idroid-dns, idroid-mac-input, iDroidAudio.driver) from iDroid $APK_VER"
+echo "retail: $DEST/guest (idroid-dns, idroid-location, iDroidAudio.driver from iDroid $APK_VER; idroid-installd from host/idroid) and guest-mac (idroid-dns, idroid-mac-input, iDroidAudio.driver from iDroid $APK_VER)"
 # licenses/, which the AppImage packs: reims-vgpu's (libreims_vgpu.so, reims-vgpu-compile, the Metal drivers) and where
 # the source of what is taken from iDroid's APK is (iDroid's own LICENSE appimage.sh takes from external/idroid)
 LD=$DEST/licenses
@@ -179,7 +181,7 @@ if [ "${RETAIL_GPU:-1}" != 0 ]; then
 	for f in "$RVG"/LICENSES/*; do cp "$f" "$LD/reims-vgpu-$(basename "$f")"; done
 fi
 cat > "$LD/idroid-guest-SOURCE" <<EOF
-The retail devices' guest programs are iOS and macOS Mach-Os that x86Sim does not build yet. They are iDroid's release
+The retail devices' guest programs are iOS and macOS Mach-Os. All but the installer (below) are iDroid's release
 $APK_VER, taken unchanged from its APK:
   https://github.com/tiann/iDroid/releases/download/$APK_VER/iDroid-$APK_VER.apk (sha256 $APK_SHA)
 except bin/gpu/tv/ and bin/gpu/vision/, which fwprep makes from bin/gpu/watch/ (their platform rewritten). iDroid's CI
@@ -187,7 +189,6 @@ built them from the tag $APK_VER of https://github.com/tiann/iDroid (.github/wor
 whose commit is also in x86Sim's fork, https://github.com/x86sim/iDroid (branch x86sim):
 
   bin/guest/usr/libexec/idroid-dns, bin/guest-mac/usr/libexec/idroid-dns   guest/dns
-  bin/guest/usr/libexec/idroid-installd                                     guest/installer
   bin/guest/usr/libexec/idroid-location                                     guest/location
   bin/guest-mac/usr/libexec/idroid-mac-input                                guest/panel/mac-input.c
   bin/guest*/Library/Audio/Plug-Ins/HAL/iDroidAudio.driver                  guest/audio
@@ -195,6 +196,9 @@ whose commit is also in x86Sim's fork, https://github.com/x86sim/iDroid (branch 
                                         tag's gpu/sources.lock, with the tag's gpu/patches/reims-vgpu (scripts/build-gpu.sh);
                                         that commit is also the tag idroid-$APK_VER of x86Sim's copy,
                                         https://github.com/x86sim/reims-vgpu
+
+bin/guest/usr/libexec/idroid-installd is built by x86Sim (build/mac-build-arm64-shims.sh idroid-installd) from
+guest/installer of x86Sim's fork at the commit external/idroid pins, https://github.com/x86sim/iDroid (branch x86sim).
 
 iDroid's are GPL-3.0-or-later (idroid-LICENSE), reims-vgpu's GPL-2.0-or-later OR LGPL-3.0-or-later (reims-vgpu-LICENSE).
 They link Apple's system libraries of the device's own firmware at run time and contain none of them.

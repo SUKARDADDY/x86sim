@@ -30,6 +30,14 @@ binaries = ["host/simshim/arm64-iphoneos/libsimshim.dylib"]
 sources = ["host/simshim/compat/simshim_load.c", "host/simshim/compat/simshim_net.c", "host/simshim/compat/simshim_rwi.c", "host/simshim/compat/simshim_real.h", "host/simshim/compat/simshim_log.h", "host/simshim/diag/oslogdiag.m", "host/simshim/diag/diagpath.h"]
 
 [[group]]
+name = "idroid-installd"
+# iDroid's app installer for a retail device, from x86Sim's fork: a pin of external/idroid whose guest/installer
+# changed rebuilds it
+build = "build/mac-build-arm64-shims.sh idroid-installd (X86SIM_PLATFORM=iphoneos)"
+binaries = ["host/idroid/arm64-iphoneos/idroid-installd"]
+sources = ["external/idroid:guest/installer"]
+
+[[group]]
 name = "simax"
 build = "build/mac-build-arm64-shims.sh simax (each X86SIM_PLATFORM)"
 binaries = ["host/simax/arm64*/libsimax.dylib"]

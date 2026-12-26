@@ -21,7 +21,7 @@ the x86sim fork (SSH for the ones in the first part of the table, HTTPS for the 
 | `external/darling/src/external/libunwind` | git@github.com:x86sim/darling-libunwind.git | darlinghq/darling-libunwind (`main`) | `a91da1a0` |
 | `external/darling/src/external/objc4` | git@github.com:x86sim/darling-objc4.git | darlinghq/darling-objc4 (`master`) | `1a12df76` |
 | `external/darling/src/external/sqlite` | git@github.com:x86sim/darling-sqlite.git | darlinghq/darling-sqlite (`master`) | `3472e256` |
-| `external/metal2vulkan` | git@github.com:x86sim/metal2vulkan.git | steelbrain/metal2vulkan (`master`) | `246bac56` |
+| `external/metal2vulkan` | git@github.com:x86sim/metal2vulkan.git | steelbrain/metal2vulkan (`master`) | `a5b0e6e5` |
 | `external/dynarmic` | git@github.com:x86sim/dynarmic.git | azahar-emu/dynarmic | - |
 | `external/idroid` | git@github.com:x86sim/iDroid.git | tiann/iDroid (`main`) | `d88e53e` |
 | `external/darling/src/external/foundation` | https://github.com/x86sim/darling-foundation.git | darlinghq/darling-foundation (`master`) | - |
@@ -565,7 +565,7 @@ are shared (libarm64jit, ikernel). Points to know:
   27.2's dyld cache returns flags from behind one). The fuzzer (`tests/A64/x86sim_diff.cpp --shared`) turns it off.
 - `HaltExecution` lowers the call stack limit, so the one compare a call makes sees a halt too.
 - Links are one `jmp` / `call` / `jcc rel32`; code that rarely runs goes to pages of its own.
-- libarm64jit and ikernel pin SP, x0, x8 and x19 (`X86SIM_A64_PIN` / `IDROID_JIT_PIN` = `31,0,8,19`), not NZCV.
+- libarm64jit and ikernel pin SP, x0, x8, x19, x1, x30, x20, x9 and x10 (`X86SIM_A64_PIN` / `IDROID_JIT_PIN`), not NZCV.
 - `kCodegenVersion` is 0x54: every phone translates its caches again once.
 - dynarmic keeps a signal stack the thread already has (`exception_handler_posix.cpp`). darling-xnu's `sigexc.c` keeps
   its state right below Darling's own, and since the sync of 2026-12-17 `abort()` or `raise()` on the main thread of a

@@ -53,10 +53,16 @@ x86sim firmware list [--json] | delete iPhone14,7
 ```
 
 In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.3.1"). Its screen and sound
-stream, and touches, buttons and keys from the page reach it. A Watch that has blanked its display at rest wakes at the first tap, which
-ikernel turns into a press of the Digital Crown; the taps after it go through as usual. Its page shows the panels of the groups of commands it
-has ([Parity](#parity)): Accessibility, network capture and Web Inspector, not yet Features, Simulate, Location or watch
-pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`. The app commands and the agents'
+stream, and touches, buttons and keys from the page reach it. A Watch that has blanked its display at rest wakes at the
+first tap, which ikernel turns into a press of the Digital Crown; the taps after it go through as usual. Its page shows
+the panels of the groups of commands it
+has ([Parity](#parity)): Accessibility, network capture, Web Inspector, Simulate and Location, not yet Features or watch
+pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`, and its platform is the
+firmware's: `ios` (iPhone, iPad), `watchos`, `tvos`, `macos`, `xros`, and `homeos` for HomeView (tvOS underneath, but a
+touchscreen without a Siri Remote). The page's controls follow it, as for a simulator of that platform: an Apple TV's
+Siri Remote panel and remote buttons (TV, volume, mute, Back, Play/Pause), a watch's Digital Crown (press and turn) and
+side button; a Mac and HomeView have no device buttons there (a Mac's keyboard and mouse, HomeView's screen). What only a
+simulator can do (a watch's hand gestures: the simulate group) is left out. The app commands and the agents'
 commands that name elements work on an iPhone or iPad as on a simulator ([x86Sim's guest parts](#x86sims-guest-parts)):
 
 ```sh
@@ -71,9 +77,10 @@ x86sim's fork of iDroid; `gpu/`: `gpu-host`, its compile helper `reims-vgpu-comp
 reims-vgpu and iDroid's patches on x86Sim's metal2vulkan, and the guest's Metal driver for each platform
 (`reims-graphics.bundle`); `guest/` and `guest-mac/`: the guest's daemons (`idroid-dns`, `idroid-installd`,
 `idroid-location`, the Mac's `idroid-mac-input`) and its sound driver (`iDroidAudio.driver`). The Metal drivers, the
-daemons and the sound driver are iOS and macOS programs that x86Sim does not build yet (that needs an Apple SDK): they
-are taken from iDroid's release APK, pinned by its sha256 in build/retail.sh, and built by iDroid's CI from the tag of
-that release (`licenses/idroid-guest-SOURCE` says where). All of it is GPL-3.0-or-later (iDroid) or GPL-2.0-or-later
+daemons and the sound driver are iOS and macOS programs. All but the installer are taken from iDroid's release APK,
+pinned by its sha256 in build/retail.sh, and built by iDroid's CI from the tag of that release; the installer is built
+by x86Sim from its fork, as its own guest parts are ([below](#x86sims-guest-parts); `licenses/idroid-guest-SOURCE`
+says which is which). All of it is GPL-3.0-or-later (iDroid) or GPL-2.0-or-later
 OR LGPL-3.0-or-later (reims-vgpu); `licenses/` has the texts, [NOTICE](../NOTICE) the sources. Together about 16 MB
 more in the download. x86Sim's own guest parts ([below](#x86sims-guest-parts): openurl, libsimshim's loading part, libsimax,
 built for real iOS; about 1 MB) are in its `host/`, as the simulator's are.
@@ -364,9 +371,12 @@ machine reads ~43 fps for every build. Compare builds in alternating fresh boots
 - **Apps:** `x86sim install` hands an `.ipa` or `.app` to iDroid's guest installer, idroid-installd, through its
   inbox (`retail/install.rs`). The device's root is reached through its ikernel's `/proc` root, because the
   overlay is only in the boot's mount namespace. The daemon makes the containers, signs unsigned code ad hoc and
-  has LaunchServices register the app. FairPlay-encrypted App Store apps are refused.
-- **Guest components:** idroid-dns, idroid-installd, idroid-location and the speaker's HAL driver come from iDroid's
-  release APK, pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into
+  has LaunchServices register the app alone, as installd registers an install (an app with extensions, or one that
+  does not take, through a rebuild of LaunchServices' database, some 30 s). FairPlay-encrypted App Store apps are
+  refused. The installer is x86Sim's fork's, built here (`build/mac-build-arm64-shims.sh idroid-installd`, committed
+  as `host/idroid/arm64-iphoneos/idroid-installd`).
+- **Guest components:** idroid-dns, idroid-location and the speaker's HAL driver come from iDroid's release APK,
+  pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into
   the device's root where they differ and registers the daemons (`fwprep job`). x86Sim's own are
   [below](#x86sims-guest-parts).
 
@@ -458,7 +468,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `wait home` | works | input counts as taken once the panel link to ikernel is open and its display has sent frames (the simulator's: SimulatorHID registered); then openurl's app list and simax's SpringBoard, as on a simulator |
 | `wait app` | not yet | not tried |
 | `wait still` | works | |
-| `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says `iOS (retail)`, `--json` `"kind": "retail"`; `prune` not tried |
+| `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says the firmware's system (`iOS (retail)`, `tvOS (retail)`, ...), `--json` `"kind": "retail"`; `prune` not tried |
 | `firmware list`, `fetch`, `delete` | works | retail devices only |
 | `logs [label]` | works | the log files in the device's data: openurl's (the firmware's daemons log through logd, not into files: "A program's logs") |
 | `logs BUNDLEID` | works | its os_log and NSLog as on a simulator, through libsimshim's formatter (`--relaunch`, `--follow`; `launch --oslog`); its last crash from ikernel's log (the crash line, registers, frames not symbolicated, its last messages), where a simulator shows the translator's: the firmware's ReportCrash writes no report. Not: what logd stored (see `log`) |
@@ -481,7 +491,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `press BUTTON` | not yet | not tried (`home`, `button` work) |
 | `open URL` | works | the front app is the app (ChronoKit's widget renderers, in front on a retail device, are never it now) |
 | `ax-inspect`, `ax-audit` | works | |
-| `keyboard` | not yet | group simulate. The hardware keyboard itself is there: connected from the boot on, and the hub's toolbar button connects or disconnects it (kept across boots, as on a simulator) |
+| `keyboard` | works | `keyboard [status]`, `keyboard hardware connect|disconnect|toggle` (connected from the boot on, kept across boots, as on a simulator), `keyboard software toggle` sends the consumer key a simulator's Cmd-K sends (not tried) |
 | `flow run`, `flow shrink`, `flow record` | works | as on a simulator. Settings' list on a retail iPhone still grows in the first seconds after its launch, so a flow's first tap can land on a row that moves; shrink then follows that failure. A crash during a step is seen as on a simulator: the crash mark is the pid and place of the app's newest crash line in ikernel's log |
 | **Display and input** | | |
 | `view`, `open`, `serve` | works | the hub shows the panels of the groups the device has (`caps`) |
@@ -491,21 +501,25 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `openurl URL` | works | |
 | `app BUNDLEID` | works | |
 | `crown` | not yet | a retail Watch: not looked at |
-| `shake`, `rotate`, `orientation`, `memwarn`, `biometric`, `gamepad`, `appswitcher`, `standby`, `gesture`, `trackpad` | not yet | group simulate: the simulator's SimulatorHID; iDroid's panel link has a game controller (IDGD/IDGP) and motion samples, not used yet |
+| `rotate`, `orientation`, `appswitcher` | works | as on a simulator, the same answers: `orientation` prints the device orientation, `rotate left|right` turns it from the current one by the simulator's tables, through the panel link's orientation sensor (the phone held that way; a simulator's goes through BackBoardServices); `appswitcher` is the home button pressed twice. The hub's Rotate button and its Simulate panel are there too |
+| `shake` | not yet | a real iOS finds a shake in the accelerometer's samples; it did not ask the panel link for them here (accelerometer samples sent anyway went unseen), and the simulator's UIKit takes a notification of its own, which a real iOS has not |
+| `memwarn` | not yet | iOS's memory warnings come from the kernel's memory status events (EVFILT_MEMORYSTATUS), which ikernel takes but never sends |
+| `biometric` | not yet | Face ID and Touch ID go through the Secure Enclave; a simulator's are SimulatorHID's, which a retail device has not |
+| `gamepad`, `standby`, `gesture`, `trackpad` | not yet | the panel link's game controller (IDGD/IDGP) is not wired up yet; the rest are not on the link |
 | `pointer` | works | a retail Mac's mouse ("A Mac's mouse"); an iPad's not tried |
 | `fps` | works | |
 | `inspect` | works | as on a simulator: its pages and JSContexts (`--list`, MCP `web_targets`), an inspector session on one (MCP `web_eval`, `web_console`, `web_dom`, `web_network`; WebKit's own frontend in the browser) |
 | **Apps** | | |
-| `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only. It answers once FrontBoard can open the app (a few seconds after LaunchServices knows it), so a `launch` right after works as on a simulator |
-| `uninstall` | works | the icon leaves the Home Screen and listapps without a restart; a system app is refused (exit 3). iDroid's installer installs without installd (the bundle in a container of containermanagerd's, then a rebuild of LaunchServices' database), and InstallCoordination drops an uninstall there (NSCocoaErrorDomain 4097), so it goes the other way: core removes the app's bundle and data containers from the device's disk (root's in the device, the host's here), then openurl rebuilds LaunchServices' database without it |
+| `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only. It answers once FrontBoard can open the app, so a `launch` right after works as on a simulator. A small app: 0.9 to 2.7 s (35.5 s while the installer rebuilt LaunchServices' database for each app) |
+| `uninstall` | works | the icon leaves the Home Screen and listapps without a restart; a system app is refused (exit 3). iDroid's installer installs without installd (the bundle in a container of containermanagerd's, then a rebuild of LaunchServices' database), and InstallCoordination drops an uninstall there (NSCocoaErrorDomain 4097), so it goes the other way: core removes the app's bundle and data containers from the device's disk (root's in the device, the host's here), then openurl unregisters the app alone (0.2 s; a rebuild of LaunchServices' database, some 30 s, where that does not take) |
 | `launch` | works | arguments, `--env`, `--console` and `--terminate-running-process` as on the simulator (an app launched again with `--console` while it runs keeps its pid on both) |
 | `terminate`, `listapps`, `appinfo` | works | appinfo's and get_app_container's paths are the device's files through its root while it runs |
 | `get_app_container` | works | app, data and group containers |
-| `push`, `privacy`, `location`, `addmedia` | works | the same answers; `location` is the simulated location of locationd (CLSimulationManager), as on a simulator: iDroid's idroid-location hands locationd the boot's fix and is not asked again |
+| `push`, `privacy`, `location`, `addmedia` | works | the same answers; `location` (`set`, `start` a route, `run` a scenario, `clear`) is the simulated location of locationd (CLSimulationManager), as on a simulator: iDroid's idroid-location hands locationd the boot's fix and is not asked again |
 | `bgtask`, `motion`, `camera`, `bluetooth`, `nfc`, `haptics`, `arkit` | not yet | group features: their libraries and host stand-ins are not built for real iOS |
 | `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
 | `log stream --app` | works | the app relaunched with its os_log formatted into a file, as on a simulator |
-| `log stream`, `log show` | not yet | group log: the firmware has no `log` tool. A client of LoggingSupport (what Apple's `log` is) in the device was tried: logd's records there have no process image (UUID 0, no path) and the shared cache's format strings (`/private/var/db/uuidtext/dsc`) were never made, so every message reads `<compose failure>`; diagnosticd starts for a live stream but passes on nothing ("A program's logs") |
+| `log stream`, `log show` | not yet | group log: the firmware has no `log` tool. A client of LoggingSupport (what Apple's `log` is) in the device composes a program's own messages since ikernel answers `p_uuid` (iDroid#9), but not those from the shared cache's images, two thirds of them (`<compose failure [shared UUID]>`): its format strings, `/private/var/db/uuidtext/dsc/<UUID>`, are never made; diagnosticd starts for a live stream but passes on nothing ("A program's logs") |
 | `pidof` | works | |
 | `debug`, `profile` | not yet | group debug: LLDB and the sampler work through libarm64jit; ikernel's dynarmic has its own |
 | `audio` | works | |
@@ -549,17 +563,18 @@ environment variable; its writes to fd 1 and 2 are copied all the same. launchd'
 `volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log` (failed service lookups, spawns, exits);
 launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/disabled.plist`.
 
-What `log stream` / `log show` would need, as found with a LoggingSupport client in the device (OSLogEventStore /
+What `log stream` / `log show` need, as found with a LoggingSupport client in the device (OSLogEventStore /
 OSLogEventLiveStream, the classes Apple's `log` uses; entitlements com.apple.private.logging.diagnostic and .stream):
-logd stores every process's messages, but with no process image (its UUID all zeros, no path), so not even an app's
-own format strings are found, and the shared cache's (`/private/var/db/uuidtext/dsc/<UUID>`, which a device's
-logd makes from its cache) are not there: every message reads `<compose failure [shared UUID]>`. A live stream
-brings up diagnosticd, which passes on nothing in 10 s while an app logs every 2 s. Both are about what logd and
-diagnosticd get from ikernel (the senders' image information, the stream's notifications), not about the client.
-The likely call: ikernel's `proc_pidinfo` flavors `PROC_PIDUNIQIDENTIFIERINFO` (17) and `PROC_PIDT_BSDINFOWITHUNIQID`
-(18) fill in the unique ids but leave `p_uuid`, the main executable's LC_UUID, zero (`kernel/bsd_proc.cpp`), the
-field a record's process image UUID matches (all zeros in every record here); the shared cache's uuidtext is a
-second, separate gap.
+logd stores every process's messages with the sender's process image, which it takes from `proc_pidinfo`'s `p_uuid`
+(flavors `PROC_PIDUNIQIDENTIFIERINFO` 17 and `PROC_PIDT_BSDINFOWITHUNIQID` 18: the main executable's LC_UUID, which
+ikernel answers since iDroid#9; before, zeros, and no message composed, nor had a process name). A program's own
+messages compose now, with their process names (one minute of `show`: 21430 such lines, an app's every message).
+Still missing are the shared cache's format strings, `/private/var/db/uuidtext/dsc/<cache UUID>`: two thirds of the
+lines read `<compose failure [shared UUID]>`. logd writes the uuidtext of a program's own image (the folders 00 to FF)
+but no `dsc/`, on the firmware nor in the device; logd and logd_helper walk the installed caches for it
+(`_dyld_for_each_installed_shared_cache`, `_dyld_shared_cache_for_each_file`), and why that makes nothing under
+ikernel is not found yet. A live stream brings up diagnosticd, which passes on nothing in 10 s while an app logs
+every 2 s.
 
 ## A Mac in use
 

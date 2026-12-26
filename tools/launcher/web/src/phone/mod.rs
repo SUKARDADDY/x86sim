@@ -639,6 +639,8 @@ fn ToolColumn(vertical: bool, #[props(default, into)] class: String, onwidth: Op
     } else {
         match platform.as_str() {
             "tvos" => vec![("tv", "tv", "TV / home", None), ("volup", "volume-2", "Volume up", None), ("voldown", "volume-1", "Volume down", None), ("mute", "bell-off", "Mute", None), ("menu", "arrow-left", "Back (Esc)", None), ("playpause", "play", "Play / Pause", None)],
+            // a retail Mac: its keyboard and mouse only; HomeView: its screen only
+            "macos" | "homeos" => vec![],
             "watchos" | "xros" => vec![
                 ("home", "circle-dot", "Digital Crown: press", None),
                 ("crown-up", "chevron-up", "Digital Crown: turn up", Some(json!({"t": "crown", "d": -120}))),
@@ -652,7 +654,7 @@ fn ToolColumn(vertical: bool, #[props(default, into)] class: String, onwidth: Op
         vec![]
     } else if platform == "ios" && rotates {
         vec![("rotate-left", "rotate-ccw", "Rotate left", json!({"t": "rotate", "dir": "left"})), ("rotate-right", "rotate-cw", "Rotate right", json!({"t": "rotate", "dir": "right"}))]
-    } else if platform == "watchos" {
+    } else if platform == "watchos" && rotates {
         vec![("double-tap", "hand", "Double tap (hand gesture)", json!({"t": "sys", "a": "double_tap"})), ("wrist-flick", "waves-horizontal", "Wrist flick (hand gesture)", json!({"t": "sys", "a": "wrist_flick"}))]
     } else {
         vec![]

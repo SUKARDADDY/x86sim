@@ -192,6 +192,11 @@ fn edit<T>(id: &str, f: impl FnOnce(&mut Vec<Pair>, usize) -> T) -> Result<T> {
 
 /// Pairs a watch with an iPhone; the pair becomes the phone's active one. The new pair's UUID.
 pub fn pair(w: &Instance, p: &Instance) -> Result<String> {
+    for d in [w, p] {
+        if let Some(why) = crate::caps::lacks(d, crate::caps::Cap::Pairing) {
+            anyhow::bail!("{} cannot pair: {why}", d.name);
+        }
+    }
     anyhow::ensure!(w.platform == "watchos", "{} is not an Apple Watch", w.name);
     anyhow::ensure!(p.platform == "ios" && p.model_id.starts_with("iPhone"), "{} is not an iPhone (a watch pairs with an iPhone)", p.name);
     let mut v = read();

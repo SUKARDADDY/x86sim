@@ -15,9 +15,10 @@
 #include <utility>
 #include <vector>
 
-// Bump with every change to what dyld_sim_patches() writes or dyld_scan_read_code() answers: the launcher keys the AOT
-// image's dyld_sim chunk by it (tools/launcher key.rs, discover.rs), so an update translates that chunk again.
-extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 5;
+// Bump with every change to what dyld_sim_patches() writes, dyld_scan_read_code() or objc_hfa_read_code() (objc.cpp)
+// answers: the launcher keys the AOT image's dyld_sim and libobjc chunks by it (tools/launcher key.rs, discover.rs), so an
+// update translates them again.
+extern "C" __attribute__((visibility("default"), used)) const unsigned long long x86sim_a64_dyld_patches = 6;
 
 namespace a64 {
 
@@ -98,11 +99,12 @@ u64 find_loop(u64 slide, const uint32_t *w, size_t n) {
     return 0;
 }
 
+}  // namespace
+
 // An image's load commands. Outside the dyld cache's code they are read through a copy (process_vm_readv): a header
 // that is not mapped must not take the process down from native code (#231's "fatal native fault" here, guest pc in
 // getLoader's scan). In it, where nearly all of a process's ~1300 images are, they are read in place: two system calls
 // per image, twice per process, were ~1% of a boot. false: not readable, or sizeofcmds over 1 MB.
-struct LoadCommands { uint32_t ncmds = 0, size = 0; const char *p = nullptr; std::string copy; };
 bool load_commands(u64 mh, LoadCommands &c) {
     auto rd = [](u64 a, void *out, size_t n) {
         iovec l{out, n}, r{(void *)a, n};
@@ -119,6 +121,8 @@ bool load_commands(u64 mh, LoadCommands &c) {
     c.p = c.copy.data();
     return rd(mh + 0x20, c.copy.data(), c.size);
 }
+
+namespace {
 
 // A dylib's install name (its LC_ID_DYLIB) as dyld's Header::installName finds it: load commands walked within
 // sizeofcmds, a command shorter than 8 bytes or past the end stops the walk with no name (dyld's "malformed load
