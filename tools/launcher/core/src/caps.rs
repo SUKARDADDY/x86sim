@@ -103,6 +103,8 @@ pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
         // x86Sim's guest parts go into an iPhone's or iPad's root only (retail::guest): a Mac, Apple TV, Watch or
         // HomeView has none of them, built or not
         Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
+        // the panel's settings need those parts, and what is left (turning, the App Switcher) only an iPhone or iPad has
+        Cap::Simulate if !crate::retail::guest::serves(&inst.dir) => Some("turning the device, its App Switcher and on-screen keyboard are an iPhone's and an iPad's"),
         _ => cap.retail_lacks(),
     }
 }
@@ -218,6 +220,7 @@ mod tests {
             assert!(lacks(&mac, c).is_some_and(|why| why.contains("iPhone")), "{c:?}");
         }
         assert_eq!(lacks(&mac, Cap::Log), Cap::Log.retail_lacks());
+        assert!(lacks(&mac, Cap::Simulate).is_some());
         std::fs::remove_dir_all(t).unwrap();
     }
 }
