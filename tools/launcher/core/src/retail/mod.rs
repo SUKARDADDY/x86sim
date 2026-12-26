@@ -251,6 +251,21 @@ impl Firmware {
         self.dir().join(".ready").is_file() && self.root().join(".system-volume").is_file()
     }
 
+    /// Its platform as the hub, the CLI and MCP name a device's (crate::instance::Instance::platform): a simulator's
+    /// runtime platform where the firmware is one, and HomeView's own "homeos" (tvOS underneath, but a touchscreen with
+    /// no Siri Remote). A simulator's code that asks for "ios" (an iPhone's or iPad's) thus never takes a TV, Watch or
+    /// Mac for one.
+    pub fn platform(&self) -> &'static str {
+        match self.driver {
+            Driver::Phone => "ios",
+            Driver::Watch => "watchos",
+            Driver::Mac => "macos",
+            Driver::Tv if self.model_id.starts_with("AppleTV") => "tvos",
+            Driver::Tv => "homeos",
+            Driver::Vision => "xros",
+        }
+    }
+
     /// Driven by a mouse, not fingers: a Mac (panel.rs)
     pub fn mouse(&self) -> bool {
         self.driver == Driver::Mac
@@ -753,6 +768,12 @@ mod tests {
         }
         assert!(!firmware("RealityDevice14,1").unwrap().offerable());
         assert!(firmware("iPhone14,7").unwrap().notice().contains("10.9 GB from Apple and takes about 22 GB on disk (33 GB free"));
+    }
+
+    #[test]
+    fn each_firmware_names_its_platform() {
+        let p = |m: &str| firmware(m).unwrap().platform();
+        assert_eq!([p("iPhone14,7"), p("iPad14,1"), p("Watch7,1"), p("AppleTV14,1"), p("HomeAccessory17,1"), p("MacBookAir10,1"), p("RealityDevice14,1")], ["ios", "ios", "watchos", "tvos", "homeos", "macos", "xros"]);
     }
 
     #[test]

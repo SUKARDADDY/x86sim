@@ -228,7 +228,7 @@ fn PairFold(phone: Phone) -> Element {
     // the devices it can pair with (their names, models, versions: not their live numbers)
     let free = use_memo(use_reactive!(|is_watch| {
         let phones = h.phones.read();
-        let l: Vec<Phone> = if is_watch { phones.iter().filter(|x| x.platform == "ios" && x.pairable).cloned().collect() } else { phones.iter().filter(|x| x.platform == "watchos" && x.pairs.is_empty()).cloned().collect() };
+        let l: Vec<Phone> = if is_watch { phones.iter().filter(|x| x.platform == "ios" && x.pairable).cloned().collect() } else { phones.iter().filter(|x| x.platform == "watchos" && x.pairable && x.pairs.is_empty()).cloned().collect() };
         l.into_iter().map(super::still).collect::<Vec<_>>()
     }));
     let free = free();
