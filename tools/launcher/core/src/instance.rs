@@ -1116,6 +1116,12 @@ const PSS_EVERY: std::time::Duration = std::time::Duration::from_secs(12);
 const PSS_BUDGET: f64 = 0.02;
 const PSS_MAX: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// How long a PSS reading stands: PSS_EVERY, longer when reading all `n` processes' would take more than PSS_BUDGET of a
+/// core at `cost` seconds a read
+fn pss_every(cost: f64, n: usize) -> f64 {
+    (cost * n as f64 / PSS_BUDGET).clamp(PSS_EVERY.as_secs_f64(), PSS_MAX.as_secs_f64())
+}
+
 /// PSS readings shared by every x86sim process of this user (#294): each CLI call (`x86sim pool status`, `check`,
 /// `devices`) started with an empty Monitor and read every phone process's smaps_rollup again, and CI workers polling
 /// a pool every few seconds kept several cores busy in the kernel with 27 phones up. A reading younger than PSS_EVERY
@@ -1125,8 +1131,8 @@ struct SharedPss {
     path: PathBuf,
     map: HashMap<(u32, u64), (f64, f64)>,
     fresh: Vec<((u32, u64), (f64, f64))>,
-    /// the re-read interval of the process that wrote the file last (its "# every S" line): its readings are good
-    /// for that long here too
+    /// the re-read interval of the processes in the file (its "# every S" line): their readings are good for that
+    /// long here too
     every: f64,
 }
 
@@ -1156,19 +1162,24 @@ impl SharedPss {
         self.map.get(&key).map(|&(v, t)| (v, now - t)).filter(|&(_, age)| (0.0..max).contains(&age))
     }
 
-    /// The readings this process made, merged into the file (another process's newer ones kept; old ones dropped),
-    /// with this process's re-read interval `every`
-    fn save(self, now: f64, every: f64) {
+    /// The readings this process made (`cost` seconds each), merged into the file (another process's newer ones kept; the
+    /// ones no reader takes any more dropped), with the re-read interval of all processes in it. The interval moves by
+    /// the share of the readings made here: a command that read one phone's few small processes neither drops the other
+    /// phones' readings nor shortens how long they stand
+    fn save(self, now: f64, cost: f64) {
         if self.fresh.is_empty() {
             return;
         }
-        let mut map = Self::parse(&crate::fsx::read(&self.path));
+        let text = crate::fsx::read(&self.path);
+        let (mut map, old, made) = (Self::parse(&text), Self::every_of(&text), self.fresh.len() as f64);
         for (k, v) in self.fresh {
             if map.get(&k).is_none_or(|o| o.1 < v.1) {
                 map.insert(k, v);
             }
         }
-        map.retain(|_, v| now - v.1 < 2.0 * every.max(PSS_EVERY.as_secs_f64()));
+        map.retain(|_, v| now - v.1 < PSS_MAX.as_secs_f64());
+        let every = pss_every(cost, map.len());
+        let every = if old > 0.0 { old + (every - old) * (made / map.len() as f64).min(1.0) } else { every };
         let text: String = std::iter::once(format!("# every {every:.1}\n")).chain(map.iter().map(|((p, s), (v, t))| format!("{p} {s} {v:.1} {t:.1}\n"))).collect();
         // its own temp name per save: two Monitors of one process (the hub's) may save at once
         static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1233,12 +1244,6 @@ impl Monitor {
         (cpu, pss)
     }
 
-    /// How long a PSS reading stands: PSS_EVERY, longer when reading every process's would take more than
-    /// PSS_BUDGET of a core (the processes the last poll sampled, at the measured cost of one read)
-    fn pss_every(&self) -> f64 {
-        (self.pss_cost * self.last.len() as f64 / PSS_BUDGET).clamp(PSS_EVERY.as_secs_f64(), PSS_MAX.as_secs_f64())
-    }
-
     /// A value read once per process (`fixed`): `get` runs the first time this process (pid and start) is seen;
     /// an empty answer (the process gone, or not readable yet) is not kept
     fn fixed(&mut self, pid: u32, r: &ProcRow, get: impl FnOnce() -> String) -> String {
@@ -1283,7 +1288,7 @@ impl Monitor {
         };
         let procs = &*procs;
         let mut shared = measure.then(SharedPss::load);
-        let every = self.pss_every();
+        let every = pss_every(self.pss_cost, self.last.len());
         let (hz, bt) = (crate::boot::proc::hz(), crate::boot::proc::boot_time());
         let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
         for (pid, r) in procs {
@@ -1457,7 +1462,7 @@ impl Monitor {
         }
         if let Some(readings) = shared {
             self.pss.retain(|p, _| seen_pids.contains(p));
-            readings.save(crate::now(), self.pss_every());
+            readings.save(crate::now(), self.pss_cost);
         }
         self.fixed.retain(|(p, st), _| procs.get(p).is_some_and(|r| r.start_ticks == *st));
         out
@@ -2049,13 +2054,32 @@ mod shared_pss_tests {
         assert!(s.get((10, 501), now, ttl).is_none() && s.get((11, 600), now, ttl).is_none());
         let mut s = s;
         s.fresh.push(((12, 700), (8.0, now)));
-        s.save(now, PSS_EVERY.as_secs_f64());
+        s.save(now, 0.0);
         let text = crate::fsx::read(&path);
         let back = SharedPss::parse(&text);
         assert!(back.contains_key(&(10, 500)) && back.contains_key(&(12, 700)) && !back.contains_key(&(11, 600)), "{back:?}");
         // #308: the writer's re-read interval goes with its readings (another process takes them for that long)
         assert_eq!(SharedPss::every_of(&text), 12.0);
         assert_eq!(SharedPss::every_of("# every 900\n"), PSS_MAX.as_secs_f64());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A command that polled one phone keeps the readings of all the others, and how long they stand
+    #[test]
+    fn one_phones_reading_keeps_the_others() {
+        let d = std::env::temp_dir().join(format!("x86sim-pss-all-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("x86sim-pss.txt");
+        let now = crate::now();
+        let others: String = (0..1000).map(|p| format!("{p} 5 1.0 {:.1}\n", now - 100.0)).collect();
+        std::fs::write(&path, format!("# every 120.0\n{others}")).unwrap();
+        SharedPss { path: path.clone(), map: HashMap::new(), fresh: vec![((2000, 5), (8.0, now))], every: 120.0 }.save(now, 0.0003);
+        let text = crate::fsx::read(&path);
+        assert!(SharedPss::parse(&text).len() == 1001 && SharedPss::every_of(&text) > 119.0, "{}", &text[..20]);
+        // one that read them all sets it
+        let all = (0..1001).map(|p| ((p, 5), (8.0, now))).collect();
+        SharedPss { path: path.clone(), map: HashMap::new(), fresh: all, every: 120.0 }.save(now, 0.0003);
+        assert!(SharedPss::every_of(&crate::fsx::read(&path)) < 16.0);
         let _ = std::fs::remove_dir_all(&d);
     }
 
