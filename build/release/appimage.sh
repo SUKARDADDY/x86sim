@@ -63,6 +63,9 @@ echo "$VERSION" > "$S/VERSION"
 
 echo "== Darling (installed by the setup wizard into /opt/x86sim)"
 cp -a "$DEST" "$S/darling"
+# Darling installs its in-tree MacOSX.sdk for clang in a guest (Library/Developer/CommandLineTools/SDKs, upstream since
+# 2026-12-19): not shipped, the Apple content check below refuses MacOSX.sdk and the phones compile nothing
+rm -rf "$S/darling/libexec/darling/Library/Developer/CommandLineTools"
 # libarm64jit.so keeps .symtab: the launcher reads kCodegenVersion from its g_build symbol (core/src/key.rs)
 strip --strip-debug "$S/darling/libexec/darling/usr/libexec/darling/libarm64jit.so" "$S/darling/bin/darlingserver" 2>/dev/null || true
 # content id: a new AppImage reinstalls Darling (one password prompt) only when Darling itself changed
