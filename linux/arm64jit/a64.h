@@ -214,6 +214,10 @@ constexpr u32 kDyldScanSvcA = 0xfffb, kDyldScanSvcB = 0xfffa;
 std::optional<u32> dyld_scan_read_code(u64 a);
 // "svc #0xfff8": dyld_sim's findImageMappedAt loader scan (dyldsim.cpp), substituted by MemoryReadCode.
 constexpr u32 kDyldFindSvc = 0xfff8;
+// "svc #0xffe9": libobjc's _headerForAddress entry (objc.cpp), substituted by MemoryReadCode.
+constexpr u32 kObjcHfaSvc = 0xffe9;
+std::optional<u32> objc_hfa_read_code(u64 a);
+void objc_hfa_step(GuestThread &t);
 // "svc #0xfff0": Speed 31, entry of libate's at_encoder_decompress_texels (astc.cpp), substituted by MemoryReadCode.
 constexpr u32 kAstcSvc = 0xfff0;
 // "svc #0xffef" / "#0xffee": Speed 32, entries of libcompression's compression_decode_buffer / lzfse_decode_buffer
@@ -232,6 +236,9 @@ u64 stub_code(u32 index);              // guest address of thunk i's "svc #i; re
 void emit_stub(uint32_t *at, u32 index);  // writes "svc #index; ret" at a guest address
 void boundary_init();
 bool in_cache_text(u64 a, u64 n);  // host.cpp: [a, a + n) is in one of the dyld cache's code mappings
+// An image's load commands (dyldsim.cpp): in place in the dyld cache's code, else a copy. false: not readable
+struct LoadCommands { uint32_t ncmds = 0, size = 0; const char *p = nullptr; std::string copy; };
+bool load_commands(u64 mh, LoadCommands &c);
 void dyld_sim_patches(u64 slide);  // dyldsim.cpp: native shortcuts in dyld_sim (after mapping, before it runs)
 void dyld_scan_step(GuestThread &t, bool loop_b);
 void dyld_find_step(GuestThread &t);
@@ -431,6 +438,7 @@ bool swiftconf_found();  // the ones looked for late (the cache is mapped)
 bool swifttype_found();
 bool astc_found();
 bool lzfse_found();
+bool objc_hfa_found();
 extern bool g_trace;
 std::string guest_format(const char *fmt, const u64 *slot);  // printf with Apple arm64 vararg slots
 

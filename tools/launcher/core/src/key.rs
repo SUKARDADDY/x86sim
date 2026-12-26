@@ -51,7 +51,7 @@ pub struct TranslatorFacts {
     /// x86sim_a64_key_scheme; for a library from before that symbol, 2 when it has Jit::HostFeatures (a663a2dd put the
     /// host features in the key and added that function), else 1
     pub key_scheme: Option<u64>,
-    /// x86sim_a64_dyld_patches: the revision of its changes to dyld_sim's code (None: a library from before the symbol)
+    /// x86sim_a64_dyld_patches: the revision of its changes to dyld_sim's and libobjc's code (None: a library from before the symbol)
     pub dyld_patches: Option<u64>,
 }
 
