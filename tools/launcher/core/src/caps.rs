@@ -75,12 +75,24 @@ impl Cap {
             Cap::WebInspector => Some("host/simshim is not built for real iOS (host/simshim/arm64-iphoneos): its part in webinspectord listens for debuggers"),
             Cap::Features => Some("the features' libraries and host stand-ins are not built for real iOS yet"),
             Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
-            Cap::Simulate => Some("these inputs go through the simulator's SimulatorHID, not iDroid's panel link yet"),
+            Cap::Simulate => None,
             Cap::Log => Some("the firmware has no log tool, and logd's records there have no process images to compose messages with (an app's own os_log: log stream --app, logs --relaunch)"),
             Cap::Debug => Some("LLDB and the profiler work through the simulator's translator, not ikernel's"),
             Cap::Tests => Some("XCTest runs in the simulator runtime; a retail device has none"),
             Cap::Pairing => Some("a retail device has no CoreSimulator pairing"),
         }
+    }
+}
+
+/// Why a retail device cannot do this command or MCP tool of a group it has: None when it can
+fn retail_lacks_command(c: &str) -> Option<&'static str> {
+    match c {
+        "memwarn" | "sim_memory_warning" => Some("iOS's memory warnings come from the kernel's memory status events, which ikernel does not send yet (EVFILT_MEMORYSTATUS)"),
+        "shake" | "sim_shake" => Some("a real iOS finds a shake in the accelerometer's samples, which it does not ask the panel link for here (the simulator's UIKit takes a notification of its own)"),
+        "biometric" | "sim_biometric" => Some("Face ID and Touch ID are the Secure Enclave's; the simulator's are SimulatorHID's, which a retail device has not"),
+        "gamepad" | "sim_gamepad" => Some("the panel link's game controller (IDGD/IDGP) is not wired up yet"),
+        "standby" | "gesture" | "trackpad" => Some("not on iDroid's panel link yet"),
+        _ => None,
     }
 }
 
@@ -100,8 +112,8 @@ pub fn of(inst: &Instance) -> Vec<&'static str> {
     ALL.iter().filter(|&&c| lacks(inst, c).is_none()).map(|c| c.name()).collect()
 }
 
-fn refuse(inst: &Instance, what: &str, cap: Cap) -> anyhow::Result<()> {
-    match lacks(inst, cap) {
+fn refuse(inst: &Instance, what: &str, name: &str, cap: Cap) -> anyhow::Result<()> {
+    match lacks(inst, cap).or_else(|| inst.retail.as_ref().and_then(|_| retail_lacks_command(name))) {
         None => Ok(()),
         Some(why) => Err(crate::exit::fail(3, format!("{what}: not on a retail device yet ({}: {why}; docs/RETAIL.md \"Parity\")", inst.name))),
     }
@@ -140,7 +152,7 @@ pub fn check_command(c: &str, a: &[String], dev: &std::path::Path) -> anyhow::Re
     if !crate::retail::is_retail(dev) {
         return Ok(());
     }
-    refuse(&crate::instance::load(dev), &format!("x86sim {c}"), cap)
+    refuse(&crate::instance::load(dev), &format!("x86sim {c}"), c, cap)
 }
 
 /// The group of an MCP tool, when it needs one
@@ -163,7 +175,7 @@ pub fn of_tool(name: &str) -> Option<Cap> {
 /// An MCP tool the device cannot do: its error
 pub fn check_tool(name: &str, inst: &Instance) -> anyhow::Result<()> {
     match of_tool(name) {
-        Some(cap) => refuse(inst, name, cap),
+        Some(cap) => refuse(inst, name, name, cap),
         None => Ok(()),
     }
 }
@@ -184,6 +196,17 @@ mod tests {
         assert_eq!(of_command("log", &v("show --last 5m")), Some(Cap::Log));
         assert_eq!(of_command("type", &v("hello --into id:name")), Some(Cap::Ax));
         assert_eq!(of_command("device", &v("list")), None);
+    }
+
+    /// A retail device has the simulate group, but refuses its commands the panel link cannot do yet, CLI and MCP alike
+    #[test]
+    fn a_retail_device_refuses_some_of_the_simulate_group() {
+        for c in ["rotate", "orientation", "appswitcher", "keyboard", "sim_orientation", "sim_keyboard"] {
+            assert_eq!(retail_lacks_command(c), None, "{c}");
+        }
+        for c in ["shake", "memwarn", "biometric", "sim_shake", "sim_memory_warning", "sim_biometric"] {
+            assert!(retail_lacks_command(c).is_some(), "{c}");
+        }
     }
 
     #[test]

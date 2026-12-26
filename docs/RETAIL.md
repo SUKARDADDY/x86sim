@@ -54,7 +54,7 @@ x86sim firmware list [--json] | delete iPhone14,7
 
 In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.3.1"). Its screen and sound
 stream, and touches, buttons and keys from the page reach it. Its page shows the panels of the groups of commands it
-has ([Parity](#parity)): Accessibility, network capture and Web Inspector, not yet Features, Simulate, Location or watch
+has ([Parity](#parity)): Accessibility, network capture, Web Inspector, Simulate and Location, not yet Features or watch
 pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`, and its platform is the
 firmware's: `ios` (iPhone, iPad), `watchos`, `tvos`, `macos`, `xros`, and `homeos` for HomeView (tvOS underneath, but a
 touchscreen without a Siri Remote). The page's controls follow it, as for a simulator of that platform: an Apple TV's
@@ -485,7 +485,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `press BUTTON` | not yet | not tried (`home`, `button` work) |
 | `open URL` | works | the front app is the app (ChronoKit's widget renderers, in front on a retail device, are never it now) |
 | `ax-inspect`, `ax-audit` | works | |
-| `keyboard` | not yet | group simulate. The hardware keyboard itself is there: connected from the boot on, and the hub's toolbar button connects or disconnects it (kept across boots, as on a simulator) |
+| `keyboard` | works | `keyboard [status]`, `keyboard hardware connect|disconnect|toggle` (connected from the boot on, kept across boots, as on a simulator), `keyboard software toggle` sends the consumer key a simulator's Cmd-K sends (not tried) |
 | `flow run`, `flow shrink`, `flow record` | works | as on a simulator. Settings' list on a retail iPhone still grows in the first seconds after its launch, so a flow's first tap can land on a row that moves; shrink then follows that failure. A crash during a step is seen as on a simulator: the crash mark is the pid and place of the app's newest crash line in ikernel's log |
 | **Display and input** | | |
 | `view`, `open`, `serve` | works | the hub shows the panels of the groups the device has (`caps`) |
@@ -495,7 +495,11 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `openurl URL` | works | |
 | `app BUNDLEID` | works | |
 | `crown` | not yet | a retail Watch: not looked at |
-| `shake`, `rotate`, `orientation`, `memwarn`, `biometric`, `gamepad`, `appswitcher`, `standby`, `gesture`, `trackpad` | not yet | group simulate: the simulator's SimulatorHID; iDroid's panel link has a game controller (IDGD/IDGP) and motion samples, not used yet |
+| `rotate`, `orientation`, `appswitcher` | works | as on a simulator, the same answers: `orientation` prints the device orientation, `rotate left|right` turns it from the current one by the simulator's tables, through the panel link's orientation sensor (the phone held that way; a simulator's goes through BackBoardServices); `appswitcher` is the home button pressed twice. The hub's Rotate button and its Simulate panel are there too |
+| `shake` | not yet | a real iOS finds a shake in the accelerometer's samples; it did not ask the panel link for them here (accelerometer samples sent anyway went unseen), and the simulator's UIKit takes a notification of its own, which a real iOS has not |
+| `memwarn` | not yet | iOS's memory warnings come from the kernel's memory status events (EVFILT_MEMORYSTATUS), which ikernel takes but never sends |
+| `biometric` | not yet | Face ID and Touch ID go through the Secure Enclave; a simulator's are SimulatorHID's, which a retail device has not |
+| `gamepad`, `standby`, `gesture`, `trackpad` | not yet | the panel link's game controller (IDGD/IDGP) is not wired up yet; the rest are not on the link |
 | `pointer` | works | a retail Mac's mouse ("A Mac's mouse"); an iPad's not tried |
 | `fps` | works | |
 | `inspect` | works | as on a simulator: its pages and JSContexts (`--list`, MCP `web_targets`), an inspector session on one (MCP `web_eval`, `web_console`, `web_dom`, `web_network`; WebKit's own frontend in the browser) |
@@ -505,7 +509,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `launch` | works | arguments, `--env`, `--console` and `--terminate-running-process` as on the simulator (an app launched again with `--console` while it runs keeps its pid on both) |
 | `terminate`, `listapps`, `appinfo` | works | appinfo's and get_app_container's paths are the device's files through its root while it runs |
 | `get_app_container` | works | app, data and group containers |
-| `push`, `privacy`, `location`, `addmedia` | works | the same answers; `location` is the simulated location of locationd (CLSimulationManager), as on a simulator: iDroid's idroid-location hands locationd the boot's fix and is not asked again |
+| `push`, `privacy`, `location`, `addmedia` | works | the same answers; `location` (`set`, `start` a route, `run` a scenario, `clear`) is the simulated location of locationd (CLSimulationManager), as on a simulator: iDroid's idroid-location hands locationd the boot's fix and is not asked again |
 | `bgtask`, `motion`, `camera`, `bluetooth`, `nfc`, `haptics`, `arkit` | not yet | group features: their libraries and host stand-ins are not built for real iOS |
 | `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
 | `log stream --app` | works | the app relaunched with its os_log formatted into a file, as on a simulator |
