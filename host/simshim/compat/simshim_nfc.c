@@ -13,7 +13,7 @@
 //
 // With the device feature "nfc" (off by default; mksimdevice then sets X86SIM_NFC_DIR, <data>/x86sim-nfc as the guest
 // sees it) libsimshim fills in the stubs in a third-party app or extension (its executable under
-// .../Containers/Bundle/Application/, as simmotion) that has CoreNFC: at launch, or after the dlopen that brought it:
+// shim_app_exe, as simmotion) that has CoreNFC: at launch, or after the dlopen that brought it:
 //   - featureAvailable: YES, so NFCNDEFReaderSession / NFCTagReaderSession.readingAvailable are true;
 //   - the session init sets the session up (delegate, types, poll config, its queues and start group, a session id)
 //     and gives it a stand-in for the nfcd connection (X86SimNFCD) that answers the tag operations from the tap;
@@ -26,11 +26,11 @@
 // Every session event goes to <data>/x86sim-nfc/log.jsonl (x86sim nfc log, at most 1 MB: then it starts over). System
 // processes that load CoreNFC, and every process without the feature, keep Apple's simulator behaviour:
 // readingAvailable is false and no session runs.
+#include "simshim_log.h"
 #include "simshim_real.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
-#include <mach-o/dyld.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
@@ -563,9 +563,7 @@ void shim_nfc_load(void)
 {
 	if (nfc_wanted < 0) {
 		const char* d = getenv("X86SIM_NFC_DIR");
-		char exe[1024];
-		uint32_t exelen = sizeof exe;
-		nfc_wanted = d && *d && strlen(d) < sizeof nfc_dir - 32 && _NSGetExecutablePath(exe, &exelen) == 0 && strstr(exe, "/Containers/Bundle/Application/");
+		nfc_wanted = d && *d && strlen(d) < sizeof nfc_dir - 32 && shim_app_exe();
 		if (nfc_wanted)
 			snprintf(nfc_dir, sizeof nfc_dir, "%s", d);
 	}

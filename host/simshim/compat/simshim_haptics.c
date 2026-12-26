@@ -1,7 +1,7 @@
 // x86Sim: a virtual haptics device, the part in libsimshim (`x86sim haptics`; the device feature "haptics", off by
 // default: no haptics hardware, as in Apple's simulator).
 //
-// In a third-party app (its executable under .../Containers/Bundle/Application/), when mksimdevice set
+// In a third-party app (shim_app_exe), when mksimdevice set
 // X86SIM_HAPTICS_LOG (<device>/data/x86sim-haptics.jsonl as the guest sees it: the feature is on), the app sees haptics
 // hardware, as on an iPhone: +[AVHapticPlayer supportsHaptics] (what CHHapticEngine.capabilitiesForHardware asks)
 // answers YES. Every haptic the app would play is appended to the log as one JSON line: a Core Haptics pattern when its
@@ -367,9 +367,7 @@ static void shim_hap_added(const struct mach_header* mh, intptr_t slide)
 __attribute__((constructor)) static void shim_hap_init(void)
 {
 	const char* path = getenv("X86SIM_HAPTICS_LOG");
-	char exe[1024];
-	uint32_t exelen = sizeof exe;
-	if (!path || !*path || _NSGetExecutablePath(exe, &exelen) != 0 || !strstr(exe, "/Containers/Bundle/Application/"))
+	if (!path || !*path || !shim_app_exe())
 		return;
 	shim_hap_fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
 	if (shim_hap_fd < 0) {

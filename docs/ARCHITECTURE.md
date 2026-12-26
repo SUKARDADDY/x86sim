@@ -570,7 +570,8 @@ The app's arm64 code runs translated, so no debugserver can see it. libarm64jit 
 (`prof.cpp`, `perf_event_open` per thread) started through the same request channel. Safari's pages and inspectable
 web views are reached through the runtime's own `webinspectord`, started on demand, whose debugger socket
 (`x86sim-rwi-<UDID>.sock` next to the frame ring, where simshim binds its listener in place of the launchd socket) speaks
-Apple's Remote Web Inspector protocol (`core/src/rwi.rs`). All three are described in [DEBUGGING.md](DEBUGGING.md).
+Apple's Remote Web Inspector protocol (`core/src/rwi.rs`); a retail device's real-iOS webinspectord gets that listener
+from libsimshim in the device (`simshim_rwi.c`, [RETAIL.md](RETAIL.md#x86sims-guest-parts)). All three are described in [DEBUGGING.md](DEBUGGING.md).
 
 ## Device types and models
 

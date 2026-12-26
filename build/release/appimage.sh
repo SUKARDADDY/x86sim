@@ -105,8 +105,8 @@ cp "$OUT/dscbuilder/x86sim-dsc-builder-1323" "$S/bin/x86sim-dsc-builder-1323"
 cp "$OUT/retail/ikernel" "$OUT/retail/fwprep" "$S/bin/"
 cp -a "$OUT/retail/gpu" "$OUT/retail/guest" "$OUT/retail/guest-mac" "$S/bin/"
 # and x86Sim's own guest parts for an iPhone or iPad (core retail/guest.rs: openurl, libsimshim's loading part, libsimax,
-# built for real iOS from the simulator's sources): committed, so they come with host/ in the payload above
-RETAIL_OURS="host/openurl/arm64-iphoneos/openurl host/simshim/arm64-iphoneos/libsimshim.dylib host/simax/arm64-iphoneos/libsimax.dylib"
+# libsimnet, built for real iOS from the simulator's sources): committed, so they come with host/ in the payload above
+RETAIL_OURS="host/openurl/arm64-iphoneos/openurl host/simshim/arm64-iphoneos/libsimshim.dylib host/simax/arm64-iphoneos/libsimax.dylib host/simnet/arm64-iphoneos/libsimnet.dylib"
 for f in $RETAIL_OURS; do [ -f "$P/$f" ] || { echo "appimage: $f is not in the payload" >&2; exit 1; }; done
 # their debug info (ikernel keeps its symbols for its own backtraces; its build ID, which keys the saved translations,
 # stays): 210 MB less in the AppDir. fwprep is Go, built -trimpath

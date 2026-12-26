@@ -69,8 +69,10 @@ impl Cap {
             Cap::Apps | Cap::Spawn | Cap::Settings => Some("host/openurl is not built for real iOS (host/openurl/arm64-iphoneos)"),
             Cap::Ax if built("host/simax/arm64-iphoneos/libsimax.dylib") && built("host/simshim/arm64-iphoneos/libsimshim.dylib") => None,
             Cap::Ax => Some("host/simax is not built for real iOS (host/simax/arm64-iphoneos)"),
-            Cap::Network => Some("host/simnet is not built for real iOS yet"),
-            Cap::WebInspector => Some("webinspectord's socket is not brought out of a retail device yet"),
+            Cap::Network if built("host/simnet/arm64-iphoneos/libsimnet.dylib") && built("host/simshim/arm64-iphoneos/libsimshim.dylib") => None,
+            Cap::Network => Some("host/simnet is not built for real iOS (host/simnet/arm64-iphoneos)"),
+            Cap::WebInspector if built("host/simshim/arm64-iphoneos/libsimshim.dylib") => None,
+            Cap::WebInspector => Some("host/simshim is not built for real iOS (host/simshim/arm64-iphoneos): its part in webinspectord listens for debuggers"),
             Cap::Features => Some("the features' libraries and host stand-ins are not built for real iOS yet"),
             Cap::Clock => Some("the clock is slowed by the simulator's translator; ikernel's own clock would have to be"),
             Cap::Simulate => Some("these inputs go through the simulator's SimulatorHID, not iDroid's panel link yet"),
@@ -88,7 +90,7 @@ pub fn lacks(inst: &Instance, cap: Cap) -> Option<&'static str> {
     match cap {
         // x86Sim's guest parts go into an iPhone's or iPad's root only (retail::guest): a Mac, Apple TV, Watch or
         // HomeView has none of them, built or not
-        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
+        Cap::Apps | Cap::Spawn | Cap::Settings | Cap::Ax | Cap::Network | Cap::WebInspector if !crate::retail::guest::serves(&inst.dir) => Some("x86Sim's guest parts are built for an iPhone's and an iPad's firmware only"),
         _ => cap.retail_lacks(),
     }
 }

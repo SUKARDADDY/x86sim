@@ -15,8 +15,9 @@ pub const DEFAULT_BODY_LIMIT: u64 = 256 * 1024;
 /// Records read back at most (the newest)
 const MAX_ENTRIES: usize = 5000;
 
+/// x86sim-net in the device's data (a retail device's: the mobile user's home, retail/guest.rs X86SIM_NET_DIR)
 pub fn dir(inst: &Instance) -> PathBuf {
-    inst.dir.join("data/x86sim-net")
+    crate::devlife::data(&inst.dir).join("x86sim-net")
 }
 
 fn cap_dir(inst: &Instance) -> PathBuf {
