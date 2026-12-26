@@ -513,7 +513,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `bgtask`, `motion`, `camera`, `bluetooth`, `nfc`, `haptics`, `arkit` | not yet | group features: their libraries and host stand-ins are not built for real iOS |
 | `clock`, `catchup` | not yet | group clock: the simulator's translator slows every clock in the device; ikernel's own clock would have to be slowed |
 | `log stream --app` | works | the app relaunched with its os_log formatted into a file, as on a simulator |
-| `log stream`, `log show` | not yet | group log: the firmware has no `log` tool. A client of LoggingSupport (what Apple's `log` is) in the device was tried: logd's records there have no process image (UUID 0, no path) and the shared cache's format strings (`/private/var/db/uuidtext/dsc`) were never made, so every message reads `<compose failure>`; diagnosticd starts for a live stream but passes on nothing ("A program's logs") |
+| `log stream`, `log show` | not yet | group log: the firmware has no `log` tool. A client of LoggingSupport (what Apple's `log` is) in the device composes a program's own messages since ikernel answers `p_uuid` (iDroid#9), but not those from the shared cache's images, two thirds of them (`<compose failure [shared UUID]>`): its format strings, `/private/var/db/uuidtext/dsc/<UUID>`, are never made; diagnosticd starts for a live stream but passes on nothing ("A program's logs") |
 | `pidof` | works | |
 | `debug`, `profile` | not yet | group debug: LLDB and the sampler work through libarm64jit; ikernel's dynarmic has its own |
 | `audio` | works | |
@@ -557,17 +557,18 @@ environment variable; its writes to fd 1 and 2 are copied all the same. launchd'
 `volume/upper/private/var/log/com.apple.xpc.launchd/launchd.log` (failed service lookups, spawns, exits);
 launchd's disabled services, `volume/upper/private/var/db/com.apple.xpc.launchd/disabled.plist`.
 
-What `log stream` / `log show` would need, as found with a LoggingSupport client in the device (OSLogEventStore /
+What `log stream` / `log show` need, as found with a LoggingSupport client in the device (OSLogEventStore /
 OSLogEventLiveStream, the classes Apple's `log` uses; entitlements com.apple.private.logging.diagnostic and .stream):
-logd stores every process's messages, but with no process image (its UUID all zeros, no path), so not even an app's
-own format strings are found, and the shared cache's (`/private/var/db/uuidtext/dsc/<UUID>`, which a device's
-logd makes from its cache) are not there: every message reads `<compose failure [shared UUID]>`. A live stream
-brings up diagnosticd, which passes on nothing in 10 s while an app logs every 2 s. Both are about what logd and
-diagnosticd get from ikernel (the senders' image information, the stream's notifications), not about the client.
-The likely call: ikernel's `proc_pidinfo` flavors `PROC_PIDUNIQIDENTIFIERINFO` (17) and `PROC_PIDT_BSDINFOWITHUNIQID`
-(18) fill in the unique ids but leave `p_uuid`, the main executable's LC_UUID, zero (`kernel/bsd_proc.cpp`), the
-field a record's process image UUID matches (all zeros in every record here); the shared cache's uuidtext is a
-second, separate gap.
+logd stores every process's messages with the sender's process image, which it takes from `proc_pidinfo`'s `p_uuid`
+(flavors `PROC_PIDUNIQIDENTIFIERINFO` 17 and `PROC_PIDT_BSDINFOWITHUNIQID` 18: the main executable's LC_UUID, which
+ikernel answers since iDroid#9; before, zeros, and no message composed, nor had a process name). A program's own
+messages compose now, with their process names (one minute of `show`: 21430 such lines, an app's every message).
+Still missing are the shared cache's format strings, `/private/var/db/uuidtext/dsc/<cache UUID>`: two thirds of the
+lines read `<compose failure [shared UUID]>`. logd writes the uuidtext of a program's own image (the folders 00 to FF)
+but no `dsc/`, on the firmware nor in the device; logd and logd_helper walk the installed caches for it
+(`_dyld_for_each_installed_shared_cache`, `_dyld_shared_cache_for_each_file`), and why that makes nothing under
+ikernel is not found yet. A live stream brings up diagnosticd, which passes on nothing in 10 s while an app logs
+every 2 s.
 
 ## A Mac in use
 
