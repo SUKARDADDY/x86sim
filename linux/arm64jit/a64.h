@@ -219,6 +219,13 @@ constexpr u32 kDyldFindSvc = 0xfff8;
 constexpr u32 kObjcHfaSvc = 0xffe9;
 std::optional<u32> objc_hfa_read_code(u64 a);
 void objc_hfa_step(GuestThread &t);
+// "svc #0xffe7": a CoreAudio HAL entry libsimaudio stands in for (audio.cpp), substituted by MemoryReadCode;
+// "svc #0xffe8": libsimaudio's constructor registering its replacements (host/simaudio/simaudio.c)
+constexpr u32 kAudioEntrySvc = 0xffe7, kAudioRegSvc = 0xffe8;
+void audio_prepare(const std::string &cache_path);
+std::optional<u32> audio_read_code(u64 a);
+void audio_entry_step(GuestThread &t, u64 entry);
+void audio_register_step(GuestThread &t);
 // "svc #0xfff0": Speed 31, entry of libate's at_encoder_decompress_texels (astc.cpp), substituted by MemoryReadCode.
 constexpr u32 kAstcSvc = 0xfff0;
 // "svc #0xffef" / "#0xffee": Speed 32, entries of libcompression's compression_decode_buffer / lzfse_decode_buffer
@@ -444,6 +451,7 @@ bool swifttype_found();
 bool astc_found();
 bool lzfse_found();
 bool objc_hfa_found();
+bool audio_found();
 extern bool g_trace;
 std::string guest_format(const char *fmt, const u64 *slot);  // printf with Apple arm64 vararg slots
 
