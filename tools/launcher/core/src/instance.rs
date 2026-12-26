@@ -553,7 +553,14 @@ pub struct Phones {
 impl Phones {
     /// Every device, its CPU sampled over a second, its SpringBoard probed
     pub fn now() -> Phones {
-        Phones { phones: summaries(1000), limits: crate::limits::status_now().ok(), ..Default::default() }
+        let insts = list();
+        if insts.is_empty() {
+            return Phones { limits: crate::limits::status_now().ok(), ..Default::default() };
+        }
+        let (st, table) = sampled(&insts, 1000);
+        // the limits' use from the same walk of /proc
+        let limits = crate::limits::status_with(Some(&table.1)).ok();
+        Phones { phones: summarize(&insts, st, true), limits, ..Default::default() }
     }
 }
 
@@ -644,23 +651,44 @@ fn summaries_with(sample_ms: u64, probe: bool, keep: &dyn Fn(&Instance) -> bool)
     if insts.is_empty() {
         return vec![];
     }
-    summaries_for(insts, sample_ms, probe, Poll::Report(&report_snapshot()))
+    let st = sampled(&insts, sample_ms).0;
+    summarize(&insts, st, probe)
 }
 
 /// For a lease decision only state and health matter. Keep the full memory
 /// readings for anything displayed or used to size a pool.
 pub(crate) fn readiness(insts: Vec<Instance>, probe: bool) -> Vec<Summary> {
-    summaries_for(insts, 0, probe, Poll::Readiness)
-}
-
-pub(crate) fn report(insts: Vec<Instance>, snapshot: &Snapshot) -> Vec<Summary> {
-    summaries_for(insts, 0, true, Poll::Report(snapshot))
-}
-
-fn summaries_for(insts: Vec<Instance>, sample_ms: u64, probe: bool, poll: Poll<'_>) -> Vec<Summary> {
     if insts.is_empty() {
         return vec![];
     }
+    let st = with_monitor(|m| m.poll_inner(&insts, Poll::Readiness));
+    summarize(&insts, st, probe)
+}
+
+pub(crate) fn report(insts: Vec<Instance>, snapshot: &Snapshot) -> Vec<Summary> {
+    if insts.is_empty() {
+        return vec![];
+    }
+    let st = with_monitor(|m| m.poll_inner(&insts, Poll::Report(snapshot)));
+    summarize(&insts, st, true)
+}
+
+/// The devices' statuses, CPU sampled over `sample_ms`, and the /proc snapshot they came from
+fn sampled(insts: &[Instance], sample_ms: u64) -> (Vec<Status>, Snapshot) {
+    let mut table = report_snapshot();
+    let st = with_monitor(|m| {
+        let st = m.poll_inner(insts, Poll::Report(&table));
+        if sample_ms == 0 {
+            return st;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(sample_ms));
+        table = report_snapshot();
+        m.poll_inner(insts, Poll::Report(&table))
+    });
+    (st, table)
+}
+
+fn with_monitor<T>(f: impl FnOnce(&mut Monitor) -> T) -> T {
     // one Monitor for the process: a fresh one forgot which phones had reached home, so a phone with a dark app open
     // (every watchOS app) was reported "starting" again by the MCP server's phones_list
     static MON: std::sync::Mutex<Option<Monitor>> = std::sync::Mutex::new(None);
@@ -668,14 +696,13 @@ fn summaries_for(insts: Vec<Instance>, sample_ms: u64, probe: bool, poll: Poll<'
     let m = guard.get_or_insert_with(Monitor::default);
     // the shared snapshot only for what shows (a page's poll); a pool's action or decision scans afresh
     m.share = is_showing();
-    let mut st = m.poll_inner(&insts, poll);
-    if sample_ms > 0 {
-        std::thread::sleep(std::time::Duration::from_millis(sample_ms));
-        st = m.poll(&insts);
-    }
-    // No shared monitor state is used by the probes. A slow phone in one
-    // pool must not keep another pool from starting its check.
-    drop(guard);
+    f(m)
+}
+
+/// What tools show of `insts`, from their statuses `st` (one each, in that order). `probe`: asks each phone's
+/// SpringBoard ([`summaries`]); no Monitor is held meanwhile, so a slow phone in one pool does not keep another pool
+/// from starting its check
+pub(crate) fn summarize(insts: &[Instance], st: Vec<Status>, probe: bool) -> Vec<Summary> {
     // SpringBoard liveness of the phones at their home screen, in parallel (a stuck one costs one probe timeout)
     // and their input (health.rs), probed beside it
     type Probe = (crate::liveness::Liveness, crate::health::InputState);

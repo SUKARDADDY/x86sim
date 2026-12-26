@@ -26,9 +26,17 @@ struct LogTail {
     used: Instant,
 }
 
+struct Polled {
+    monitor: instance::Monitor,
+    at: Option<Instant>,
+    /// the devices of that poll and the status of each, in the same order
+    insts: Vec<Instance>,
+    statuses: Vec<Status>,
+}
+
 pub struct Devices {
     /// CPU is sampled between polls: one monitor for every request, its last poll kept a moment
-    monitor: Mutex<(instance::Monitor, Option<Instant>, Vec<Status>)>,
+    monitor: Mutex<Polled>,
     logs: Mutex<HashMap<String, LogTail>>,
     /// the simulated location each device was last given here (locationd has no "what is it now"), by device id
     locations: Mutex<HashMap<String, Value>>,
@@ -37,20 +45,37 @@ pub struct Devices {
 impl Default for Devices {
     fn default() -> Self {
         // its /proc snapshots serve the hub's other polls too (instance::share_scans)
-        Devices { monitor: Mutex::new((instance::Monitor::sharing(), None, vec![])), logs: Default::default(), locations: Default::default() }
+        let monitor = Polled { monitor: instance::Monitor::sharing(), at: None, insts: vec![], statuses: vec![] };
+        Devices { monitor: Mutex::new(monitor), logs: Default::default(), locations: Default::default() }
     }
 }
 
 impl Devices {
     /// Every device's status (processes, CPU, the GPU helper), at most every 1.5 s
     pub fn statuses(&self) -> Vec<Status> {
-        let mut m = self.monitor.lock().unwrap();
-        if m.1.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
-            let insts = instance::list();
-            m.2 = m.0.poll(&insts);
-            m.1 = Some(Instant::now());
+        self.polled(|p| p.statuses.clone())
+    }
+
+    /// Every device and its status, one for one
+    pub fn listed(&self) -> (Vec<Instance>, Vec<Status>) {
+        self.polled(|p| (p.insts.clone(), p.statuses.clone()))
+    }
+
+    /// The device list changed: the next request reads it again
+    pub fn forget(&self) {
+        self.monitor.lock().unwrap().at = None;
+    }
+
+    fn polled<T>(&self, get: impl FnOnce(&Polled) -> T) -> T {
+        let mut p = self.monitor.lock().unwrap();
+        if p.at.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
+            p.insts = instance::list();
+            let Polled { monitor, insts, .. } = &mut *p;
+            let st = monitor.poll(insts);
+            p.statuses = st;
+            p.at = Some(Instant::now());
         }
-        m.2.clone()
+        get(&p)
     }
 
     fn status(&self, id: &str) -> Option<Status> {
