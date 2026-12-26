@@ -135,6 +135,12 @@ impl Proc {
         self.stat().map_or(0, |s| s.ppid)
     }
 
+    /// The process this id belongs to: /proc/<id> answers for a thread's id too (only a listing of /proc leaves threads
+    /// out). The id itself when it is gone.
+    pub fn tgid(&self) -> u32 {
+        String::from_utf8_lossy(&self.file("status")).lines().find_map(|l| l.strip_prefix("Tgid:")?.trim().parse().ok()).unwrap_or(self.0)
+    }
+
     pub fn stat(&self) -> Option<Stat> {
         Stat::parse(&String::from_utf8_lossy(&self.file("stat")))
     }
@@ -359,6 +365,19 @@ pub fn spawn_detached(cmd: &mut Command, setsid: bool, oom: bool) -> std::io::Re
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn a_threads_id_names_its_process() {
+        let me = std::process::id();
+        let tid = std::thread::spawn(|| {
+            // SAFETY: gettid has no preconditions
+            let tid = unsafe { libc::gettid() } as u32;
+            assert_eq!(Proc(tid).tgid(), std::process::id());
+            tid
+        });
+        assert_ne!(tid.join().unwrap(), me);
+        assert_eq!(Proc(me).tgid(), me);
+    }
 
     #[test]
     fn proc_ids_tell_a_reused_pid_and_read_back_their_text() {

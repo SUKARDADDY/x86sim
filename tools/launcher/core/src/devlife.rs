@@ -84,7 +84,23 @@ pub(crate) fn launchd_pid(dev: &Path) -> Option<u32> {
             && crate::fsx::text(format!("/proc/{pid}/cmdline")).is_some_and(|cl| marks.iter().any(|m| cl.contains(m.as_str())))
     };
     let hint = crate::boot::proc::pidfile(&crate::instance::home_marker(dev));
-    resolve_launchd(hint, matches, || crate::boot::proc::Proc::all().map(|p| p.0))
+    let proc = crate::boot::proc::Proc;
+    resolve_launchd(hint, matches, || crate::boot::proc::Proc::all().map(|p| p.0)).map(|pid| oldest(pid, matches, |p| proc(p).tgid(), |p| proc(p).ppid()))
+}
+
+/// launchd_sim itself, not one of its threads and not a job it is just starting. /proc/<pid> answers for a thread's id too,
+/// with launchd_sim's comm and arguments, and a job has both until its exec, and keeps its pid and start time after it. The
+/// last boot's pid (the hint) can name either: a phone in a container gets nearly the same pids at every start. The boot then
+/// watched a thread or a service in place of the phone and stopped the phone when that ended (its launchd_sim (pid 262)
+/// ended, 38 s after the start; launchd_sim was 251).
+fn oldest(pid: u32, matches: impl Fn(&u32) -> bool, process: impl Fn(u32) -> u32, parent: impl Fn(u32) -> u32) -> u32 {
+    let mut pid = process(pid);
+    loop {
+        match parent(pid) {
+            p if p > 1 && p != pid && matches(&p) => pid = p,
+            _ => return pid,
+        }
+    }
 }
 
 fn resolve_launchd<I: Iterator<Item = u32>>(hint: Option<u32>, matches: impl Fn(&u32) -> bool, all: impl FnOnce() -> I) -> Option<u32> {
@@ -318,6 +334,13 @@ mod tests {
         assert_eq!(resolve_launchd(Some(42), matches, || 39..48), Some(43));
         assert_eq!(resolve_launchd(None, matches, || 39..48), Some(43));
         assert_eq!(resolve_launchd(Some(42), matches, || 39..43), None);
+        // 252 launchd_sim, 255 its thread, 257 a job before its exec, 260 that job's own fork; 200 what started launchd_sim
+        let phone = |p: &u32| [252, 255, 257, 260].contains(p);
+        let process = |p: u32| if p == 255 { 252 } else { p };
+        let parent = |p: u32| match p { 260 => 257, 257 => 252, 252 | 255 => 200, _ => 1 };
+        for pid in [252, 255, 257, 260] {
+            assert_eq!(oldest(pid, phone, process, parent), 252);
+        }
     }
 
     #[test]
