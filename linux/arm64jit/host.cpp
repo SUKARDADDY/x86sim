@@ -309,6 +309,36 @@ static int open_rooted_dir(const char *path, int flags) {
     g_rooted_dir_fds[fd] = real + g_sim_root.size();
     return fd;
 }
+// x86sim#946: dyld_sim keeps the shared cache's file (and its images') by its file system ID and inode (FileIdTuple) and asks
+// fsgetpath for the path again: _dyld_shared_cache_file_path() answered NULL, and CloudKit's cloudd, which makes a string of it,
+// ended at every start on iOS 26.5. Darling's fsgetpath finds no file by its ID, so it answers from the files dyld_sim opened.
+static std::mutex g_opened_mu;
+static std::unordered_map<u64, std::string> g_opened;  // inode -> the path dyld_sim opened the file by
+static void remember_opened(int fd, const char *path) {
+    static auto *dfstat = (int (*)(int, void *))dsym("fstat$INODE64");
+    u64 st[18];  // Darwin's struct stat64: st_ino at 8
+    if (dfstat(fd, st) != 0) return;
+    std::lock_guard<std::mutex> l(g_opened_mu);
+    g_opened[st[1]] = path;
+}
+// fsgetpath(buf, size, fsid, objid): the path's length with its NUL
+static void h_helper_fsgetpath(GuestThread &t, u32 i) {
+    {
+        std::lock_guard<std::mutex> l(g_opened_mu);
+        if (auto it = g_opened.find(t.x(3)); it != g_opened.end()) {
+            const size_t n = it->second.size() + 1;
+            if (n > t.x(1)) {
+                set_guest_errno(63);  // ENAMETOOLONG
+                t.set_x(0, (u64)(int64_t)-1);
+            } else {
+                memcpy((void *)t.x(0), it->second.c_str(), n);
+                t.set_x(0, n);
+            }
+            return;
+        }
+    }
+    h_generic(t, i);
+}
 static void h_helper_open(GuestThread &t, u32) {
     const char *path = (const char *)t.x(0);
     int fd = stub_fd_for_path(path);
@@ -333,6 +363,7 @@ static void h_helper_open(GuestThread &t, u32) {
         return;
     }
     if (g_trace) logf("dyld_sim open %s -> %d", path, fd);
+    if (fd >= 0) remember_opened(fd, path);
     tl_open_place = fd >= 0 ? placement_find(path) : nullptr;
     // RAM 14: placement keys are real paths; a framework moved into the OS cryptex is opened through its symlink
     // (System/Library/PrivateFrameworks/MobileSafariUI.framework -> ../../../System/Cryptexes/OS/...), so the suffix
@@ -596,7 +627,7 @@ static u64 build_syscall_helpers() {
         {"notifyMonitorOfMainCalled", h_noop}, {"notifyMonitorOfImageListChanges", h_helper_image_list_changes},
         {"mach_msg_destroy", nullptr}, {"mach_port_construct", nullptr}, {"mach_port_destruct", nullptr},
         {"fstat$INODE64", nullptr}, {"vm_copy", nullptr}, {"task_dyld_process_info_notify_get", h_helper_notify_get},
-        {"fsgetpath", nullptr}, {"getattrlistbulk", nullptr}, {"getattrlist", nullptr}, {"getfsstat$INODE64", nullptr},
+        {"fsgetpath", h_helper_fsgetpath}, {"getattrlistbulk", nullptr}, {"getattrlist", nullptr}, {"getfsstat$INODE64", nullptr},
         {"notifyMonitorOfDyldBeforeInitializers", h_noop}, {"sysctlbyname", nullptr},
     };
     constexpr size_t n = sizeof table / sizeof table[0];

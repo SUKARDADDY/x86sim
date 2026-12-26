@@ -9,7 +9,10 @@
 //!   queue (crate::openurl).
 //! - libsimshim, only its part that loads x86Sim's libraries where they are wanted (host/simshim/compat/simshim_load.c):
 //!   ikernel inserts it into every program (--insert-library), and it loads libsimax into those with UIKit, as on a
-//!   simulator. simax's sockets are in [`HOME`]/ax.
+//!   simulator. simax's sockets are in [`AX`]. Its network capture part (simshim_net.c) loads libsimnet into a
+//!   third-party app whose capture is on, as on a simulator; their folder is [`HOME`]/x86sim-net (crate::net::dir).
+//!   In webinspectord it listens at [`RWI`] for Web Inspector's debuggers (simshim_rwi.c; crate::rwi), which the boot
+//!   turns on ([`WEB_INSPECTOR`]), as a simulator has it.
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -20,11 +23,19 @@ pub const HOME: &str = "/private/var/mobile";
 /// simax's sockets: not in HOME's tmp, which iOS empties early in its boot
 pub const AX: &str = "/private/var/x86sim/ax";
 
+/// webinspectord's debugger socket (crate::rwi::socket_path)
+pub const RWI: &str = "/private/var/x86sim/rwi.sock";
+
+/// Web Inspector's setting (Settings, Apps, Safari, Advanced, Web Inspector), which webinspectord and WebKit's web
+/// processes read: on, as a simulator has it (Apple's simulator WebKit is always inspectable)
+const WEB_INSPECTOR: &str = "/private/var/mobile/Library/Preferences/com.apple.webinspectord.plist";
+
 /// (the build, relative to the checkout; where it goes in the guest)
-const PARTS: [(&str, &str); 3] = [
+const PARTS: [(&str, &str); 4] = [
     ("host/openurl/arm64-iphoneos/openurl", "/usr/libexec/x86sim/openurl"),
     ("host/simshim/arm64-iphoneos/libsimshim.dylib", "/usr/lib/x86sim/libsimshim.dylib"),
     ("host/simax/arm64-iphoneos/libsimax.dylib", "/usr/lib/x86sim/libsimax.dylib"),
+    ("host/simnet/arm64-iphoneos/libsimnet.dylib", "/usr/lib/x86sim/libsimnet.dylib"),
 ];
 
 /// launchd's job for openurl, in the folder `fwprep job` registers the host's jobs from (iDroid's tools/fwprep/pkgjobs.go)
@@ -69,6 +80,7 @@ pub fn install(root: &Path, driver: super::Driver) -> Result<()> {
     for d in ["tmp", "var/log"] {
         std::fs::create_dir_all(at(root, HOME).join(d))?;
     }
+    web_inspector_on(&at(root, WEB_INSPECTOR))?;
     let mut env = plist::Dictionary::new();
     env.insert("HOME".into(), HOME.into());
     // x86Sim's own app commands (own.m): Apple's CoreSimulatorBridge is a simulator's
@@ -91,15 +103,31 @@ pub fn install(root: &Path, driver: super::Driver) -> Result<()> {
     Ok(())
 }
 
-/// ikernel's options for ours: the loader into every program, where to find simax and put its sockets
+/// RemoteInspectorEnabled in webinspectord's preferences, the others kept
+fn web_inspector_on(prefs: &Path) -> Result<()> {
+    let mut d = plist::Value::from_file(prefs).ok().and_then(plist::Value::into_dictionary).unwrap_or_default();
+    if d.get("RemoteInspectorEnabled").and_then(plist::Value::as_boolean) == Some(true) {
+        return Ok(());
+    }
+    d.insert("RemoteInspectorEnabled".into(), true.into());
+    std::fs::create_dir_all(prefs.parent().unwrap_or(prefs))?;
+    plist::Value::Dictionary(d).to_file_binary(prefs)?;
+    Ok(())
+}
+
+/// ikernel's options for ours: the loader into every program, where to find simax and put its sockets, where to find
+/// simnet and its folder, webinspectord's socket
 pub fn ikernel_args(root: &Path, driver: super::Driver) -> Vec<String> {
-    let (loader, ax) = (PARTS[1].1, PARTS[2].1);
+    let (loader, ax, net) = (PARTS[1].1, PARTS[2].1, PARTS[3].1);
     if !takes(driver) || !at(root, loader).is_file() {
         return vec![];
     }
-    let mut a = vec!["--insert-library".into(), loader.into()];
+    let mut a = vec!["--insert-library".into(), loader.into(), "--system-env".into(), format!("X86SIM_RWI_SOCKET={RWI}")];
     if at(root, ax).is_file() {
         a.extend(["--system-env".into(), format!("X86SIM_AX_DYLIB={ax}"), "--system-env".into(), format!("X86SIM_AX_DIR={AX}")]);
+    }
+    if at(root, net).is_file() {
+        a.extend(["--system-env".into(), format!("X86SIM_NET_DYLIB={net}"), "--system-env".into(), format!("X86SIM_NET_DIR={HOME}/x86sim-net")]);
     }
     a
 }

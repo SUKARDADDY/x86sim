@@ -54,7 +54,7 @@ x86sim firmware list [--json] | delete iPhone14,7
 
 In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.3.1"). Its screen and sound
 stream, and touches, buttons and keys from the page reach it. Its page shows the panels of the groups of commands it
-has ([Parity](#parity)): Accessibility, not yet network capture, Web Inspector, Features, Simulate, Location or watch
+has ([Parity](#parity)): Accessibility, network capture and Web Inspector, not yet Features, Simulate, Location or watch
 pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`. The app commands and the agents'
 commands that name elements work on an iPhone or iPad as on a simulator ([x86Sim's guest parts](#x86sims-guest-parts)):
 
@@ -378,8 +378,9 @@ work on it (core `retail/guest.rs`):
 | Part | Source | In the device | What it serves |
 |---|---|---|---|
 | openurl | `host/openurl` (own.m: no CoreSimulatorBridge) | `/usr/libexec/x86sim/openurl`, the launchd job `com.x86sim.openurl` (user mobile), HOME `/private/var/mobile` | launch, terminate, listapps, appinfo, get_app_container, openurl, spawn, ui, status_bar, pasteboard, keychain, locale, privacy, push, location, addmedia |
-| libsimshim | `host/simshim/compat/simshim_load.c`, the part of libsimshim that loads x86Sim's libraries | `/usr/lib/x86sim/libsimshim.dylib`, in every program | loads libsimax where UIKit is, as on a simulator |
+| libsimshim | `host/simshim/compat/simshim_load.c`, `simshim_net.c` and `simshim_rwi.c`, the parts of libsimshim that load x86Sim's libraries, record an app's connections and give webinspectord a debugger socket | `/usr/lib/x86sim/libsimshim.dylib`, in every program | loads libsimax where UIKit is, libsimnet into a third-party app whose capture is on, as on a simulator; in webinspectord listens at `/private/var/x86sim/rwi.sock` |
 | libsimax | `host/simax` | `/usr/lib/x86sim/libsimax.dylib` | the accessibility reader: snapshot and every command that names an element; its sockets in `/private/var/x86sim/ax` |
+| libsimnet | `host/simnet` | `/usr/lib/x86sim/libsimnet.dylib` | network capture (`net`, MCP `net_*`): an app's URLSession requests and the mock rules, in `/private/var/mobile/x86sim-net` |
 
 - **Programs and requests.** The boot copies the parts into the device's root where they differ and writes openurl's
   job into `/private/var/idroid/LaunchDaemons`, from where iDroid's `fwprep job` registers it in launchd's cache. Core
@@ -393,13 +394,23 @@ work on it (core `retail/guest.rs`):
   file here, copied into openurl's HOME for the run: the device sees none of the host's files.
 - **Libraries.** ikernel's `--insert-library` puts libsimshim into every program's `DYLD_INSERT_LIBRARIES`, beside
   the library iDroid itself inserts into a few programs; `X86SIM_AX_DYLIB` and `X86SIM_AX_DIR` (ikernel's
-  `--system-env`) tell it where libsimax is and where its sockets go. A path to such a socket is longer than a socket
+  `--system-env`) tell it where libsimax is and where its sockets go, `X86SIM_NET_DYLIB` and `X86SIM_NET_DIR` where
+  libsimnet is and network capture's folder (`x86sim-net` in the device's data, as on a simulator). Its test for a
+  third-party app (`shim_app_exe`) takes a real iOS's `/private/var/containers/Bundle/Application` as well as a
+  simulator's `data/Containers/...`. A connection's bytes come from Darwin's `TCP_CONNECTION_INFO`, which ikernel
+  answers from Linux's `TCP_INFO` (a simulator's from a Linux system call under libarm64jit). `X86SIM_RWI_SOCKET` is
+  webinspectord's debugger socket: a real iOS's webinspectord makes no listener (it takes its debuggers from
+  lockdownd), so libsimshim makes one once its relay is set up (`-[RWIRelay setup]`) and hands each connection to the
+  relay as lockdown's are handed (`_RWITCPConnection`, `_RWIRelayClientTCPConnection`, `addPendingClientConnection:`):
+  the same messages as a simulator's socket, which core's `rwi.rs` reaches through the device's root. The boot turns
+  Web Inspector's setting on (`RemoteInspectorEnabled` in the mobile user's `com.apple.webinspectord`), as a
+  simulator has it. A path to such a socket is longer than a socket
   address takes: core connects through the folder's descriptor (`/proc/self/fd/N/<name>`).
 - **The build** needs no Xcode: `x86sim dev setup sdks --firmware iPhone14,7` makes `sdks/iPhoneOS.sdk` from a prepared
   firmware: link stubs from its shared cache (the OS cryptex's `dyld_shared_cache_arm64e` and its subcaches), the
   headers of the macOS SDK the same command downloads, and for UIKit, WebKit and the other iOS-only frameworks that
   SDK's `System/iOSSupport` (Mac Catalyst's iOS headers). Then `SDK_IOS=$PWD/sdks/iPhoneOS.sdk
-  X86SIM_PLATFORM=iphoneos build/mac-build-arm64-shims.sh simshim openurl simax` builds `host/<part>/arm64-iphoneos`
+  X86SIM_PLATFORM=iphoneos build/mac-build-arm64-shims.sh simshim openurl simax simnet` builds `host/<part>/arm64-iphoneos`
   with clang and ld64.lld, as every other `host/` part. ld64.lld links arm64 only; a library gets a second slice with
   an arm64e header (the same code: it signs no pointers, and ikernel runs arm64e code with the keys off), since dyld
   loads only arm64e libraries into Apple's own programs. Each is signed ad hoc with rcodesign, openurl with its
@@ -482,7 +493,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `shake`, `rotate`, `orientation`, `memwarn`, `biometric`, `gamepad`, `appswitcher`, `standby`, `gesture`, `trackpad` | not yet | group simulate: the simulator's SimulatorHID; iDroid's panel link has a game controller (IDGD/IDGP) and motion samples, not used yet |
 | `pointer` | works | a retail Mac's mouse ("A Mac's mouse"); an iPad's not tried |
 | `fps` | works | |
-| `inspect` | not yet | group web_inspector |
+| `inspect` | works | as on a simulator: its pages and JSContexts (`--list`, MCP `web_targets`), an inspector session on one (MCP `web_eval`, `web_console`, `web_dom`, `web_network`; WebKit's own frontend in the browser) |
 | **Apps** | | |
 | `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only. It answers once FrontBoard can open the app (a few seconds after LaunchServices knows it), so a `launch` right after works as on a simulator |
 | `uninstall` | works | the icon leaves the Home Screen and listapps without a restart; a system app is refused (exit 3). iDroid's installer installs without installd (the bundle in a container of containermanagerd's, then a rebuild of LaunchServices' database), and InstallCoordination drops an uninstall there (NSCocoaErrorDomain 4097), so it goes the other way: core removes the app's bundle and data containers from the device's disk (root's in the device, the host's here), then openurl rebuilds LaunchServices' database without it |
@@ -501,7 +512,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `translator` | cannot | its settings are libarm64jit's; a retail device runs dynarmic under ikernel (`X86SIM_RETAIL_ARGS`) |
 | `documents` | works | list, add, remove: Files' storage in the device's data |
 | `capture`, `record`, `compare` | works | `capture`'s video needs the frame keeper, as on a simulator |
-| `net` | not yet | group network: host/simnet is not built for real iOS |
+| `net` | works | as on a simulator: `capture --relaunch`, `log`, `show`, `mock`, `clear` (the same records of the same app's URLSession requests on both); MCP `net_capture`, `net_log`, `net_request`, `net_mock` |
 | `xcresulttool` | not yet | group tests |
 | `spawn` | works | a program of the device's system (`ifconfig`; a real iOS has no shell) or a file here, copied in; runs as mobile (uid 501; a simulator's as 0); host paths among the arguments are not passed through |
 | `install_app_data`, `logverbose`, `monitor`, `diagnose`, `icloud_sync`, `darwinup` | not yet | not tried |

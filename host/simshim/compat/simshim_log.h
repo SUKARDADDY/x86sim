@@ -7,3 +7,6 @@
 #include <stddef.h>
 __attribute__((visibility("hidden"))) void shim_log(const char* line, size_t n);
 __attribute__((visibility("hidden"), format(printf, 1, 2))) void shim_logf(const char* fmt, ...);
+// and which process this is: its executable's path if a third-party app or one of its extensions, else NULL
+// (simshim_load.c)
+__attribute__((visibility("hidden"))) const char* shim_app_exe(void);

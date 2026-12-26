@@ -8,7 +8,7 @@
 // objects whose getters read their ivars, so frames can be made here.
 //
 // mksimdevice sets X86SIM_ARKIT=1 when the device feature "arkit" is on (iOS only). Then, in third-party apps and their
-// extensions (executables under .../Containers/Bundle/Application/, as simnet and simmotion), once ARKit is loaded (at
+// extensions (shim_app_exe, as simnet and simmotion), once ARKit is loaded (at
 // launch, or after the dlopen that brought it: shim_metal_dlopen in simshim.c calls shim_arkit_load):
 //   - ARWorldTrackingConfiguration, AROrientationTrackingConfiguration and ARPositionalTrackingConfiguration report
 //     isSupported, with one video format (1920x1440 at 30 fps, back wide camera), also as a new configuration's
@@ -23,10 +23,10 @@
 //     buffer of the format's size; intrinsics and projection are a 1920x1440 camera's;
 //   - pause stops the frames; running again restarts them.
 // Without the feature nothing changes: as in Apple's simulator, nothing is supported and a run fails with 100.
+#include "simshim_log.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
-#include <mach-o/dyld.h>
 #include <mach/mach_time.h>
 #include <math.h>
 #include <objc/message.h>
@@ -421,9 +421,7 @@ __attribute__((visibility("hidden"))) void shim_arkit_load(void)
 {
 	if (ar_wanted < 0) {
 		const char* on = getenv("X86SIM_ARKIT");
-		char exe[1024];
-		uint32_t exelen = sizeof exe;
-		ar_wanted = on && !strcmp(on, "1") && _NSGetExecutablePath(exe, &exelen) == 0 && strstr(exe, "/Containers/Bundle/Application/");
+		ar_wanted = on && !strcmp(on, "1") && shim_app_exe();
 	}
 	if (!ar_wanted || __atomic_load_n(&ar_loaded, __ATOMIC_ACQUIRE) || !objc_lookUpClass("ARSession") ||
 	    __atomic_exchange_n(&ar_loaded, 1, __ATOMIC_ACQ_REL))
