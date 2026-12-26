@@ -371,10 +371,13 @@ machine reads ~43 fps for every build. Compare builds in alternating fresh boots
 - **Apps:** `x86sim install` hands an `.ipa` or `.app` to iDroid's guest installer, idroid-installd, through its
   inbox (`retail/install.rs`). The device's root is reached through its ikernel's `/proc` root, because the
   overlay is only in the boot's mount namespace. The daemon makes the containers, signs unsigned code ad hoc and
-  has LaunchServices register the app alone, as installd registers an install (an app with extensions, or one that
-  does not take, through a rebuild of LaunchServices' database, some 30 s). FairPlay-encrypted App Store apps are
-  refused. The installer is x86Sim's fork's, built here (`build/mac-build-arm64-shims.sh idroid-installd`, committed
-  as `host/idroid/arm64-iphoneos/idroid-installd`).
+  has LaunchServices register the app alone with its plug-ins, as installd registers an install (an app with
+  ExtensionKit extensions, or one that does not take, through a rebuild of LaunchServices' database, some 30 s).
+  Such an app has its app groups (the same group folder and shared defaults in the app and in a process of its
+  extension's group), its URL schemes (`openurl` with its scheme opens it) and its document types; only
+  LaunchServices' record of its group folders stays empty, which installd fills (FileProvider reads it).
+  FairPlay-encrypted App Store apps are refused. The installer is x86Sim's fork's, built here
+  (`build/mac-build-arm64-shims.sh idroid-installd`, committed as `host/idroid/arm64-iphoneos/idroid-installd`).
 - **Guest components:** idroid-dns, idroid-location and the speaker's HAL driver come from iDroid's release APK,
   pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into
   the device's root where they differ and registers the daemons (`fwprep job`). x86Sim's own are
@@ -510,7 +513,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `fps` | works | |
 | `inspect` | works | as on a simulator: its pages and JSContexts (`--list`, MCP `web_targets`), an inspector session on one (MCP `web_eval`, `web_console`, `web_dom`, `web_network`; WebKit's own frontend in the browser) |
 | **Apps** | | |
-| `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only. It answers once FrontBoard can open the app, so a `launch` right after works as on a simulator. A small app: 0.9 to 2.7 s (35.5 s while the installer rebuilt LaunchServices' database for each app) |
+| `install` | works | through iDroid's idroid-installd ("Network, sound, apps"); unencrypted apps only. It answers once FrontBoard can open the app, so a `launch` right after works as on a simulator. A small app: 0.9 to 2.7 s, one with a share extension 1.4 s (35.5 and 31.7 to 41.7 s while the installer rebuilt LaunchServices' database for each app) |
 | `uninstall` | works | the icon leaves the Home Screen and listapps without a restart; a system app is refused (exit 3). iDroid's installer installs without installd (the bundle in a container of containermanagerd's, then a rebuild of LaunchServices' database), and InstallCoordination drops an uninstall there (NSCocoaErrorDomain 4097), so it goes the other way: core removes the app's bundle and data containers from the device's disk (root's in the device, the host's here), then openurl unregisters the app alone (0.2 s; a rebuild of LaunchServices' database, some 30 s, where that does not take) |
 | `launch` | works | arguments, `--env`, `--console` and `--terminate-running-process` as on the simulator (an app launched again with `--console` while it runs keeps its pid on both) |
 | `terminate`, `listapps`, `appinfo` | works | appinfo's and get_app_container's paths are the device's files through its root while it runs |
