@@ -39,6 +39,11 @@ fn takes(driver: super::Driver) -> bool {
     driver == super::Driver::Phone
 }
 
+/// The retail device `dir` gets x86Sim's guest parts (crate::caps): its firmware's system takes them
+pub fn serves(dir: &Path) -> bool {
+    super::of_dir(dir).is_some_and(|f| takes(f.driver))
+}
+
 /// Ours into the device's root `root` (mounted: the boot's own), before `fwprep job`: the parts that are built, openurl's
 /// job and folders; without a build of openurl none of ours stays in the root
 pub fn install(root: &Path, driver: super::Driver) -> Result<()> {
