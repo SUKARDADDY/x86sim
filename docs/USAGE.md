@@ -452,7 +452,7 @@ does the same).
   | Home (homed) | on | off | off | HMHomeManager never reports its homes |
   | Game Center (gamed) | on | off | off | GKLocalPlayer sign-in fails at once (GKError 6) |
   | App marketplaces (managedappdistributiond) | on | off | off | AppDistributor fails at once |
-  | Safari services (webbookmarksd) | on | off | off | SafariServices' extension state and Reading List never answer |
+  | Safari services (webbookmarksd, SafariBookmarksSyncAgent) | on | off | off | SafariServices' extension state and Reading List never answer |
   | Downloadable assets (mobileassetd, axassetsd; mobileassetd stays while Siri is on) | on | off | off | no speech voices: AVSpeechSynthesizer says nothing |
   | Maps, Photos, Files, Location | on | on | off | those apps and services fail |
 

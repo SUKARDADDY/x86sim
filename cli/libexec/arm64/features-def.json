@@ -80,7 +80,7 @@
     {"id": "safari", "title": "Safari services", "default": true,
      "desc": "Safari's bookmarks and reading list service for apps (SafariServices). Off: those calls get no answer.",
      "tech": "webbookmarksd (bookmarks, Reading List, Safari extension state), started once SpringBoard is up, as in Apple's simulator: ~14 MB PSS, 53 MB RSS idle (iOS 27.2). Off: SFSafariExtensionManager.stateOfExtension and SSReadingList never answer.",
-     "jobs": ["com.apple.WebBookmarks.webbookmarksd"], "chunks": ["/webbookmarksd"], "cost_mb": 13, "when": "boot"},
+     "jobs": ["com.apple.WebBookmarks.webbookmarksd", "com.apple.SafariBookmarksSyncAgent"], "chunks": ["/webbookmarksd"], "cost_mb": 13, "when": "boot"},
     {"id": "assets", "title": "Downloadable assets", "default": true,
      "desc": "Speech voices and other system assets for apps (AVSpeechSynthesizer, accessibility voices). Off: no voices; speech says nothing.",
      "tech": "mobileassetd (MobileAsset: speech voices, Siri's language assets, other downloadable assets; shared with Siri) and accessibility.axassetsd (the accessibility and speech voices). Both run from the boot: ~47 MB PSS, 110 MB RSS idle (iOS 27.2; with Siri on, mobileassetd stays). Off: AVSpeechSynthesisVoice.speechVoices() is empty and AVSpeechSynthesizer says nothing.",
