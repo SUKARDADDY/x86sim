@@ -752,6 +752,7 @@ impl Server {
     /// The device list changed (added, renamed, removed): the next request reads it again
     pub fn forget_phones(&self) {
         self.phones_cache.lock().unwrap().0 = None;
+        self.devices.forget();
     }
 
     /// Every phone for the page: the hub's summary plus what the page needs to draw controls
@@ -760,10 +761,9 @@ impl Server {
         if c.0.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
             return c.1.clone();
         }
-        let insts = instance::list();
-        let sums = instance::summaries_unprobed(0);
+        let (insts, sts) = self.devices.listed();
+        let sums = instance::summarize(&insts, sts.clone(), false);
         let pairs = crate::pairs::list();
-        let sts = self.devices.statuses();
         let fetches = crate::host::fetches();
         let holds = crate::queue::with(|q| q.holds.clone()).unwrap_or_default();
         let now = crate::now();
