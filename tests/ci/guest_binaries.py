@@ -16,6 +16,9 @@ pull_request run, nothing in another Actions run, else the merge base with origi
   - a binary changes only with a source of its group
   - a changed binary carries no builder's home directory (the build scripts build in a fixed directory)
 
+A group's source can be a submodule's pin (external/idroid, for a binary built from a submodule's source): a new pin
+is a changed source.
+
 A deliberate exception (a comment-only source change that leaves the binary as it was, a rebuild of unchanged source
 that fixes an older build) is a line in the pull request's description or a commit message of the change:
   Guest-binaries: <group> <why>
@@ -97,15 +100,22 @@ def with_common(srcs):
     return out
 
 
-def groups(config, files):
-    """[(name, build, binaries, sources)] with the {n} groups expanded over the binaries they match"""
+def pins():
+    """the submodules' paths (their pins: git's gitlinks)"""
+    return [line.split("\t", 1)[1] for line in git("ls-files", "-s").splitlines() if line.startswith("160000 ")]
+
+
+def groups(config, files, subs=()):
+    """[(name, build, binaries, sources)] with the {n} groups expanded over the binaries they match; `subs`, the
+    submodules a source can name"""
     out = []
     for g in config["group"]:
         bins = [pattern(b) for b in g["binaries"]]
         if "{n}" not in g["name"]:
             srcs = [pattern(s) for s in g["sources"]]
             out.append((g["name"], g["build"], [f for f in files if any(b.match(f) for b in bins)],
-                        with_common([f for f in files if any(s.match(f) for s in srcs)])))
+                        with_common([f for f in files if any(s.match(f) for s in srcs)]) +
+                        [m for m in subs if any(s.match(m) for s in srcs)]))
             continue
         found = {m["n"] for f in files for b in bins if (m := b.match(f))}
         names = sorted(n for n in found if not any(fnmatch.fnmatchcase(n, x) for x in g.get("except", [])))
@@ -160,7 +170,7 @@ def main(argv):
         config = tomllib.load(f)
     files = tracked()
     machos = [f for f in files if is_macho(f)]
-    gs = groups(config, files)
+    gs = groups(config, files, pins())
     fixtures = [pattern(p) for p in config.get("fixtures", [])]
     owner = {}
     bad = 0

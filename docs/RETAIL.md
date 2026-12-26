@@ -75,9 +75,10 @@ x86sim's fork of iDroid; `gpu/`: `gpu-host`, its compile helper `reims-vgpu-comp
 reims-vgpu and iDroid's patches on x86Sim's metal2vulkan, and the guest's Metal driver for each platform
 (`reims-graphics.bundle`); `guest/` and `guest-mac/`: the guest's daemons (`idroid-dns`, `idroid-installd`,
 `idroid-location`, the Mac's `idroid-mac-input`) and its sound driver (`iDroidAudio.driver`). The Metal drivers, the
-daemons and the sound driver are iOS and macOS programs that x86Sim does not build yet (that needs an Apple SDK): they
-are taken from iDroid's release APK, pinned by its sha256 in build/retail.sh, and built by iDroid's CI from the tag of
-that release (`licenses/idroid-guest-SOURCE` says where). All of it is GPL-3.0-or-later (iDroid) or GPL-2.0-or-later
+daemons and the sound driver are iOS and macOS programs. All but the installer are taken from iDroid's release APK,
+pinned by its sha256 in build/retail.sh, and built by iDroid's CI from the tag of that release; the installer is built
+by x86Sim from its fork, as its own guest parts are ([below](#x86sims-guest-parts); `licenses/idroid-guest-SOURCE`
+says which is which). All of it is GPL-3.0-or-later (iDroid) or GPL-2.0-or-later
 OR LGPL-3.0-or-later (reims-vgpu); `licenses/` has the texts, [NOTICE](../NOTICE) the sources. Together about 16 MB
 more in the download. x86Sim's own guest parts ([below](#x86sims-guest-parts): openurl, libsimshim's loading part, libsimax,
 built for real iOS; about 1 MB) are in its `host/`, as the simulator's are.
@@ -368,9 +369,12 @@ machine reads ~43 fps for every build. Compare builds in alternating fresh boots
 - **Apps:** `x86sim install` hands an `.ipa` or `.app` to iDroid's guest installer, idroid-installd, through its
   inbox (`retail/install.rs`). The device's root is reached through its ikernel's `/proc` root, because the
   overlay is only in the boot's mount namespace. The daemon makes the containers, signs unsigned code ad hoc and
-  has LaunchServices register the app. FairPlay-encrypted App Store apps are refused.
-- **Guest components:** idroid-dns, idroid-installd, idroid-location and the speaker's HAL driver come from iDroid's
-  release APK, pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into
+  has LaunchServices register the app alone, as installd registers an install (an app with extensions, or one that
+  does not take, through a rebuild of LaunchServices' database, some 30 s). FairPlay-encrypted App Store apps are
+  refused. The installer is x86Sim's fork's, built here (`build/mac-build-arm64-shims.sh idroid-installd`, committed
+  as `host/idroid/arm64-iphoneos/idroid-installd`).
+- **Guest components:** idroid-dns, idroid-location and the speaker's HAL driver come from iDroid's release APK,
+  pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into
   the device's root where they differ and registers the daemons (`fwprep job`). x86Sim's own are
   [below](#x86sims-guest-parts).
 
