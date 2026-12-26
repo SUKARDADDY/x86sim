@@ -717,6 +717,7 @@ struct Forward final : Dynarmic::A64::UserCallbacks {
         if (__builtin_expect((a & GuestThread::kTbi) == dbg_notifier(), 0) && a) return 0xD65F03C0u;
         if (auto w = swiftconf_read_code(a)) return w;
         if (auto w = dyld_scan_read_code(a)) return w;
+        if (auto w = objc_hfa_read_code(a)) return w;
         if (auto w = swifttype_read_code(a)) return w;
         if (auto w = swift_timebase_read_code(a)) return w;
         if (auto w = agdl_read_code(a)) return w;
@@ -981,16 +982,15 @@ GuestThread::GuestThread() {
     c.link_import_stubs = !(getenv("X86SIM_A64_STUBLINK") && atoi(getenv("X86SIM_A64_STUBLINK")) == 0);
     // Perf 9: forward block links skip the halt check (X86SIM_A64_HALT_ALL=1: every link checks; code-shaping, debug only)
     c.halt_check_all_links = getenv("X86SIM_A64_HALT_ALL") && atoi(getenv("X86SIM_A64_HALT_ALL")) == 1;
-    // Perf 14: guest registers kept in r12/r13/r14/rbp across blocks (X86SIM_A64_PIN="31,0,8,19": SP, x0, x8, x19; up to 4;
-    // "-1": none; code-shaping, so the image builder must use the same)
+    // Perf 14: guest registers kept in host registers across blocks (X86SIM_A64_PIN: a list, 31 is SP, "-1": none; which host
+    // registers they get, and how many there can be, is dynarmic's PinnedRegisters; code-shaping, so the image builder must use
+    // the same)
     {
         const char *pin = getenv("X86SIM_A64_PIN");
-        // the most loaded/stored guest registers in a cold Settings launch; SP (31), which every call moves, took NZCV's
-        // place (32) when compares stopped storing flags that nothing reads (Perf 23)
-        if (!pin) pin = "31,0,8,19";
-        int i = 0;
-        for (const char *q = pin; *q && i < 4;) {
-            c.pinned_regs[i++] = (int8_t)atoi(q);
+        // the ones that save most over the blocks a phone runs while it boots, opens five apps and scrolls, by exact counts
+        if (!pin) pin = "31,0,8,19,1,30,20,9,10";
+        for (const char *q = pin; *q;) {
+            c.pinned_regs.Add(atoi(q));
             while (*q && *q != ',') q++;
             if (*q == ',') q++;
         }
@@ -1228,6 +1228,7 @@ void GuestThread::CallSVC(uint32_t swi) {
     if (swi == kSwiftConfVerifySvc) { swiftconf_verify(*this); return; }
     if (swi == kDyldScanSvcA || swi == kDyldScanSvcB) { dyld_scan_step(*this, swi == kDyldScanSvcB); return; }
     if (swi == kDyldFindSvc) { dyld_find_step(*this); return; }
+    if (swi == kObjcHfaSvc) { objc_hfa_step(*this); return; }
     if (swi == kSwiftTypeSvc) { swifttype_step(*this); return; }
     if (swi == kAstcSvc) { astc_step(*this); return; }
     if (swi == kLzfseSvcA || swi == kLzfseSvcB) { lzfse_step(*this, swi == kLzfseSvcB); return; }

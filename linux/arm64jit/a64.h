@@ -4,6 +4,7 @@
 // It initializes normally with Darling's libSystem, then dlopens this ELF library through Darling's elfcalls and calls
 // a64_host_main(). Guest and host share one identity-mapped address space: guest pointer == host pointer.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -214,6 +215,10 @@ constexpr u32 kDyldScanSvcA = 0xfffb, kDyldScanSvcB = 0xfffa;
 std::optional<u32> dyld_scan_read_code(u64 a);
 // "svc #0xfff8": dyld_sim's findImageMappedAt loader scan (dyldsim.cpp), substituted by MemoryReadCode.
 constexpr u32 kDyldFindSvc = 0xfff8;
+// "svc #0xffe9": libobjc's _headerForAddress entry (objc.cpp), substituted by MemoryReadCode.
+constexpr u32 kObjcHfaSvc = 0xffe9;
+std::optional<u32> objc_hfa_read_code(u64 a);
+void objc_hfa_step(GuestThread &t);
 // "svc #0xfff0": Speed 31, entry of libate's at_encoder_decompress_texels (astc.cpp), substituted by MemoryReadCode.
 constexpr u32 kAstcSvc = 0xfff0;
 // "svc #0xffef" / "#0xffee": Speed 32, entries of libcompression's compression_decode_buffer / lzfse_decode_buffer
@@ -232,6 +237,9 @@ u64 stub_code(u32 index);              // guest address of thunk i's "svc #i; re
 void emit_stub(uint32_t *at, u32 index);  // writes "svc #index; ret" at a guest address
 void boundary_init();
 bool in_cache_text(u64 a, u64 n);  // host.cpp: [a, a + n) is in one of the dyld cache's code mappings
+// An image's load commands (dyldsim.cpp): in place in the dyld cache's code, else a copy. false: not readable
+struct LoadCommands { uint32_t ncmds = 0, size = 0; const char *p = nullptr; std::string copy; };
+bool load_commands(u64 mh, LoadCommands &c);
 void dyld_sim_patches(u64 slide);  // dyldsim.cpp: native shortcuts in dyld_sim (after mapping, before it runs)
 void dyld_scan_step(GuestThread &t, bool loop_b);
 void dyld_find_step(GuestThread &t);
@@ -308,6 +316,10 @@ bool guest_sig_handled(GuestThread &t, int dsig);  // a handler that may run now
 // Records a synchronous signal for the handler (pc: the faulting instruction) and halts the Jit: delivered when Run()
 // returns. False if the guest has no handler that may run now.
 bool guest_sync_signal(GuestThread &t, int dsig, int dcode, u64 addr, u64 pc, u64 far, uint32_t esr);
+// The general registers of a Linux signal's context by their x86-64 numbers: what Jit::LoadPinnedFromHost / StorePinnedToHost take
+// (which of them hold guest registers is dynarmic's to know).
+std::array<u64, 16> context_registers(const void *host_ctx);
+void set_context_registers(void *host_ctx, const std::array<u64, 16> &regs);
 // A fault in guest code (JIT block: pinned registers loaded from host_ctx) or in a thunk's native code: runs the
 // guest's handler now, from the Linux SIGSEGV/SIGBUS handler, on the interrupted stack.
 // 0: no handler that may run; 1: it returned with the context unchanged (retry the access); 2: it changed the context
@@ -431,6 +443,7 @@ bool swiftconf_found();  // the ones looked for late (the cache is mapped)
 bool swifttype_found();
 bool astc_found();
 bool lzfse_found();
+bool objc_hfa_found();
 extern bool g_trace;
 std::string guest_format(const char *fmt, const u64 *slot);  // printf with Apple arm64 vararg slots
 
