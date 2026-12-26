@@ -82,8 +82,11 @@ pub fn probe_socket(sock: &Path, timeout: Duration) -> InputState {
 /// The phone's input. An indigohid from before `ping` (a phone booted by an older install) leaves the probe
 /// unanswered; its log then tells whether SimulatorHID registered.
 pub fn input(inst: &Instance) -> InputState {
-    if let crate::applesim::Hid::None(why) = chosen_hid(&inst.dir, &inst.platform, &inst.runtime_root) {
-        return InputState::None(why);
+    // (a retail device's input is iDroid's panel link behind the same socket, not a SimulatorHID)
+    if inst.retail.is_none() {
+        if let crate::applesim::Hid::None(why) = chosen_hid(&inst.dir, &inst.platform, &inst.runtime_root) {
+            return InputState::None(why);
+        }
     }
     let st = probe_socket(&inst.sock, Duration::from_secs(2));
     if let InputState::Down(why) = &st {

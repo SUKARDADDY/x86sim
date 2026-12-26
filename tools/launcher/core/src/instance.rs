@@ -438,7 +438,7 @@ impl Instance {
                 self.runtime_present = fw.ready();
                 self.ios = fw.os();
                 self.build = fw.build.into();
-                self.platform = "ios".into();
+                self.platform = fw.platform().into();
                 // round where the device's glass is: a Mac's menu bar reaches into the corners
                 self.corner = match fw.driver {
                     crate::retail::Driver::Phone => self.corner,

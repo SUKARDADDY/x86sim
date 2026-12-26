@@ -51,6 +51,9 @@ impl Service {
             (Service::Shell, "tvos") => "com.apple.Pineboard",
             (Service::Shell, "watchos") => "com.apple.Carousel",
             (Service::Shell, "xros") => "com.apple.SurfBoard",
+            (Service::Shell, "homeos") => "com.apple.BreadBoard",
+            // (a Mac's Dock: WindowServer would end the user's session)
+            (Service::Shell, "macos") => "com.apple.Dock.agent",
             (Service::Shell, _) => "com.apple.SpringBoard",
         }
     }
@@ -201,6 +204,8 @@ fn comms(service: Service, platform: &str) -> &'static [&'static str] {
         (Service::Shell, "tvos") => &["PineBoard"],
         (Service::Shell, "watchos") => &["Carousel"],
         (Service::Shell, "xros") => &["SurfBoard"],
+        (Service::Shell, "homeos") => &["BreadBoard"],
+        (Service::Shell, "macos") => &["Dock"],
         (Service::Shell, _) => &["SpringBoard"],
     }
 }
@@ -276,6 +281,8 @@ mod tests {
         assert_eq!(Service::Shell.label("tvos"), "com.apple.Pineboard");
         assert_eq!(Service::Shell.label("watchos"), "com.apple.Carousel");
         assert_eq!(Service::Backboardd.label("watchos"), "com.apple.backboardd");
+        assert_eq!(comms(Service::Shell, "homeos"), ["BreadBoard"]);
+        assert_eq!(comms(Service::Shell, "macos"), ["Dock"]);
         assert_eq!(Service::parse("SpringBoard"), Some(Service::Shell));
         assert_eq!(Service::parse("backboardd"), Some(Service::Backboardd));
         assert_eq!(Service::parse("launchd"), None);

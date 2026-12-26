@@ -55,7 +55,12 @@ x86sim firmware list [--json] | delete iPhone14,7
 In the hub a retail device is listed with the others ("iPhone 14 (retail)", "iOS 27.3.1"). Its screen and sound
 stream, and touches, buttons and keys from the page reach it. Its page shows the panels of the groups of commands it
 has ([Parity](#parity)): Accessibility, network capture and Web Inspector, not yet Features, Simulate, Location or watch
-pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`. The app commands and the agents'
+pairing. `x86sim device list --json` (MCP `phones_list`) gives it `"kind": "retail"`, and its platform is the
+firmware's: `ios` (iPhone, iPad), `watchos`, `tvos`, `macos`, `xros`, and `homeos` for HomeView (tvOS underneath, but a
+touchscreen without a Siri Remote). The page's controls follow it, as for a simulator of that platform: an Apple TV's
+Siri Remote panel and remote buttons (TV, volume, mute, Back, Play/Pause), a watch's Digital Crown (press and turn) and
+side button; a Mac and HomeView have no device buttons there (a Mac's keyboard and mouse, HomeView's screen). What only a
+simulator can do (a watch's hand gestures: the simulate group) is left out. The app commands and the agents'
 commands that name elements work on an iPhone or iPad as on a simulator ([x86Sim's guest parts](#x86sims-guest-parts)):
 
 ```sh
@@ -457,7 +462,7 @@ meaningless or impossible on real iOS, and why. Commands that act on no device (
 | `wait home` | works | input counts as taken once the panel link to ikernel is open and its display has sent frames (the simulator's: SimulatorHID registered); then openurl's app list and simax's SpringBoard, as on a simulator |
 | `wait app` | not yet | not tried |
 | `wait still` | works | |
-| `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says `iOS (retail)`, `--json` `"kind": "retail"`; `prune` not tried |
+| `device models`, `list`, `create --retail`, `delete`, `path` | works | `list` says the firmware's system (`iOS (retail)`, `tvOS (retail)`, ...), `--json` `"kind": "retail"`; `prune` not tried |
 | `firmware list`, `fetch`, `delete` | works | retail devices only |
 | `logs [label]` | works | the log files in the device's data: openurl's (the firmware's daemons log through logd, not into files: "A program's logs") |
 | `logs BUNDLEID` | works | its os_log and NSLog as on a simulator, through libsimshim's formatter (`--relaunch`, `--follow`; `launch --oslog`); its last crash from ikernel's log (the crash line, registers, frames not symbolicated, its last messages), where a simulator shows the translator's: the firmware's ReportCrash writes no report. Not: what logd stored (see `log`) |
