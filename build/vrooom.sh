@@ -12,7 +12,7 @@
 set -e
 X=$(cd "$(dirname "$0")/.." && pwd)
 VROOOM_REPO=${VROOOM_REPO:-https://github.com/x86sim/vrooom.git}
-VROOOM_COMMIT=${VROOOM_COMMIT:-f9965bc9bf852047008c8636ced4a339432e14b4}
+VROOOM_COMMIT=${VROOOM_COMMIT:-8c2ed712c9c6f0810a136158884cd9ce19e06868}
 DEST=${1:-$X/linux/mtlvk/target/vrooom}
 DL=${VROOOM_DL:-$(dirname "$DEST")/vrooom-build}
 for t in git cargo clang ar strip; do
