@@ -309,7 +309,7 @@ static int open_rooted_dir(const char *path, int flags) {
     g_rooted_dir_fds[fd] = real + g_sim_root.size();
     return fd;
 }
-// x86sim#946: dyld_sim keeps the shared cache's file (and its images') by its file system ID and inode (FileIdTuple) and asks
+// x86sim#951: dyld_sim keeps the shared cache's file (and its images') by its file system ID and inode (FileIdTuple) and asks
 // fsgetpath for the path again: _dyld_shared_cache_file_path() answered NULL, and CloudKit's cloudd, which makes a string of it,
 // ended at every start on iOS 26.5. Darling's fsgetpath finds no file by its ID, so it answers from the files dyld_sim opened.
 static std::mutex g_opened_mu;
@@ -1013,10 +1013,8 @@ static void on_fault(int sig, siginfo_t *si, void *uc) {
             const int gcode = gsig == 11 ? 2 /* SEGV_ACCERR, as XNU reports it */ : sig == SIGBUS ? 2 /* BUS_ADRERR */ : 1;
             const bool write = ctx->uc_mcontext.gregs[REG_ERR] & 2;
             const uint32_t esr = 0x24u << 26 | 1u << 25 | (write ? 1u << 6 : 0) | (gsig == 11 ? 0x07 : 0x0F);
-            u64 h[4] = {(u64)ctx->uc_mcontext.gregs[REG_R12], (u64)ctx->uc_mcontext.gregs[REG_R13],
-                        (u64)ctx->uc_mcontext.gregs[REG_R14], (u64)ctx->uc_mcontext.gregs[REG_RBP]};
             if (blk) {
-                t->jit->LoadPinnedFromHost(h);
+                t->jit->LoadPinnedFromHost(context_registers(ctx));
                 gpc = guest_fault_pc(*t, *blk, a, write);
             } else gpc = t->jit->GetPC();
             // a debugger sees the fault first (EXC_BAD_ACCESS, KERN_INVALID_ADDRESS / KERN_PROTECTION_FAILURE, the address)
@@ -1025,9 +1023,9 @@ static void on_fault(int sig, siginfo_t *si, void *uc) {
             if (res == 1) return;  // the access runs again (fixed, or faults again)
             if (res == 2) {
                 if (blk) {  // leave the block; Run() resumes from the handler's state
-                    t->jit->StorePinnedToHost(h);
-                    ctx->uc_mcontext.gregs[REG_R12] = (greg_t)h[0]; ctx->uc_mcontext.gregs[REG_R13] = (greg_t)h[1];
-                    ctx->uc_mcontext.gregs[REG_R14] = (greg_t)h[2]; ctx->uc_mcontext.gregs[REG_RBP] = (greg_t)h[3];
+                    auto regs = context_registers(ctx);
+                    t->jit->StorePinnedToHost(regs);
+                    set_context_registers(ctx, regs);
                     ctx->uc_mcontext.gregs[REG_RIP] = (greg_t)t->jit->ForceReturnAddress();
                 } else if (interp) {  // abandon the interpreted instruction; the interpreter returns to the dispatcher
                     pthread_sigmask(SIG_SETMASK, &ctx->uc_sigmask, nullptr);

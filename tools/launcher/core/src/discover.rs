@@ -63,10 +63,15 @@ pub fn cache_sources(cache: &Cache) -> Vec<Source> {
             let h = cache.header(img)?;
             let ranges = h.code_ranges();
             let code_bytes = ranges.iter().map(|r| r.1 - r.0).sum();
+            let mut ident = h.uuid.map(|u| hex(&u)).unwrap_or_else(|| format!("addr:{:x}", img.addr));
+            // the translator reads libobjc's _headerForAddress entry as a call of its own (objc.cpp)
+            if let ("/usr/lib/libobjc.A.dylib", Some(rev)) = (img.path.as_str(), crate::key::translator_facts().dyld_patches) {
+                ident = format!("{ident}.p{rev}");
+            }
             Some(Source {
                 name: img.path.clone(),
                 kind: Kind::Cache,
-                ident: h.uuid.map(|u| hex(&u)).unwrap_or_else(|| format!("addr:{:x}", img.addr)),
+                ident,
                 addr: img.addr,
                 ranges,
                 code_bytes,
