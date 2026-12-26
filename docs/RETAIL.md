@@ -373,9 +373,9 @@ machine reads ~43 fps for every build. Compare builds in alternating fresh boots
   ExtensionKit extensions, or one that does not take, through a rebuild of LaunchServices' database, some 30 s).
   Such an app has its app groups (the same group folder and shared defaults in the app and in a process of its
   extension's group), its URL schemes (`openurl` with its scheme opens it) and its document types; only
-  LaunchServices' record of its group folders stays empty, which installd fills (FileProvider reads it). FairPlay-encrypted App Store apps are
-  refused. The installer is x86Sim's fork's, built here (`build/mac-build-arm64-shims.sh idroid-installd`, committed
-  as `host/idroid/arm64-iphoneos/idroid-installd`).
+  LaunchServices' record of its group folders stays empty, which installd fills (FileProvider reads it).
+  FairPlay-encrypted App Store apps are refused. The installer is x86Sim's fork's, built here
+  (`build/mac-build-arm64-shims.sh idroid-installd`, committed as `host/idroid/arm64-iphoneos/idroid-installd`).
 - **Guest components:** idroid-dns, idroid-location and the speaker's HAL driver come from iDroid's release APK,
   pinned by sha256, as the Metal driver does ([WORKAROUNDS.md](WORKAROUNDS.md)). The boot copies them into
   the device's root where they differ and registers the daemons (`fwprep job`). x86Sim's own are
