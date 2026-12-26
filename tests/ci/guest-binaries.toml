@@ -31,11 +31,11 @@ sources = ["host/simshim/compat/simshim_load.c", "host/simshim/compat/simshim_ne
 
 [[group]]
 name = "idroid-installd"
-# iDroid's app installer for a retail device, from x86Sim's fork: a new pin of external/idroid rebuilds it (or says in
-# the pull request that guest/installer did not change: 'Guest-binaries: idroid-installd ...')
+# iDroid's app installer for a retail device, from x86Sim's fork: a pin of external/idroid whose guest/installer
+# changed rebuilds it
 build = "build/mac-build-arm64-shims.sh idroid-installd (X86SIM_PLATFORM=iphoneos)"
 binaries = ["host/idroid/arm64-iphoneos/idroid-installd"]
-sources = ["external/idroid"]
+sources = ["external/idroid:guest/installer"]
 
 [[group]]
 name = "simax"
