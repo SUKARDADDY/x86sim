@@ -98,6 +98,8 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //        ISHLD / ISHST emit nothing and DMB ISH is lock or, 64-bit ADD / SUB / CMP take imm32 operands, CSEL / CSET on
 //        the live host flags, CBZ / TBZ branch on the flag alone, 32-bit zero-extensions skipped when already zero
 //        (0x49 is #264's raw svc)
+//   0x5b Perf 26: nine pinned guest registers, results computed in them, other guest registers read where they are;
+//        a dispatch table of each thread's own (x86sim/dynarmic#30)
 //   0x5a an image block keeps the pages its look-ahead for flags read, and goes when they change (#913,
 //        x86sim/dynarmic#29)
 //   0x59 fjcvtzs translated (x86sim/dynarmic#27), a faulting load leaves its register alone (#26), both by
@@ -149,7 +151,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x0000005aull;
+constexpr u64 kCodegenVersion = 0x0000005bull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).
