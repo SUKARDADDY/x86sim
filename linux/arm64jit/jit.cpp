@@ -690,7 +690,29 @@ static bool code_unmapped(u64 a) {
     unsigned char v;
     return mincore(reinterpret_cast<void *>(a & GuestThread::kTbi & ~0xfffull), 1, &v) != 0 && errno == ENOMEM;
 }
+// The thread that translates in the background (start_background_translation) reads code that the guest may unmap at any
+// moment: each page once per translation, in one piece, by a system call that fails instead of faulting. An execute-only page
+// is left to the guest's own threads.
+static thread_local struct CodeCopy {
+    u32 used = 0, next = 0;
+    struct { u64 page; bool readable; uint32_t words[1024]; } at[4];
+} *t_code_copy __attribute__((tls_model("initial-exec"))) = nullptr;
+static std::optional<uint32_t> copied_code_word(CodeCopy &c, u64 a) {
+    const u64 p = (a & GuestThread::kTbi) >> 12;
+    u32 i = 0;
+    while (i < c.used && c.at[i].page != p) i++;
+    if (i == c.used) {
+        if (c.used < 4) c.used++;
+        else i = c.next++ % 4;
+        iovec l{c.at[i].words, 4096}, r{reinterpret_cast<void *>(p << 12), 4096};
+        c.at[i].page = p;
+        c.at[i].readable = process_vm_readv(getpid(), &l, 1, &r, 1, 0) == 4096;
+    }
+    if (!c.at[i].readable) return std::nullopt;
+    return c.at[i].words[(a & 0xfff) / 4];
+}
 std::optional<uint32_t> guest_code_word(u64 a) {
+    if (__builtin_expect(t_code_copy != nullptr, 0)) return copied_code_word(*t_code_copy, a);
     const u64 p = (a & GuestThread::kTbi) >> 12;
     if (__builtin_expect(p != t_code_page, 0)) {
         uint32_t w;
@@ -729,6 +751,7 @@ struct Forward final : Dynarmic::A64::UserCallbacks {
             if (auto w = blwatch_read_code(a)) return w;
         return guest_code_word(a);
     }
+    void BackgroundCodeReadsBegin() override { t_code_copy->used = 0; }
     uint8_t MemoryRead8(u64 a) override { return GuestThread::rd<uint8_t>(a); }
     uint16_t MemoryRead16(u64 a) override { return GuestThread::rd<uint16_t>(a); }
     uint32_t MemoryRead32(u64 a) override { return GuestThread::rd<uint32_t>(a); }
@@ -840,6 +863,36 @@ static void host_call_stubs() {
 }
 
 static Dynarmic::A64::Jit::SharedCode *g_shared_code;  // for memlog from host threads (never freed)
+// Translate 4: background translation: an app's own code is not in the image, and its main thread translated it while the app
+// opened (about a sixth of its time there). Now a thread of libarm64jit's translates what has run X86SIM_A64_INTERP times, and
+// the guest's threads interpret it until it is ready. X86SIM_A64_BACKGROUND=N: from the Nth block a process translates on, so
+// that small programs start no thread (default 64; 0: off).
+static std::weak_ptr<Dynarmic::A64::Jit::SharedCode> g_background_shared;
+static bool start_background_translation() {
+    sigset_t all, old;  // not a Darling thread: no signals (as jitcache.cpp's saver)
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    bool ok = true;
+    try {
+        std::thread([sc = g_background_shared.lock()] {
+            g_non_darling_thread = true;
+            prctl(PR_SET_NAME, "a64:translate");
+            auto copy = std::make_unique<CodeCopy>();
+            t_code_copy = copy.get();
+            Dynarmic::A64::UserConfig c{};
+            c.callbacks = reinterpret_cast<Forward *>(fixed_data().callbacks);
+            Dynarmic::A64::Jit(c, sc).TranslateInBackground();
+            t_code_copy = nullptr;
+        }).detach();
+    } catch (const std::system_error &) {
+        ok = false;
+    }
+    pthread_sigmask(SIG_SETMASK, &old, nullptr);
+    return ok;
+}
+void stop_background_translation() {
+    if (g_shared_code) Dynarmic::A64::Jit::StopBackgroundTranslation(*g_shared_code);
+}
 static std::shared_ptr<Dynarmic::A64::Jit::SharedCode> shared_code(const Dynarmic::A64::UserConfig &thread_cfg) {
     static std::shared_ptr<Dynarmic::A64::Jit::SharedCode> code = [&] {
         static_assert(sizeof(Forward) <= sizeof(FixedData::callbacks));
@@ -847,6 +900,11 @@ static std::shared_ptr<Dynarmic::A64::Jit::SharedCode> shared_code(const Dynarmi
         c.callbacks = new (fixed_data().callbacks) Forward;
         c.shared_translations = true;
         c.tpidr_el0 = nullptr; c.tpidrro_el0 = nullptr;
+        const size_t after = getenv("X86SIM_A64_BACKGROUND") ? strtoul(getenv("X86SIM_A64_BACKGROUND"), nullptr, 10) : 64;
+        if (after && !getenv("X86SIM_A64_AOT_BUILD") && !getenv("X86SIM_A64_AOT_JOB")) {
+            c.start_background_translation = start_background_translation;
+            c.background_translation_after = after - 1;
+        }
         // Shared BlockLinking uses atomic 8-byte patch heads (see EmitSharedPatchSite). Required for
         // boot-to-home: with linking off, SpringBoard livelocks in the dispatcher (billions of
         // lookups, idle black). X86SIM_A64_LINK=0 disables linking for experiments.
@@ -898,6 +956,7 @@ static std::shared_ptr<Dynarmic::A64::Jit::SharedCode> shared_code(const Dynarmi
         host_call_stubs();
         auto sc = Dynarmic::A64::Jit::MakeSharedCode(c);
         jitcache_set_shared(sc);
+        g_background_shared = sc;
         g_shared_code = sc.get();
         jitcache_try_load(*sc);
         return sc;
@@ -1150,13 +1209,13 @@ static void profile_tick() {
     Dynarmic::A64::Jit::SharedStats st{};
     if (shared_translations() && g_shared_code) st = Dynarmic::A64::Jit::GetSharedStats(*g_shared_code);
     logf("profile: wall %.1fs cpu %.1fs translate %.1fs (cpu %.1fs, lock wait %.1fs) blocks %llu insns %llu code %.1f MB lookups %llu threads %d"
-         " | getblock %llu thunk %llu l0 %llu probe %llu lf %llu | fastmem faults %llu checked %llu | interp blocks %llu insns %llu unsupported %llu",
+         " | getblock %llu thunk %llu l0 %llu probe %llu lf %llu | fastmem faults %llu checked %llu | interp blocks %llu insns %llu unsupported %llu | background blocks %llu %.2fs",
          (now - start) / 1e9, c.tv_sec + c.tv_nsec / 1e9, st.translate_ns / 1e9, st.translate_cpu_ns / 1e9, st.translate_lock_ns / 1e9, (unsigned long long)st.blocks,
          (unsigned long long)st.guest_instructions, st.code_bytes / 1048576.0, (unsigned long long)st.lookups, g_live_threads.load(),
          (unsigned long long)st.getblock, (unsigned long long)st.thunk, (unsigned long long)st.l0_hits,
          (unsigned long long)st.probe_hits, (unsigned long long)st.lf_hits, (unsigned long long)st.fastmem_faults,
          (unsigned long long)st.checked_retranslations, (unsigned long long)st.interp_blocks, (unsigned long long)st.interp_insns,
-         (unsigned long long)st.interp_unsupported);
+         (unsigned long long)st.interp_unsupported, (unsigned long long)st.background_blocks, st.background_ns / 1e9);
     if (const std::string bc = Dynarmic::A64::Jit::BlockCountHistogram(); !bc.empty()) logf("profile: %s", bc.c_str());
     std::string top;
     for (const auto &[n, pc] : Dynarmic::A64::Jit::TopThunkTargets(12)) {

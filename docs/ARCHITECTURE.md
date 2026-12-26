@@ -123,12 +123,16 @@ cache is placed and the image holds a fraction of the system code.
 
 **Tiers.** Code that is not in the AOT image is first run by a small A64 interpreter in dynarmic: a block is
 translated only after `X86SIM_A64_INTERP` runs (default 2; `0` = translate at once). Most blocks a starting process
-touches run once or twice, so a boot without any cache spends far less time translating. Blocks from the AOT image are
-never interpreted, so cached boots are unchanged. This is what makes a boot with no translation cache (a fresh
+touches run once or twice, so a boot without any cache spends far less time translating. Blocks from the AOT image
+are never interpreted, so cached boots are unchanged. This is what makes a boot with no translation cache (a fresh
 install before the first image is built, or `X86SIM_A64_JITCACHE=0`) reach the home screen: about 16 s on an iPhone
-18 Pro when it was measured (2026-11-25), about the same as a cached boot. `X86SIM_A64_SIDE_EXITS=N` (default 0) lets
-a block go on past N conditional branches; `X86SIM_A64_BLOCKCOUNT=1` counts how often translated blocks run. libarm64jit
-and dynarmic are built with ThinLTO (`X86SIM_JIT_LTO`, on with clang and lld).
+18 Pro when it was measured (2026-11-25), about the same as a cached boot. From a process's 64th such block on
+(`X86SIM_A64_BACKGROUND=N`, `0`: never) a thread of its own translates them, and they stay in the interpreter until
+it is done: an app's own code is not in the image, and its main thread is what an app's launch waits for. A block is
+kept only if its code is still what the asking thread ran, since memory can be unmapped and used again meanwhile.
+`X86SIM_A64_SIDE_EXITS=N` (default 0) lets a block go on past N conditional branches; `X86SIM_A64_BLOCKCOUNT=1`
+counts how often translated blocks run. libarm64jit and dynarmic are built with ThinLTO (`X86SIM_JIT_LTO`, on with
+clang and lld).
 
 **Memory.** Guest anonymous private memory is mapped `MAP_NORESERVE`. A main executable's read-only segments are
 mapped read-only (dyld_sim's `__TEXT` keeps write: `dyldsim.cpp` patches it), so the idle file trim can drop them:
