@@ -1716,6 +1716,13 @@ static void start_file_trim() {
         const char *se = getenv("X86SIM_A64_FILETRIM_SETTLE");
         const long settle_kb = (se && *se ? atol(se) : 64) << 10;
         double c0 = cpu(), w0 = now(), fc0 = c0, fw0 = w0, last_trim = 0;
+        // An idle process that wakes regularly (a timer, a poll) maps the same few MB again after every trim: dropped and
+        // faulted back in each tick, for good. A trim that comes soon after the last one doubles the wait before the next
+        // (up to kTrimWaitMax ms); a longer quiet spell starts it over, and a burst (kTrimBurstKb: a launch,
+        // SpringBoard's clock) does not wait.
+        constexpr double kTrimWaitMax = 60e3;
+        constexpr long kTrimBurstKb = 64 << 10;
+        double wait = 0;
         for (;;) {
             sleep(tick);
             const double c1 = cpu(), w1 = now(), busy = pct(c1 - c0, w1 - w0);
@@ -1740,6 +1747,10 @@ static void start_file_trim() {
                                       w1 - last_trim >= 60e3;
             if (busy >= 3.0 && !settled && !busy_settled) continue;
             if (r < 0 || r - base < 2048) continue;
+            const double since = w1 - last_trim;
+            if (r - base < kTrimBurstKb && since < wait) continue;
+            const double unit = std::max(wait, tick * 1e3);
+            wait = since < 4 * unit ? std::min(2 * unit, kTrimWaitMax) : 0;
             timespec t0, t1;
             clock_gettime(CLOCK_MONOTONIC, &t0);
             file_trim_once();

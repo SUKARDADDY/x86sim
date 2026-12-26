@@ -134,7 +134,8 @@ and dynarmic are built with ThinLTO (`X86SIM_JIT_LTO`, on with clang and lld).
 mapped read-only (dyld_sim's `__TEXT` keeps write: `dyldsim.cpp` patches it), so the idle file trim can drop them:
 once a process is quiet, its clean file-backed pages (AOT image, the image's index, dyld cache text) are given back
 (`X86SIM_A64_FILETRIM`), and a process that never goes quiet (visionOS's 60 fps compositor) is trimmed at most once a
-minute after its file RSS grew. Pages of the AOT image stay shared between processes: image code is never linked to
+minute after its file RSS grew. An idle process that wakes regularly maps the same pages again each time, so trims that
+follow each other closely back off, up to a minute apart; a burst (64 MB: a launch) is trimmed at once. Pages of the AOT image stay shared between processes: image code is never linked to
 code a process translated itself (such a link made the image page private).
 
 ### Pre-translation (tools/launcher x86sim aot)
