@@ -424,6 +424,27 @@ phone says ok four times. libkqueue's `test/run-proc-track-host.sh` hangs: upstr
 on an existing knote to modify it (upstream's kevent_copyin_one does), ours only enables it (timers excepted).
 
 
+### Darling upstream sync 2026-12-25, second
+
+Upstream pushed more the same day; darling and fourteen forks merged their upstreams' heads again (merge commits,
+branches `t3/upstream-2026-12-25b`): darling (729 commits, darlinghq `43a656ab0`), darling-cocotron (437),
+darling-swift (165), darling-foundation (62), darling-metal (54), darling-corefoundation (41), darling-xnu (36),
+darling-dyld (22), darlingserver (16), darling-iokitd (12), darling-libxpc (8), darling-libplatform (7),
+darling-objc4 (4), darling-sqlite (4) and darling-libkqueue (3). Eleven merged without conflicts. Decisions:
+- mldr's host-library descriptions: upstream made the same change as x86sim/darling#44 (names as offsets into one
+  string per library, `3f9b4c75c`). Upstream's is taken (generated files, its generator, `emu_hl_name()`, the tests),
+  so later regenerations merge cleanly.
+- darling-xnu: fork() keeps our raw system call (glibc's fork() needs a thread pointer Darling threads do not keep)
+  inside upstream's new pipe handshake between parent and child; posix_spawn.c keeps ours (no
+  `wait_for_exec_checkin`, as since the first sync of the day); renameat/renameatx_np take upstream's refusal of
+  "."/".." before our fsgetpath and document-id bookkeeping; sysctl_kern.c keeps our boot time (realtime minus
+  monotonic).
+- darlingserver: mach_vm_remap keeps ours (upstream's piecewise remap of shared ranges, not taken in the first sync,
+  is not taken now either); the RPC table has our `signal_container` first and upstream's `start_stop_wait` after it.
+- darling-libkqueue: write.c keeps our EVFILT_WRITE hang-up handling without the `epoll_event_dump()` call upstream
+  dropped.
+- src/CMakeLists.txt: our removal of the Classic image tests stays; upstream's `include(PipeWire)` is added.
+
 ### Non-root mode after the sync of 2026-12-25
 
 The sync broke Darling's non-root mode (no user or PID namespaces; reported by SUKARDADDY, #924-#926): the system

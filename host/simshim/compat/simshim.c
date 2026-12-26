@@ -1868,9 +1868,7 @@ static void shim_quiet_os_log(void)
 	// up com.apple.diagnosticd: ~45,000 failed lookups in a few minutes, the reason for the quiet mode.)
 	if (access("/private/var/tmp/x86sim-os-log-off", F_OK) != 0)
 		return;
-	char exe[1024];
-	uint32_t exelen = sizeof exe;
-	if (_NSGetExecutablePath(exe, &exelen) == 0 && strstr(exe, "/Containers/Bundle/Application/"))
+	if (shim_app_exe())
 		return;
 	if (!getenv("OS_ACTIVITY_MODE") && !getenv("OS_ACTIVITY_DT_MODE"))
 		setenv("OS_ACTIVITY_MODE", "disable", 1);

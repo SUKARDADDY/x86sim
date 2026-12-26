@@ -3,7 +3,9 @@
 //!
 //! The phone side is the runtime's own `webinspectord` (job com.apple.webinspectord, the `webinspector` feature): on a
 //! Mac launchd_sim binds its debugger socket in a temporary directory, here libsimshim binds it at a short host path
-//! next to the phone's frame ring, `<ring dir>/x86sim-rwi-<UDID>.sock` (mksimdevice, host/simshim; rundir.rs). The
+//! next to the phone's frame ring, `<ring dir>/x86sim-rwi-<UDID>.sock` (mksimdevice, host/simshim; rundir.rs). A
+//! retail device's (real iOS's own, which takes its debuggers from lockdownd) listens in the device, at
+//! crate::retail::guest::RWI (host/simshim/compat/simshim_rwi.c), reached through the device's root. The
 //! job is on demand: when nobody listens there, an XPC message to com.apple.webinspector through host/openurl
 //! (`xpcping`) makes launchd_sim start it, and the web views of running apps connect to it once it posts its
 //! availability.
@@ -314,8 +316,12 @@ pub fn bplist_decode(b: &[u8]) -> Result<Pl> {
 // ---------------------------------------------------------------------------------------------------------------------
 // The connection to webinspectord
 
-/// webinspectord's debugger socket for a phone (mksimdevice.rs's rwi_socket): next to its frame ring
+/// webinspectord's debugger socket for a phone (mksimdevice.rs's rwi_socket): next to its frame ring; a retail
+/// device's in its root
 pub fn socket_path(inst: &Instance) -> PathBuf {
+    if inst.retail.is_some() {
+        return crate::retail::guest::at_root(&inst.dir, crate::retail::guest::RWI);
+    }
     inst.ring.parent().unwrap_or(crate::rundir::run_dir()).join(format!("x86sim-rwi-{}.sock", inst.udid))
 }
 
@@ -371,21 +377,22 @@ impl Conn {
     }
 
     fn connect(inst: &Instance) -> Result<UnixStream> {
+        // (a retail device's path is longer than a socket address takes: crate::ax::connect_nb goes through its folder)
         let path = socket_path(inst);
-        if let Ok(s) = UnixStream::connect(&path) {
+        if let Ok(s) = crate::ax::connect_nb(&path) {
             return Ok(s);
         }
         if crate::ring::Ring::new(&inst.ring).seq() == 0 {
             bail!("{} is not running", inst.name);
         }
-        if !inst.dir.join("LaunchDaemons/com.apple.webinspectord.plist").exists() {
+        if inst.retail.is_none() && !inst.dir.join("LaunchDaemons/com.apple.webinspectord.plist").exists() {
             bail!("{}: no Web Inspector on this device (the webinspector feature is off, or the device was booted before it existed): turn it on and restart the device", inst.name);
         }
         // an XPC message to its Mach service: launchd_sim starts the job
         let r = helper_request(inst, &json!({"cmd": "xpcping", "service": "com.apple.webinspector"}), Duration::from_secs(20))?;
         let end = Instant::now() + Duration::from_secs(20);
         loop {
-            match UnixStream::connect(&path) {
+            match crate::ax::connect_nb(&path) {
                 Ok(s) => return Ok(s),
                 Err(e) if Instant::now() > end => bail!("{}: webinspectord did not come up ({e}; helper: {})", inst.name, r),
                 Err(_) => std::thread::sleep(Duration::from_millis(200)),
