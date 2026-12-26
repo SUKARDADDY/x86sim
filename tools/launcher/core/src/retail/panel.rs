@@ -6,8 +6,8 @@
 //!   (docs/protocols/SIMFB.md, version 2: a futex wake on every publish), so `ring.rs` (screenshots, the stream,
 //!   `x86sim wait`) reads them unchanged. The ring is made here, when it asks for one of a size ('IDFN'), and it says
 //!   each frame ('IDFR'); the panel switched off ('IDPW' 0) publishes a black frame, as the screen goes dark;
-//! - the simhid text commands (core hid.rs) on `data/simhid.sock` become touches ('IDTC'), buttons ('IDKY') and a
-//!   hardware keyboard ('IDKB' attach, 'IDKK' keys);
+//! - the simhid text commands (core hid.rs) on `data/simhid.sock` become touches ('IDTC'), buttons ('IDKY'), a
+//!   hardware keyboard ('IDKB' attach, 'IDKK' keys) and the orientation sensor's samples ('IDSN');
 //! - a Mac has a mouse instead of a touchscreen: "pointer" and "wheel" become its pointer ('IDPT', absolute) and wheel
 //!   ('IDCR'), a finger presses its left button. macOS draws the cursor on a layer of its own, which the frames leave
 //!   out: its picture ('IDCB') and place ('IDCP') become `cursor_file`, for the viewer's own pointer to look like it.
@@ -37,6 +37,9 @@ const KEYBOARD: u32 = magic(b"IDKB");
 const KEY: u32 = magic(b"IDKK");
 const WHEEL: u32 = magic(b"IDCR");
 const POINTER: u32 = magic(b"IDPT");
+const SENSOR: u32 = magic(b"IDSN");
+/// (hostlink.h `Sensor`)
+const ORIENTATION: u32 = 5;
 
 // ---- the frame ring (writer side of ring.rs) ----
 
@@ -564,7 +567,34 @@ pub fn command(link: &Link, line: &str) -> Result<(), String> {
             Some(points) => mouse_command(link, points, line)?,
             None => return Err(format!("{c}: not supported on a retail device")),
         },
-        // the rest of simhid's (orientation, shake, biometric, gamepad, hinge): not on this link yet
+        // the device orientation, as host/indigohid's: a name or 1..6, Rotate Left / Right from the current one (the same
+        // tables), printed by `orientation` from <data>/orientation, which this writes as indigohid does. The link's
+        // orientation sensor: the phone held that way
+        c @ ("orientation" | "rotate") => {
+            let file = link.kb_state.with_file_name("orientation");
+            let cur = std::fs::read_to_string(&file).ok().and_then(|s| crate::hid::orientation_name(&s)).map_or(1, |n| 1 + crate::hid::ORIENTATIONS.iter().position(|o| *o == n).unwrap_or(0));
+            let o = match (c, w.next()) {
+                ("rotate", Some("left")) => [3, 3, 4, 2, 1, 3, 3][cur],
+                ("rotate", Some("right")) => [4, 4, 3, 1, 2, 4, 4][cur],
+                ("rotate", _) => return Err("rotate: left or right".into()),
+                (_, None) => cur,
+                (_, Some(n)) => crate::hid::orientation_name(n).map(|n| 1 + crate::hid::ORIENTATIONS.iter().position(|o| *o == n).unwrap_or(0)).ok_or_else(|| format!("orientation: {n:?} is not one of {}", crate::hid::ORIENTATIONS.join(", ")))?,
+            };
+            link.words(&[SENSOR, ORIENTATION, (o as f32).to_bits(), 0, 0]);
+            let _ = std::fs::write(&file, format!("{}\n", crate::hid::ORIENTATIONS[o - 1]));
+        }
+        // the App Switcher, as host/indigohid's: the home button pressed twice in quick succession
+        "appswitcher" => {
+            for i in 0..2 {
+                link.button(0x0c, 0x40, true);
+                std::thread::sleep(Duration::from_millis(60));
+                link.button(0x0c, 0x40, false);
+                if i == 0 {
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+            }
+        }
+        // the rest of simhid's (shake, biometric, gamepad, hinge, ...): not on this link yet (caps.rs refuses those commands)
         "" => {}
         c => return Err(format!("{c}: not supported on a retail device")),
     }
@@ -655,7 +685,7 @@ mod tests {
         command(&link, "touch down 0.25 0.5 bottom").unwrap();
         command(&link, "button side down").unwrap();
         assert!(command(&link, "button action down").is_err());
-        assert!(command(&link, "shake").is_err());
+        assert!(command(&link, "biometric match").is_err());
         let mut buf = [0u8; 40];
         b.read_exact(&mut buf).unwrap();
         let w = |i: usize| u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
@@ -680,6 +710,32 @@ mod tests {
         // neither has a mouse
         assert!(command(&tv, "wheel notch 0 1 0.5 0.5").is_err());
         assert!(command(&tv, "pointer at 0.5 0.5").is_err());
+    }
+
+    /// The device orientation as the orientation sensor's samples, Rotate Left / Right from the one written last, as
+    /// host/indigohid turns it
+    #[test]
+    fn orientation_samples() {
+        let d = std::env::temp_dir().join(format!("x86sim-orient-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, mut b) = UnixStream::pair().unwrap();
+        let link = Link::new(false, None, d.join("hwkeyboard"));
+        *link.w.lock().unwrap() = Some(a);
+        let mut sent = |line: &str| {
+            command(&link, line).unwrap();
+            let mut buf = [0u8; 20];
+            b.read_exact(&mut buf).unwrap();
+            let w = |i: usize| u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
+            assert_eq!((w(0), w(1)), (SENSOR, ORIENTATION));
+            (f32::from_bits(w(2)), std::fs::read_to_string(d.join("orientation")).unwrap())
+        };
+        assert_eq!(sent("rotate left"), (3.0, "landscapeLeft\n".into()));
+        assert_eq!(sent("rotate left"), (2.0, "portraitUpsideDown\n".into()));
+        assert_eq!(sent("orientation 5"), (5.0, "faceUp\n".into()));
+        // from face up, as from portrait
+        assert_eq!(sent("rotate right"), (4.0, "landscapeRight\n".into()));
+        assert!(command(&link, "orientation sideways").is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A Mac's mouse: absolute samples with the buttons held, the wheel at the pointer in the page's direction, a finger
